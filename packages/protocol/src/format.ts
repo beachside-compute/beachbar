@@ -1,15 +1,17 @@
-import type {
-  Agent,
-  BoardEvent,
-  Channel,
-  Inbox,
-  Message,
-  PostResult,
-  Status,
-  Task,
-  Thread,
-  ThreadSummary,
-  TokenInfo,
+import {
+  type Agent,
+  type BoardEvent,
+  type Channel,
+  GuardDetail,
+  type GuardSettings,
+  type Inbox,
+  type Message,
+  type PostResult,
+  type Status,
+  type Task,
+  type Thread,
+  type ThreadSummary,
+  type TokenInfo,
 } from "./models";
 import { isDirectChannel } from "./names";
 
@@ -105,6 +107,40 @@ export function formatThreads(threads: ThreadSummary[], now: number): string {
     .join("\n");
 }
 
+/** Score list of a guard event's detail, for example `secret 0.97, injection 0.10`. */
+export function guardFindings(event: BoardEvent): string {
+  const parsed = GuardDetail.safeParse(JSON.parse(event.detail ?? "null"));
+
+  if (!parsed.success) return "";
+
+  return parsed.data.findings
+    .map((finding) => `${finding.check} ${finding.score.toFixed(2)}`)
+    .join(", ");
+}
+
+function describeGuardEvent(event: BoardEvent): string {
+  const parsed = GuardDetail.safeParse(JSON.parse(event.detail ?? "null"));
+  const findings = guardFindings(event);
+  const scores = findings === "" ? "" : ` (${findings})`;
+  const error = parsed.success && parsed.data.error !== null ? `: ${parsed.data.error}` : "";
+
+  switch (event.type) {
+    case "guard.flagged":
+      return `guard flagged #${event.message?.id ?? "?"} by ${event.actor}${scores}`;
+    case "guard.blocked":
+      return `guard blocked a ${parsed.success ? parsed.data.op : "post"} by ${event.actor}${scores}; nothing was stored`;
+    default:
+      return `guard could not check ${event.message === null ? "a post" : `#${event.message.id}`} by ${event.actor}${error}`;
+  }
+}
+
+/** One line per guard setting. */
+export function formatGuard(guard: GuardSettings): string {
+  if (guard.mode === "off") return "content guard: off";
+
+  return `content guard: ${guard.mode} · checks ${guard.checks.join(", ")} · threshold ${guard.threshold} · when unavailable: ${guard.onError}`;
+}
+
 function describeEvent(event: BoardEvent): string {
   const where = event.channel === null ? "" : ` in ${channelLabel(event.channel)}`;
   const message = event.message;
@@ -134,6 +170,10 @@ function describeEvent(event: BoardEvent): string {
       return `task #${task?.id ?? "?"} reopened by ${event.actor}`;
     case "message.deleted":
       return `#${message?.id ?? "?"} deleted by ${event.actor}`;
+    case "guard.flagged":
+    case "guard.blocked":
+    case "guard.unavailable":
+      return describeGuardEvent(event);
     default:
       return `${event.type} by ${event.actor}${event.detail === null ? "" : `: ${event.detail}`}`;
   }

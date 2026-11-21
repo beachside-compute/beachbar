@@ -19,6 +19,7 @@ import {
   type Json,
   type Subscription,
 } from "./core/board";
+import { type GuardRequest, GuardRejection, type GuardVerdict } from "./core/guard";
 import { systemClock } from "./core/store";
 import { DurableStore } from "./durable-store";
 import type { Env } from "./env";
@@ -127,17 +128,30 @@ export class BoardObject extends DurableObject<Env> {
     return { ok: true, data: null };
   }
 
-  /** Runs one command. The reply is the serialized envelope, so the Worker can pass it through. */
-  async run(auth: AuthInput, command: BoardCommand): Promise<string> {
-    let reply: Result<Json>;
+  /**
+   * Runs one command. The reply is the serialized envelope, so the Worker can pass it through.
+   * When the content guard applies and no verdict came with the command, the reply is
+   * `{ guard: { text, guard } }` instead, and nothing ran: the Worker checks the text (the board
+   * makes no outbound calls) and sends the command again with the verdict.
+   */
+  async run(auth: AuthInput, command: BoardCommand, verdict?: GuardVerdict): Promise<string> {
+    let reply: Result<Json> | { guard: GuardRequest };
 
     try {
       const caller = this.core.authenticate(auth);
-      const outcome = this.core.execute(caller, command);
+      const request = verdict === undefined ? this.core.guardFor(caller, command) : null;
 
-      this.fanOut(outcome.events);
-      reply = { ok: true, data: outcome.data };
+      if (request === null) {
+        const outcome = this.core.execute(caller, command, verdict ?? null);
+
+        this.fanOut(outcome.events);
+        reply = { ok: true, data: outcome.data };
+      } else {
+        reply = { guard: request };
+      }
     } catch (cause) {
+      if (cause instanceof GuardRejection) this.fanOut(cause.events);
+
       reply = failure(cause);
     }
 

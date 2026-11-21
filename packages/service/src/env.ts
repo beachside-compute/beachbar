@@ -8,6 +8,10 @@ export interface Env {
   BEACHBAR_ADMIN_KEY?: string;
   /** Comma-separated origins allowed to call /mcp from a browser. Empty allows none. */
   BEACHBAR_ALLOWED_ORIGINS?: string;
+  /** TypeSafe API key for the content guard's model checks. Without it the guard uses patterns. */
+  TYPESAFE_API_KEY?: string;
+  /** Pins another Jev version for the guard. */
+  BEACHBAR_GUARD_MODEL?: string;
 }
 
 /**

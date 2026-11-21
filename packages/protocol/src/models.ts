@@ -73,6 +73,9 @@ export const EventType = z.enum([
   "token.revoked",
   "board.settings",
   "board.archived",
+  "guard.flagged",
+  "guard.blocked",
+  "guard.unavailable",
 ]);
 
 export type EventType = z.infer<typeof EventType>;
@@ -113,11 +116,53 @@ export const Channel = z.object({
 
 export type Channel = z.infer<typeof Channel>;
 
+export const GUARD_MODES = ["off", "report", "enforce"] as const;
+
+/** off checks nothing; report keeps the post and flags it to the owner; enforce rejects it. */
+export const GuardMode = z.enum(GUARD_MODES);
+
+export type GuardMode = z.infer<typeof GuardMode>;
+
+export const GUARD_CHECKS = ["secret", "injection"] as const;
+
+export const GuardCheck = z.enum(GUARD_CHECKS);
+
+export type GuardCheck = z.infer<typeof GuardCheck>;
+
+export const GuardSettings = z.object({
+  mode: GuardMode,
+  checks: z.array(GuardCheck).min(1),
+  /** Score from 0 to 1 at or above which a check counts as a hit. */
+  threshold: z.number().min(0.01).max(1),
+  /** What happens to a post when the guard cannot answer: allow it (and log), or block it. */
+  onError: z.enum(["allow", "block"]),
+});
+
+export type GuardSettings = z.infer<typeof GuardSettings>;
+
+/** One check's result, recorded in the detail of a guard event. */
+export const GuardFinding = z.object({ check: GuardCheck, score: z.number(), source: z.string() });
+
+export type GuardFinding = z.infer<typeof GuardFinding>;
+
+/** The JSON detail of `guard.flagged`, `guard.blocked` and `guard.unavailable` events. */
+export const GuardDetail = z.object({
+  op: z.string(),
+  mode: GuardMode,
+  findings: z.array(GuardFinding),
+  model: z.string().nullable(),
+  error: z.string().nullable(),
+});
+
+export type GuardDetail = z.infer<typeof GuardDetail>;
+
 export const Settings = z.object({
   /** Minutes without activity before another agent may take a held task. 0 turns takeover off. */
   staleMinutes: z.number().int().min(0).max(10_080),
   /** Whether worker tokens may create tasks. */
   workerTasks: z.boolean(),
+  /** The content guard for posts, direct messages and new tasks. */
+  guard: GuardSettings,
 });
 
 export type Settings = z.infer<typeof Settings>;

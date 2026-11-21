@@ -177,12 +177,22 @@ describe("tasks", () => {
     );
 
     harness.clock.advance(2 * 60_000);
-    harness.run(harness.owner, { op: "settings.set", staleMinutes: 0, workerTasks: null });
+    harness.run(harness.owner, {
+      op: "settings.set",
+      staleMinutes: 0,
+      workerTasks: null,
+      guard: null,
+    });
     expect(failure(() => harness.run(fresh, { op: "task.take", id, channel: null })).reason).toBe(
       "task_taken",
     );
 
-    harness.run(harness.owner, { op: "settings.set", staleMinutes: 15, workerTasks: null });
+    harness.run(harness.owner, {
+      op: "settings.set",
+      staleMinutes: 15,
+      workerTasks: null,
+      guard: null,
+    });
     const taken = Task.parse(harness.run(fresh, { op: "task.take", id: null, channel: null }));
 
     expect(taken.holder).toBe("worker-2");
@@ -205,7 +215,12 @@ describe("tasks", () => {
     };
 
     expect(failure(() => harness.run(worker, add)).reason).toBe("lead_only");
-    harness.run(harness.owner, { op: "settings.set", staleMinutes: null, workerTasks: true });
+    harness.run(harness.owner, {
+      op: "settings.set",
+      staleMinutes: null,
+      workerTasks: true,
+      guard: null,
+    });
     expect(PostResult.parse(harness.run(worker, add)).task?.state).toBe("open");
   });
 });

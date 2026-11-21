@@ -148,6 +148,40 @@ describe("beachbar against a local Worker", () => {
     await client.close();
   }, 30_000);
 
+  test("the content guard blocks a credential and logs it to the owner", async () => {
+    const enforce = await cli(["board", "guard", "enforce", "--checks", "secret"], ownerEnv);
+
+    expect(enforce.code).toBe(0);
+    expect(enforce.out).toContain("content guard: enforce · checks secret");
+
+    await cli(["inbox"], ownerEnv);
+
+    const leaked = await cli(
+      ["post", `deploy key ${["AKIA", "IOSFODNN7", "EXAMPLE"].join("")}`],
+      agentEnv,
+    );
+
+    expect(leaked.code).not.toBe(0);
+    expect(leaked.err).toContain("content guard blocked");
+
+    const fine = await cli(["post", "set the key in the sandbox env"], agentEnv);
+
+    expect(fine.code).toBe(0);
+
+    // Without TYPESAFE_API_KEY the injection check cannot run: report mode keeps and logs.
+    await cli(["board", "guard", "report", "--checks", "secret,injection"], ownerEnv);
+
+    expect((await cli(["post", "status: tests green"], agentEnv)).code).toBe(0);
+
+    const inbox = await cli(["inbox"], ownerEnv);
+
+    expect(inbox.out).toContain("guard blocked a post by worker-1 (secret 1.00)");
+    expect(inbox.out).toContain("guard could not check");
+    expect(inbox.out).not.toContain("AKIA");
+
+    expect((await cli(["board", "guard", "off"], ownerEnv)).out).toStartWith("content guard: off");
+  });
+
   test("revoked tokens are refused", async () => {
     const tokens = z
       .object({ data: z.array(z.object({ id: z.string(), agent: z.string() })) })

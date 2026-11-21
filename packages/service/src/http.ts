@@ -5,6 +5,7 @@ import {
   BoardError,
   BoardName,
   ErrorBody,
+  GuardSettings,
   HTTP_STATUS,
   IDEMPOTENCY_HEADER,
   type Inbox,
@@ -19,6 +20,7 @@ import {
 } from "@beachside-internal/beachbar-protocol";
 
 import { AUTH_HEADER, type BoardObject, PROTOCOL_HEADER, type Result } from "./board-object";
+import { type ContentGuard, guardFromEnv } from "./content-guard";
 import type { AuthInput, Json } from "./core/board";
 import { hashSecret, randomId, secretsEqual } from "./core/crypto";
 import { type Env, boardObjectName, registryObjectName } from "./env";
@@ -40,6 +42,7 @@ const CreateBoard = z.object({
 export interface BoardRequest {
   stub: DurableObjectStub<BoardObject>;
   auth: AuthInput;
+  guard: ContentGuard;
 }
 
 export function json(result: Result<Json> | { ok: true; data: Json }, status = 200): Response {
@@ -236,6 +239,7 @@ function commandFor(
         op: "settings.set",
         staleMinutes: field(fields, "staleMinutes"),
         workerTasks: field(fields, "workerTasks"),
+        guard: field(fields, "guard"),
       };
     case "GET export":
       return { op: "export" };
@@ -369,11 +373,21 @@ const Reply = z.union([
   z.object({ ok: z.literal(false), error: ErrorBody }),
 ]);
 
+const GuardReply = z.object({ guard: z.object({ text: z.string(), guard: GuardSettings }) });
+
+/** Runs a command on the board, checking its text with the content guard first when asked to. */
 export async function runCommand(
   board: BoardRequest,
   command: BoardCommand,
 ): Promise<Result<z.core.util.JSONType>> {
-  return Reply.parse(JSON.parse(await board.stub.run(board.auth, command)));
+  const initial = JSON.parse(await board.stub.run(board.auth, command));
+  const asked = GuardReply.safeParse(initial);
+
+  if (!asked.success) return Reply.parse(initial);
+
+  const verdict = await board.guard.check(asked.data.guard.text, asked.data.guard.guard.checks);
+
+  return Reply.parse(JSON.parse(await board.stub.run(board.auth, command, verdict)));
 }
 
 async function handleBoard(
@@ -389,6 +403,7 @@ async function handleBoard(
   const board: BoardRequest = {
     stub: env.BOARD.get(env.BOARD.idFromName(boardObjectName(boardId))),
     auth: authFor(request),
+    guard: guardFromEnv(env),
   };
 
   if (path.length === 1 && path[0] === "mcp") return await handleMcp(request, env, board);

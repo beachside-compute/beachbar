@@ -13,7 +13,8 @@ import {
   type Message,
   MessageKind,
   type MintedToken,
-  type PostResult,
+  GuardSettings,
+  PostResult,
   type Presence,
   Role,
   type Settings,
@@ -26,11 +27,20 @@ import {
   type TokenInfo,
   baseOf,
   directChannel,
+  guardedText,
   isDirectChannel,
   joinIdentity,
 } from "@beachside-internal/beachbar-protocol";
 
 import { hashSecret, newToken, randomId } from "./crypto";
+import {
+  DEFAULT_GUARD,
+  type GuardNote,
+  type GuardRequest,
+  GuardRejection,
+  type GuardVerdict,
+  decide,
+} from "./guard";
 import { closeNames, parseMentions } from "./mentions";
 import { isInitialized, migrate } from "./schema";
 import { type Clock, type SqlValue, type Store, first } from "./store";
@@ -174,7 +184,10 @@ const SEEN_WRITE_INTERVAL_MS = 15_000;
 
 const SCAN_LIMIT = 500;
 
-const DEFAULT_SETTINGS: Settings = { staleMinutes: 15, workerTasks: false };
+const DEFAULT_SETTINGS: Settings = { staleMinutes: 15, workerTasks: false, guard: DEFAULT_GUARD };
+
+/** Event types only the owner receives. */
+const OWNER_EVENT_PREFIXES = ["token.", "guard."];
 
 const READ_OPS = new Set<BoardCommand["op"]>([
   "status",
@@ -357,8 +370,52 @@ export class BoardCore {
     );
   }
 
-  execute(caller: Caller, command: BoardCommand): Outcome {
+  /**
+   * What the Worker must check before this command runs, or null when the content guard does not
+   * apply. It runs the same permission checks as execute, so a refused caller costs no guard call.
+   */
+  guardFor(caller: Caller, command: BoardCommand): GuardRequest | null {
+    const text = guardedText(command);
+
+    if (text === null) return null;
+
     this.requireInitialized();
+    const guard = this.settings().guard;
+
+    if (guard.mode === "off") return null;
+
+    this.precheck(caller, command);
+    this.requireBudget(caller);
+
+    return { text, guard };
+  }
+
+  /**
+   * Runs one command in one transaction. A guarded command on a board with the guard on needs the
+   * verdict the Worker got for `guardFor`'s text.
+   */
+  execute(caller: Caller, command: BoardCommand, verdict: GuardVerdict | null = null): Outcome {
+    this.requireInitialized();
+    const readOnly = this.precheck(caller, command);
+
+    if (!readOnly) this.spend(caller);
+
+    const note = this.judge(caller, command, verdict);
+
+    return this.store.transaction(() => {
+      const events: number[] = [];
+      const data = this.dispatch(caller, command, events);
+
+      if (note !== null) events.push(this.appendGuardNote(caller, note, data));
+
+      if (events.length > 0 && events[events.length - 1] % 200 === 0) this.trim();
+
+      return { data, events };
+    });
+  }
+
+  /** Role and archive checks shared by execute and guardFor. Returns whether the op is a read. */
+  private precheck(caller: Caller, command: BoardCommand): boolean {
     const readOnly = READ_OPS.has(command.op);
 
     if (OWNER_OPS.has(command.op) && caller.role !== "owner") {
@@ -373,16 +430,62 @@ export class BoardCore {
       throw new BoardError("CONFLICT", "board_archived", "This board is archived and read-only.");
     }
 
-    if (!readOnly) this.spend(caller);
+    return readOnly;
+  }
 
-    return this.store.transaction(() => {
-      const events: number[] = [];
-      const data = this.dispatch(caller, command, events);
+  /** Applies the guard to a guarded command. Throws, after logging, when the guard rejects it. */
+  private judge(
+    caller: Caller,
+    command: BoardCommand,
+    verdict: GuardVerdict | null,
+  ): GuardNote | null {
+    if (guardedText(command) === null) return null;
 
-      if (events.length > 0 && events[events.length - 1] % 200 === 0) this.trim();
+    const guard = this.settings().guard;
 
-      return { data, events };
-    });
+    if (guard.mode === "off") return null;
+
+    if (verdict === null) {
+      throw new BoardError(
+        "UNAVAILABLE",
+        "guard_changed",
+        "The board's content guard was turned on while this text was in flight.",
+        ["retry"],
+      );
+    }
+
+    const decision = decide(guard, command.op, verdict);
+
+    if (decision.action === "allow") return decision.note;
+
+    const seq = this.store.transaction(() =>
+      this.append(
+        decision.note.type,
+        caller.name,
+        null,
+        null,
+        null,
+        ["guard:@owner"],
+        JSON.stringify(decision.note.detail),
+      ),
+    );
+
+    throw new GuardRejection(decision.error, [seq]);
+  }
+
+  private appendGuardNote(caller: Caller, note: GuardNote, data: Json): number {
+    const posted = PostResult.safeParse(data);
+    const message = posted.success ? posted.data.message : null;
+
+    return this.append(
+      note.type,
+      caller.name,
+      message?.channel ?? null,
+      message?.id ?? null,
+      null,
+      ["guard:@owner"],
+      JSON.stringify(note.detail),
+    );
   }
 
   /** Events with these sequence numbers that the subscription should receive. */
@@ -508,7 +611,7 @@ export class BoardCore {
       case "settings.get":
         return this.settings();
       case "settings.set":
-        return this.updateSettings(caller, command.staleMinutes, command.workerTasks, events);
+        return this.updateSettings(caller, command, events);
       case "export":
         return this.exportBoard(caller);
     }
@@ -578,6 +681,13 @@ export class BoardCore {
   /** A token bucket per sandbox, so a looping agent cannot flood the board. */
   private spend(caller: Caller): void {
     const now = this.clock.now();
+
+    this.buckets.set(caller.base, { tokens: this.requireBudget(caller) - 1, at: now });
+  }
+
+  /** The sandbox's write budget now; throws when it is spent. Spends nothing. */
+  private requireBudget(caller: Caller): number {
+    const now = this.clock.now();
     const bucket = this.buckets.get(caller.base) ?? { tokens: WRITES_PER_MINUTE, at: now };
 
     const refilled = Math.min(
@@ -591,28 +701,44 @@ export class BoardCore {
       ]);
     }
 
-    this.buckets.set(caller.base, { tokens: refilled - 1, at: now });
+    return refilled;
   }
 
   private settings(): Settings {
     const stale = this.meta("stale_minutes");
     const workerTasks = this.meta("worker_tasks");
+    const guard = this.meta("guard");
+    const stored = guard === null ? null : GuardSettings.safeParse(JSON.parse(guard));
 
     return {
       staleMinutes: stale === null ? DEFAULT_SETTINGS.staleMinutes : Number(stale),
       workerTasks: workerTasks === null ? DEFAULT_SETTINGS.workerTasks : workerTasks === "1",
+      guard: stored?.success === true ? stored.data : DEFAULT_SETTINGS.guard,
     };
   }
 
   private updateSettings(
     caller: Caller,
-    staleMinutes: number | null,
-    workerTasks: boolean | null,
+    command: Extract<BoardCommand, { op: "settings.set" }>,
     events: number[],
   ): Settings {
-    if (staleMinutes !== null) this.setMeta("stale_minutes", String(staleMinutes));
+    if (command.staleMinutes !== null) this.setMeta("stale_minutes", String(command.staleMinutes));
 
-    if (workerTasks !== null) this.setMeta("worker_tasks", workerTasks ? "1" : "0");
+    if (command.workerTasks !== null) this.setMeta("worker_tasks", command.workerTasks ? "1" : "0");
+
+    if (command.guard !== null) {
+      const current = this.settings().guard;
+      const patch = command.guard;
+
+      const guard: GuardSettings = {
+        mode: patch.mode ?? current.mode,
+        checks: patch.checks === null ? current.checks : [...new Set(patch.checks)],
+        threshold: patch.threshold ?? current.threshold,
+        onError: patch.onError ?? current.onError,
+      };
+
+      this.setMeta("guard", JSON.stringify(guard));
+    }
 
     const settings = this.settings();
 
@@ -719,7 +845,12 @@ export class BoardCore {
   }
 
   private reasonFor(subscription: Subscription, caller: Caller, row: EventRow): string | null {
-    if (row.type.startsWith("token.") && caller.role !== "owner") return null;
+    if (
+      caller.role !== "owner" &&
+      OWNER_EVENT_PREFIXES.some((prefix) => row.type.startsWith(prefix))
+    ) {
+      return null;
+    }
 
     if (row.channel !== null && !this.canSee(caller, row.channel)) return null;
 

@@ -4,6 +4,7 @@ import {
   BoardCommand,
   BoardError,
   BoardName,
+  Envelope,
   ErrorBody,
   GuardSettings,
   HTTP_STATUS,
@@ -11,8 +12,8 @@ import {
   type Inbox,
   MAX_HTTP_WAIT_SECONDS,
   SUB_HEADER,
-  SocketFrame,
   SubName,
+  parseFrame,
   WS_PROTOCOL,
   WS_TOKEN_PREFIX,
   AgentName,
@@ -111,10 +112,73 @@ function authFor(request: Request): AuthInput {
   };
 }
 
+/** Largest request body the Worker reads: room for a 16 KB message as JSON, and a small MCP batch. */
+export const MAX_REQUEST_BYTES = 64 * 1024;
+
+/** Reads a body up to MAX_REQUEST_BYTES, refusing a larger one before it is all in memory. */
+export async function readBody(request: Request): Promise<string> {
+  const declared = Number(request.headers.get("Content-Length") ?? "0");
+
+  if (declared > MAX_REQUEST_BYTES) throw tooLarge();
+
+  if (request.body === null) return "";
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+
+    if (done) break;
+
+    size += value.byteLength;
+
+    if (size > MAX_REQUEST_BYTES) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new TextDecoder().decode(bytes);
+}
+
+function tooLarge(): BoardError {
+  return new BoardError(
+    "INVALID",
+    "body_too_large",
+    `The request body is larger than ${MAX_REQUEST_BYTES} bytes.`,
+    ["send long text in several messages"],
+  );
+}
+
+/** Checks the token on the board before the Worker reads a body, so a bad token costs no parsing. */
+export async function requireAuth(board: BoardRequest): Promise<void> {
+  const result = Envelope.parse(JSON.parse(await board.stub.verify(board.auth)));
+
+  if (!result.ok)
+    throw new BoardError(
+      result.error.code,
+      result.error.reason,
+      result.error.message,
+      result.error.next,
+    );
+}
+
 async function readFields(request: Request): Promise<Fields> {
   if (request.method === "GET" || request.method === "DELETE") return {};
 
-  const text = await request.text();
+  const text = await readBody(request);
 
   if (text.trim() === "") return {};
 
@@ -308,6 +372,21 @@ export function decodeCommand(input: z.core.util.JSONType): BoardCommand {
  * Holds an HTTP request open while the board waits on a hibernating WebSocket. The board object
  * can hibernate; the Worker request costs almost no CPU while it waits.
  */
+/** Why a wait's socket closed early, or null for a normal close. */
+export function closeError(code: number): BoardError | null {
+  if (code === 1000 || code === 1005) return null;
+
+  if (code === 4001)
+    return new BoardError("UNAUTHORIZED", "token_revoked", "The token was revoked.");
+
+  return new BoardError(
+    "UNAVAILABLE",
+    "socket_closed",
+    `The board closed the wait (code ${code}).`,
+    ["retry the wait"],
+  );
+}
+
 export async function bridgeWait(
   board: BoardRequest,
   params: URLSearchParams,
@@ -335,10 +414,10 @@ export async function bridgeWait(
 
   socket.accept();
 
-  return await new Promise<BoardEvent[]>((resolve) => {
+  return await new Promise<BoardEvent[]>((resolve, reject) => {
     let settled = false;
 
-    const finish = (events: BoardEvent[]): void => {
+    const finish = (events: BoardEvent[], error: BoardError | null = null): void => {
       if (settled) return;
 
       settled = true;
@@ -350,7 +429,8 @@ export async function bridgeWait(
         // Already closed by the board.
       }
 
-      resolve(events);
+      if (error === null) resolve(events);
+      else reject(error);
     };
 
     const timer = setTimeout(() => finish([]), seconds * 1000);
@@ -358,20 +438,17 @@ export async function bridgeWait(
     socket.addEventListener("message", (event) => {
       const data = event.data;
 
-      if (!(data instanceof ArrayBuffer) && data !== "") {
-        const frame = SocketFrame.safeParse(JSON.parse(String(data)));
+      if (data instanceof ArrayBuffer || data === "") return;
 
-        if (frame.success && frame.data.type === "events") finish(frame.data.events);
-      }
+      const frame = parseFrame(String(data));
+
+      if (frame?.type === "events") finish(frame.events);
+      else if (frame?.type === "closing")
+        finish([], new BoardError("UNAUTHORIZED", "token_revoked", frame.reason));
     });
-    socket.addEventListener("close", () => finish([]));
+    socket.addEventListener("close", (event) => finish([], closeError(event.code)));
   });
 }
-
-const Reply = z.union([
-  z.object({ ok: z.literal(true), data: z.json() }),
-  z.object({ ok: z.literal(false), error: ErrorBody }),
-]);
 
 const GuardReply = z.object({ guard: z.object({ text: z.string(), guard: GuardSettings }) });
 
@@ -383,11 +460,11 @@ export async function runCommand(
   const initial = JSON.parse(await board.stub.run(board.auth, command));
   const asked = GuardReply.safeParse(initial);
 
-  if (!asked.success) return Reply.parse(initial);
+  if (!asked.success) return Envelope.parse(initial);
 
   const verdict = await board.guard.check(asked.data.guard.text, asked.data.guard.guard.checks);
 
-  return Reply.parse(JSON.parse(await board.stub.run(board.auth, command, verdict)));
+  return Envelope.parse(JSON.parse(await board.stub.run(board.auth, command, verdict)));
 }
 
 async function handleBoard(
@@ -426,6 +503,8 @@ async function handleBoard(
 
     return await board.stub.fetch(`https://board.internal/ws${url.search}`, { headers });
   }
+
+  if (request.method !== "GET" && request.method !== "DELETE") await requireAuth(board);
 
   const fields = await readFields(request);
   const raw = commandFor(request.method, path, url, fields, request);

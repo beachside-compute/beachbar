@@ -67,7 +67,13 @@ export async function readText(
   if (file !== undefined) {
     if (parts.length > 0) throw usage(`give the ${what} as text or --file, not both`);
 
-    return readFileSync(file, "utf8");
+    try {
+      return readFileSync(file, "utf8");
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause);
+
+      throw usage(`cannot read --file ${file}: ${reason}`, ["check the path and try again"]);
+    }
   }
 
   if (parts.length === 1 && parts[0] === "-") return await source.stdin();
@@ -78,4 +84,17 @@ export async function readText(
     throw usage(`the ${what} is empty`, ["pass text, - for stdin, or --file <path>"]);
 
   return text;
+}
+
+/**
+ * Splits `[channel] <text | ->` arguments. With `--file` the text comes from the file, so a lone
+ * argument is the channel; without it a lone argument is the text.
+ */
+export function splitChannel(args: readonly string[], hasFile: boolean): [string | null, string[]] {
+  const [first, ...rest] = args;
+  const leads = hasFile ? args.length === 1 : args.length > 1 && first !== "-";
+
+  if (first === undefined || !leads) return [null, [...args]];
+
+  return [first, rest];
 }

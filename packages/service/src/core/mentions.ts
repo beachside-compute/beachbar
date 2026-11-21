@@ -40,6 +40,10 @@ function distance(left: string, right: string): number {
 export function closeNames(name: string, known: string[]): string[] {
   return known
     .flatMap((candidate) => {
+      // Lengths that differ by more than two can only match as a prefix; skip the distance work.
+      if (Math.abs(candidate.length - name.length) > 2)
+        return candidate.startsWith(name) ? [{ candidate, score: 3 }] : [];
+
       const score = distance(name, candidate);
 
       return score <= 2 || candidate.startsWith(name) ? [{ candidate, score }] : [];

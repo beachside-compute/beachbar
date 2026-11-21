@@ -35,6 +35,7 @@ CREATE TABLE channel_members (
   granted_at INTEGER NOT NULL,
   PRIMARY KEY (channel, member)
 );
+CREATE INDEX channel_members_member ON channel_members(member);
 CREATE TABLE messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   channel TEXT NOT NULL,
@@ -100,4 +101,7 @@ export function migrate(store: Store): void {
   if (version > SCHEMA_VERSION) {
     throw new Error(`board schema ${version} is newer than this service (${SCHEMA_VERSION})`);
   }
+
+  // Indexes added after a board was created; each is safe to run again.
+  store.script("CREATE INDEX IF NOT EXISTS channel_members_member ON channel_members(member);");
 }

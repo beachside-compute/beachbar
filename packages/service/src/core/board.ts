@@ -1,0 +1,2008 @@
+import type { z } from "zod";
+
+import {
+  type Agent,
+  type BoardCommand,
+  BoardError,
+  type BoardEvent,
+  type BoardExport,
+  type Channel,
+  DEFAULT_CHANNEL,
+  EventType,
+  type Inbox,
+  type Message,
+  MessageKind,
+  type MintedToken,
+  type PostResult,
+  type Presence,
+  Role,
+  type Settings,
+  type Status,
+  type SubscriptionMode,
+  type Task,
+  TaskState,
+  type Thread,
+  type ThreadSummary,
+  type TokenInfo,
+  baseOf,
+  directChannel,
+  isDirectChannel,
+  joinIdentity,
+} from "@beachside-internal/beachbar-protocol";
+
+import { hashSecret, newToken, randomId } from "./crypto";
+import { closeNames, parseMentions } from "./mentions";
+import { isInitialized, migrate } from "./schema";
+import { type Clock, type SqlValue, type Store, first } from "./store";
+
+export type Json = z.core.util.JSONType;
+
+/** Who is calling, derived from the token. A name is never a request parameter. */
+export interface Caller {
+  name: string;
+  base: string;
+  role: Role;
+  tokenId: string;
+  tokenExpiresAt: number | null;
+}
+
+export interface AuthInput {
+  tokenHash: string;
+  sub: string | null;
+  /** A key for the caller's network origin, used for bad-token lockout. */
+  client: string;
+}
+
+/** A live reader: a WebSocket held by `wait`, `tail` or the HTTP wait bridge. */
+export interface Subscription {
+  mode: SubscriptionMode;
+  identity: string;
+  role: Role;
+  tokenId: string;
+  thread: number | null;
+  /** Whether delivery advances the reader's inbox cursor. */
+  advance: boolean;
+}
+
+export interface BoardSummary {
+  id: string;
+  name: string;
+  archived: boolean;
+  createdAt: number;
+}
+
+export interface Pending {
+  events: BoardEvent[];
+  cursor: number;
+}
+
+interface Minted {
+  token: MintedToken;
+  seq: number;
+}
+
+export interface Outcome {
+  data: Json;
+  /** Sequence numbers of events this command appended, for fan-out. */
+  events: number[];
+}
+
+interface MessageRow {
+  id: number;
+  channel: string;
+  root: number | null;
+  author: string;
+  role: string;
+  kind: string;
+  body: string;
+  created_at: number;
+  deleted_at: number | null;
+}
+
+interface TaskRow {
+  id: number;
+  state: string;
+  created_by: string;
+  assignee: string | null;
+  holder: string | null;
+  taken_at: number | null;
+  settled_at: number | null;
+  note: string | null;
+  channel: string;
+  brief: string;
+  replies: number;
+  holder_seen: number | null;
+}
+
+interface EventRow {
+  seq: number;
+  ts: number;
+  type: string;
+  actor: string;
+  channel: string | null;
+  msg: number | null;
+  task: number | null;
+  targets: string;
+  detail: string | null;
+}
+
+interface TokenRow {
+  id: string;
+  agent: string;
+  role: string;
+  created_at: number;
+  expires_at: number | null;
+  revoked_at: number | null;
+}
+
+interface ChannelRow {
+  name: string;
+  visibility: string;
+  created_by: string;
+}
+
+interface Bucket {
+  tokens: number;
+  at: number;
+}
+
+interface Failures {
+  count: number;
+  since: number;
+}
+
+interface Visibility {
+  sql: string;
+  bindings: SqlValue[];
+}
+
+const MINUTE = 60_000;
+
+const EVENT_RETENTION_MS = 30 * 24 * 60 * MINUTE;
+
+const WRITES_PER_MINUTE = 60;
+
+const MAX_AGENTS = 500;
+
+const MAX_OPEN_TASKS = 1_000;
+
+const LOCKOUT_FAILURES = 30;
+
+const LOCKOUT_WINDOW_MS = 10 * MINUTE;
+
+const SEEN_WRITE_INTERVAL_MS = 15_000;
+
+const SCAN_LIMIT = 500;
+
+const DEFAULT_SETTINGS: Settings = { staleMinutes: 15, workerTasks: false };
+
+const READ_OPS = new Set<BoardCommand["op"]>([
+  "status",
+  "inbox",
+  "read",
+  "search",
+  "task.list",
+  "agents",
+  "channel.list",
+  "token.list",
+  "settings.get",
+  "export",
+]);
+
+const OWNER_OPS = new Set<BoardCommand["op"]>([
+  "token.mint",
+  "token.list",
+  "token.renew",
+  "token.revoke",
+  "settings.set",
+  "export",
+]);
+
+const TASK_WAKE_EVENTS = new Set([
+  "task.created",
+  "task.released",
+  "task.assigned",
+  "task.reopened",
+]);
+
+const TASK_SELECT = `
+  SELECT t.id, t.state, t.created_by, t.assignee, t.holder, t.taken_at, t.settled_at, t.note,
+         m.channel, m.body AS brief,
+         (SELECT count(*) FROM messages r WHERE r.root = t.id AND r.deleted_at IS NULL) AS replies,
+         a.last_seen AS holder_seen
+    FROM tasks t
+    JOIN messages m ON m.id = t.id
+    LEFT JOIN agents a ON a.name = t.holder`;
+
+const MESSAGE_COLUMNS = "id, channel, root, author, role, kind, body, created_at, deleted_at";
+
+const denied = (): BoardError =>
+  new BoardError("UNAUTHORIZED", "unauthorized", "The token is not valid for this board.", [
+    "check BEACHBAR_URL and BEACHBAR_TOKEN, or ask the board owner for a new token",
+  ]);
+
+/** Whether a target list (`reason:who` entries) reaches an identity, and why. */
+function targetReason(targets: string, identity: string, role: Role, actor: string): string | null {
+  const base = baseOf(identity);
+  // A sandbox-wide target (`worker-1`) does not echo the sandbox's own activity to its subagents.
+  const sameSandbox = baseOf(actor) === base;
+
+  for (const entry of targets.split(" ")) {
+    const colon = entry.indexOf(":");
+
+    if (colon === -1) continue;
+
+    const who = entry.slice(colon + 1);
+    const reason = entry.slice(0, colon);
+
+    if (who === identity || who === `@${role}` || who === "@all") return reason;
+
+    if (!who.includes("/") && who === base && !sameSandbox) return reason;
+  }
+
+  return null;
+}
+
+/**
+ * The board: one ordered log, channels, threads, tasks and tokens in one SQLite database. Every
+ * command runs synchronously inside one transaction, so a take is atomic against every other take.
+ */
+export class BoardCore {
+  private readonly buckets = new Map<string, Bucket>();
+
+  private readonly failures = new Map<string, Failures>();
+
+  constructor(
+    private readonly store: Store,
+    private readonly clock: Clock,
+  ) {}
+
+  initialized(): boolean {
+    return isInitialized(this.store);
+  }
+
+  /** Creates the board and its owner token. Fails if the board exists. */
+  init(id: string, name: string, owner: string): MintedToken {
+    if (this.initialized()) throw new BoardError("CONFLICT", "board_exists", "Board exists.");
+
+    return this.store.transaction(() => {
+      migrate(this.store);
+      const now = this.clock.now();
+
+      this.setMeta("board_id", id);
+      this.setMeta("name", name);
+      this.setMeta("created_at", String(now));
+      this.store.run(
+        "INSERT INTO channels (name, visibility, created_by, created_at) VALUES (?, 'open', ?, ?)",
+        DEFAULT_CHANNEL,
+        owner,
+        now,
+      );
+
+      return this.mint(owner, "owner", null, owner).token;
+    });
+  }
+
+  info(): BoardSummary {
+    this.requireInitialized();
+
+    return {
+      id: this.meta("board_id") ?? "",
+      name: this.meta("name") ?? "",
+      archived: this.meta("archived_at") !== null,
+      createdAt: Number(this.meta("created_at") ?? "0"),
+    };
+  }
+
+  archive(): void {
+    this.requireInitialized();
+    this.store.transaction(() => {
+      if (this.meta("archived_at") !== null) return;
+
+      this.setMeta("archived_at", String(this.clock.now()));
+      this.append("board.archived", "admin", null, null, null, ["board:@all"], null);
+    });
+  }
+
+  authenticate(auth: AuthInput): Caller {
+    const now = this.clock.now();
+    const failures = this.failures.get(auth.client);
+
+    if (failures !== undefined && now - failures.since > LOCKOUT_WINDOW_MS) {
+      this.failures.delete(auth.client);
+    } else if (failures !== undefined && failures.count >= LOCKOUT_FAILURES) {
+      throw new BoardError("RATE_LIMITED", "locked_out", "Too many bad tokens. Try again later.");
+    }
+
+    const token =
+      this.initialized() &&
+      first(
+        this.store.all<TokenRow>(
+          "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens WHERE hash = ?",
+          auth.tokenHash,
+        ),
+      );
+
+    if (!token || token.revoked_at !== null) {
+      this.recordFailure(auth.client, now);
+      throw denied();
+    }
+
+    if (token.expires_at !== null && token.expires_at <= now) {
+      throw new BoardError("UNAUTHORIZED", "token_expired", "This board token has expired.", [
+        "ask the board owner to run: beachbar token renew " + token.id,
+      ]);
+    }
+
+    const role = Role.parse(token.role);
+    const name = joinIdentity(token.agent, auth.sub);
+
+    this.touch(name, token.agent, role, now);
+
+    return { name, base: token.agent, role, tokenId: token.id, tokenExpiresAt: token.expires_at };
+  }
+
+  tokenActive(tokenId: string): boolean {
+    const token = first(
+      this.store.all<TokenRow>(
+        "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens WHERE id = ?",
+        tokenId,
+      ),
+    );
+
+    return (
+      token !== null &&
+      token.revoked_at === null &&
+      (token.expires_at === null || token.expires_at > this.clock.now())
+    );
+  }
+
+  execute(caller: Caller, command: BoardCommand): Outcome {
+    this.requireInitialized();
+    const readOnly = READ_OPS.has(command.op);
+
+    if (OWNER_OPS.has(command.op) && caller.role !== "owner") {
+      throw new BoardError("FORBIDDEN", "owner_only", "Only the board owner can do that.");
+    }
+
+    if (!readOnly && caller.role === "observer") {
+      throw new BoardError("FORBIDDEN", "read_only", "Observer tokens are read-only.");
+    }
+
+    if (!readOnly && command.op !== "token.revoke" && this.meta("archived_at") !== null) {
+      throw new BoardError("CONFLICT", "board_archived", "This board is archived and read-only.");
+    }
+
+    if (!readOnly) this.spend(caller);
+
+    return this.store.transaction(() => {
+      const events: number[] = [];
+      const data = this.dispatch(caller, command, events);
+
+      if (events.length > 0 && events[events.length - 1] % 200 === 0) this.trim();
+
+      return { data, events };
+    });
+  }
+
+  /** Events with these sequence numbers that the subscription should receive. */
+  deliver(subscription: Subscription, seqs: number[]): BoardEvent[] {
+    if (seqs.length === 0) return [];
+
+    const placeholders = seqs.map(() => "?").join(", ");
+
+    const rows = this.store.all<EventRow>(
+      `SELECT * FROM events WHERE seq IN (${placeholders}) ORDER BY seq`,
+      ...seqs,
+    );
+
+    const delivered = this.matching(subscription, rows);
+
+    if (subscription.advance && delivered.length > 0) {
+      this.advance(subscription.identity, delivered[delivered.length - 1].seq);
+    }
+
+    return delivered;
+  }
+
+  /** What a new subscription receives at once: pending inbox events, or nothing. */
+  pending(subscription: Subscription): Pending {
+    if (subscription.mode !== "inbox") return { events: [], cursor: this.head() };
+
+    const inbox = this.inbox(this.callerFor(subscription), !subscription.advance, 50);
+
+    return { events: inbox.events, cursor: inbox.cursor };
+  }
+
+  head(): number {
+    return (
+      first(this.store.all<{ seq: number | null }>("SELECT max(seq) AS seq FROM events"))?.seq ?? 0
+    );
+  }
+
+  private callerFor(subscription: Subscription): Caller {
+    return {
+      name: subscription.identity,
+      base: baseOf(subscription.identity),
+      role: subscription.role,
+      tokenId: subscription.tokenId,
+      tokenExpiresAt: null,
+    };
+  }
+
+  private dispatch(caller: Caller, command: BoardCommand, events: number[]): Json {
+    switch (command.op) {
+      case "status":
+        return this.status(caller);
+      case "status.set":
+        this.store.run("UPDATE agents SET status = ? WHERE name = ?", command.text, caller.name);
+
+        return this.status(caller);
+      case "inbox":
+        return this.inbox(caller, command.peek, command.limit);
+      case "read":
+        if (command.thread !== null) return this.thread(caller, command.thread);
+
+        return this.threads(caller, command.channel, command.limit);
+      case "search":
+        return this.search(caller, command.query, command.limit);
+      case "post":
+        return this.post(
+          caller,
+          command.channel,
+          command.replyTo,
+          command.kind,
+          command.body,
+          command.idempotencyKey,
+          events,
+        );
+      case "dm":
+        return this.directMessage(caller, command.to, command.body, command.idempotencyKey, events);
+      case "message.delete":
+        return this.deleteMessage(caller, command.id, events);
+      case "task.list":
+        return this.listTasks(caller, command.state, command.channel, command.limit);
+      case "task.add":
+        return this.addTask(
+          caller,
+          command.channel,
+          command.body,
+          command.assignee,
+          command.idempotencyKey,
+          events,
+        );
+      case "task.take":
+        return this.take(caller, command.id, command.channel, events);
+      case "task.done":
+        return this.settle(caller, command.id, "done", command.note, events);
+      case "task.release":
+        return this.settle(caller, command.id, "open", command.note, events);
+      case "task.assign":
+        return this.assign(caller, command.id, command.agent, events);
+      case "task.reopen":
+        return this.reopen(caller, command.id, events);
+      case "agents":
+        return this.agents(caller);
+      case "channel.list":
+        return this.channels(caller);
+      case "channel.create":
+        return this.createChannel(caller, command.name, command.private, command.members, events);
+      case "channel.grant":
+        return this.grant(caller, command.name, command.agent, true, events);
+      case "channel.revoke":
+        return this.grant(caller, command.name, command.agent, false, events);
+      case "token.mint": {
+        const minted = this.mint(command.agent, command.role, command.ttlSeconds, caller.name);
+
+        events.push(minted.seq);
+
+        return minted.token;
+      }
+
+      case "token.list":
+        return this.tokens();
+      case "token.renew":
+        return this.renew(caller, command.id, command.ttlSeconds, events);
+      case "token.revoke":
+        return this.revoke(caller, command.id, events);
+      case "settings.get":
+        return this.settings();
+      case "settings.set":
+        return this.updateSettings(caller, command.staleMinutes, command.workerTasks, events);
+      case "export":
+        return this.exportBoard(caller);
+    }
+  }
+
+  // Identity, limits and metadata
+
+  private requireInitialized(): void {
+    if (!this.initialized()) throw denied();
+  }
+
+  private meta(key: string): string | null {
+    return first(this.store.all<{ v: string }>("SELECT v FROM meta WHERE k = ?", key))?.v ?? null;
+  }
+
+  private setMeta(key: string, value: string): void {
+    this.store.run(
+      "INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+      key,
+      value,
+    );
+  }
+
+  private recordFailure(client: string, now: number): void {
+    const current = this.failures.get(client);
+
+    if (current === undefined) this.failures.set(client, { count: 1, since: now });
+    else current.count += 1;
+  }
+
+  private touch(name: string, base: string, role: Role, now: number): void {
+    const existing = first(
+      this.store.all<{ last_seen: number; role: string }>(
+        "SELECT last_seen, role FROM agents WHERE name = ?",
+        name,
+      ),
+    );
+
+    if (existing === null) {
+      const count = first(this.store.all<{ n: number }>("SELECT count(*) AS n FROM agents"));
+
+      if ((count?.n ?? 0) >= MAX_AGENTS) {
+        throw new BoardError("RATE_LIMITED", "too_many_agents", "This board has too many agents.");
+      }
+
+      // A sandbox starts from the beginning, so mentions made before its first call still reach
+      // it. A new subagent starts where its sandbox's own identity is.
+      const parent = name === base ? null : this.cursorOrNull(base);
+
+      this.store.run(
+        "INSERT INTO agents (name, base, role, last_seen, inbox_cursor) VALUES (?, ?, ?, ?, ?)",
+        name,
+        base,
+        role,
+        now,
+        parent ?? 0,
+      );
+
+      return;
+    }
+
+    if (existing.role !== role || now - existing.last_seen >= SEEN_WRITE_INTERVAL_MS) {
+      this.store.run("UPDATE agents SET last_seen = ?, role = ? WHERE name = ?", now, role, name);
+    }
+  }
+
+  /** A token bucket per sandbox, so a looping agent cannot flood the board. */
+  private spend(caller: Caller): void {
+    const now = this.clock.now();
+    const bucket = this.buckets.get(caller.base) ?? { tokens: WRITES_PER_MINUTE, at: now };
+
+    const refilled = Math.min(
+      WRITES_PER_MINUTE,
+      bucket.tokens + ((now - bucket.at) / MINUTE) * WRITES_PER_MINUTE,
+    );
+
+    if (refilled < 1) {
+      throw new BoardError("RATE_LIMITED", "rate_limited", "Too many writes. Slow down.", [
+        "combine updates into fewer messages",
+      ]);
+    }
+
+    this.buckets.set(caller.base, { tokens: refilled - 1, at: now });
+  }
+
+  private settings(): Settings {
+    const stale = this.meta("stale_minutes");
+    const workerTasks = this.meta("worker_tasks");
+
+    return {
+      staleMinutes: stale === null ? DEFAULT_SETTINGS.staleMinutes : Number(stale),
+      workerTasks: workerTasks === null ? DEFAULT_SETTINGS.workerTasks : workerTasks === "1",
+    };
+  }
+
+  private updateSettings(
+    caller: Caller,
+    staleMinutes: number | null,
+    workerTasks: boolean | null,
+    events: number[],
+  ): Settings {
+    if (staleMinutes !== null) this.setMeta("stale_minutes", String(staleMinutes));
+
+    if (workerTasks !== null) this.setMeta("worker_tasks", workerTasks ? "1" : "0");
+
+    const settings = this.settings();
+
+    events.push(
+      this.append("board.settings", caller.name, null, null, null, [], JSON.stringify(settings)),
+    );
+
+    return settings;
+  }
+
+  private append(
+    type: EventType,
+    actor: string,
+    channel: string | null,
+    msg: number | null,
+    task: number | null,
+    targets: string[],
+    detail: string | null,
+  ): number {
+    const row = first(
+      this.store.all<{ seq: number }>(
+        `INSERT INTO events (ts, type, actor, channel, msg, task, targets, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+        this.clock.now(),
+        type,
+        actor,
+        channel,
+        msg,
+        task,
+        targets.join(" "),
+        detail,
+      ),
+    );
+
+    if (row === null) throw new Error("event insert returned no row");
+
+    return row.seq;
+  }
+
+  private trim(): void {
+    this.store.run("DELETE FROM events WHERE ts < ?", this.clock.now() - EVENT_RETENTION_MS);
+  }
+
+  private advance(identity: string, seq: number): void {
+    this.store.run(
+      "UPDATE agents SET inbox_cursor = ? WHERE name = ? AND inbox_cursor < ?",
+      seq,
+      identity,
+      seq,
+    );
+  }
+
+  // Visibility: one function decides who can see a channel, on every read path
+
+  private channelRow(name: string): ChannelRow | null {
+    return first(
+      this.store.all<ChannelRow>(
+        "SELECT name, visibility, created_by FROM channels WHERE name = ?",
+        name,
+      ),
+    );
+  }
+
+  private canSee(caller: Caller, channel: string): boolean {
+    if (caller.role === "owner") return true;
+
+    const row = this.channelRow(channel);
+
+    if (row === null) return false;
+
+    if (row.visibility === "open") return true;
+
+    return (
+      this.store.all<{ member: string }>(
+        "SELECT member FROM channel_members WHERE channel = ? AND member = ?",
+        channel,
+        caller.base,
+      ).length > 0
+    );
+  }
+
+  /** SQL condition limiting `column` to channels the caller can see. */
+  private visible(caller: Caller, column: string): Visibility {
+    if (caller.role === "owner") return { sql: "1 = 1", bindings: [] };
+
+    return {
+      sql: `(${column} IN (SELECT name FROM channels WHERE visibility = 'open')
+             OR ${column} IN (SELECT channel FROM channel_members WHERE member = ?))`,
+      bindings: [caller.base],
+    };
+  }
+
+  private matching(subscription: Subscription, rows: EventRow[]): BoardEvent[] {
+    const caller = this.callerFor(subscription);
+    const delivered: BoardEvent[] = [];
+
+    for (const row of rows) {
+      const reason = this.reasonFor(subscription, caller, row);
+
+      if (reason !== null) delivered.push(this.toEvent(row, reason));
+    }
+
+    return delivered;
+  }
+
+  private reasonFor(subscription: Subscription, caller: Caller, row: EventRow): string | null {
+    if (row.type.startsWith("token.") && caller.role !== "owner") return null;
+
+    if (row.channel !== null && !this.canSee(caller, row.channel)) return null;
+
+    switch (subscription.mode) {
+      case "all":
+        return "all";
+      case "tasks":
+        return TASK_WAKE_EVENTS.has(row.type) ? "task" : null;
+      case "thread": {
+        const thread = subscription.thread;
+
+        if (thread === null) return null;
+
+        if (row.task === thread || row.msg === thread) return "thread";
+
+        if (row.msg === null) return null;
+
+        const message = this.messageRow(row.msg);
+
+        return message !== null && message.root === thread ? "thread" : null;
+      }
+
+      case "inbox":
+        if (row.actor === caller.name) return null;
+
+        return targetReason(row.targets, caller.name, caller.role, row.actor);
+    }
+  }
+
+  private toEvent(row: EventRow, reason: string): BoardEvent {
+    const message = row.msg === null ? null : this.messageRow(row.msg);
+    const task = row.task === null ? null : this.taskRow(row.task);
+
+    return {
+      seq: row.seq,
+      ts: row.ts,
+      type: EventType.parse(row.type),
+      actor: row.actor,
+      channel: row.channel,
+      message: message === null ? null : this.toMessage(message),
+      task: task === null ? null : this.toTask(task),
+      detail: row.detail,
+      reason,
+    };
+  }
+
+  // Reading
+
+  private status(caller: Caller): Status {
+    const info = this.info();
+
+    const agent = first(
+      this.store.all<{ status: string | null }>(
+        "SELECT status FROM agents WHERE name = ?",
+        caller.name,
+      ),
+    );
+
+    const holding = this.store
+      .all<TaskRow>(
+        `${TASK_SELECT} WHERE t.state = 'taken' AND t.holder = ? ORDER BY t.id`,
+        caller.name,
+      )
+      .map((row) => this.toTask(row));
+
+    const assigned = this.store
+      .all<TaskRow>(
+        `${TASK_SELECT} WHERE t.state = 'open' AND (t.assignee = ? OR t.assignee = ?) ORDER BY t.id`,
+        caller.name,
+        caller.base,
+      )
+      .map((row) => this.toTask(row));
+
+    const open = first(
+      this.store.all<{ n: number }>("SELECT count(*) AS n FROM tasks WHERE state = 'open'"),
+    );
+
+    const peek = this.inbox(caller, true, 200);
+
+    return {
+      board: { id: info.id, name: info.name, archived: info.archived, settings: this.settings() },
+      me: {
+        name: caller.name,
+        role: caller.role,
+        tokenExpiresAt: caller.tokenExpiresAt,
+        status: agent?.status ?? null,
+      },
+      holding,
+      assigned,
+      pending: peek.events.length,
+      openTasks: open?.n ?? 0,
+      cursor: this.cursor(caller.name),
+    };
+  }
+
+  private cursorOrNull(identity: string): number | null {
+    return (
+      first(
+        this.store.all<{ inbox_cursor: number }>(
+          "SELECT inbox_cursor FROM agents WHERE name = ?",
+          identity,
+        ),
+      )?.inbox_cursor ?? null
+    );
+  }
+
+  private cursor(identity: string): number {
+    return (
+      first(
+        this.store.all<{ inbox_cursor: number }>(
+          "SELECT inbox_cursor FROM agents WHERE name = ?",
+          identity,
+        ),
+      )?.inbox_cursor ?? 0
+    );
+  }
+
+  private inbox(caller: Caller, peek: boolean, limit: number): Inbox {
+    const start = this.cursor(caller.name);
+
+    const rows = this.store.all<EventRow>(
+      "SELECT * FROM events WHERE seq > ? ORDER BY seq LIMIT ?",
+      start,
+      SCAN_LIMIT,
+    );
+
+    const subscription: Subscription = {
+      mode: "inbox",
+      identity: caller.name,
+      role: caller.role,
+      tokenId: caller.tokenId,
+      thread: null,
+      advance: !peek,
+    };
+
+    const events: BoardEvent[] = [];
+    let cursor = start;
+    let more = false;
+
+    for (const row of rows) {
+      const reason = this.reasonFor(subscription, caller, row);
+
+      if (reason !== null) {
+        if (events.length === limit) {
+          more = true;
+          break;
+        }
+
+        events.push(this.toEvent(row, reason));
+      }
+
+      cursor = row.seq;
+    }
+
+    if (!more && rows.length === SCAN_LIMIT) more = true;
+
+    if (!peek && cursor > start) this.advance(caller.name, cursor);
+
+    return { events, cursor, more };
+  }
+
+  private messageRow(id: number): MessageRow | null {
+    return first(
+      this.store.all<MessageRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE id = ?`, id),
+    );
+  }
+
+  private taskRow(id: number): TaskRow | null {
+    return first(this.store.all<TaskRow>(`${TASK_SELECT} WHERE t.id = ?`, id));
+  }
+
+  private toMessage(row: MessageRow): Message {
+    return {
+      id: row.id,
+      channel: row.channel,
+      root: row.root,
+      author: row.author,
+      role: Role.parse(row.role),
+      kind: MessageKind.parse(row.kind),
+      body: row.deleted_at === null ? row.body : "",
+      createdAt: row.created_at,
+      deleted: row.deleted_at !== null,
+    };
+  }
+
+  private toTask(row: TaskRow): Task {
+    const window = this.settings().staleMinutes * MINUTE;
+
+    const stale =
+      row.state === "taken" &&
+      window > 0 &&
+      (row.holder_seen === null || row.holder_seen < this.clock.now() - window);
+
+    return {
+      id: row.id,
+      channel: row.channel,
+      state: TaskState.parse(row.state),
+      brief: row.brief,
+      createdBy: row.created_by,
+      assignee: row.assignee,
+      holder: row.holder,
+      takenAt: row.taken_at,
+      settledAt: row.settled_at,
+      note: row.note,
+      stale,
+      replies: row.replies,
+    };
+  }
+
+  /** A message the caller may see, or a uniform not-found error. */
+  private visibleMessage(caller: Caller, id: number): MessageRow {
+    const row = this.messageRow(id);
+
+    if (row === null || !this.canSee(caller, row.channel)) {
+      throw new BoardError("NOT_FOUND", "message_not_found", `There is no #${id} on this board.`, [
+        "beachbar read",
+      ]);
+    }
+
+    return row;
+  }
+
+  private thread(caller: Caller, id: number): Thread {
+    const target = this.visibleMessage(caller, id);
+    const rootId = target.root ?? target.id;
+    const root = target.root === null ? target : this.visibleMessage(caller, rootId);
+
+    const replies = this.store
+      .all<MessageRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE root = ? ORDER BY id`, rootId)
+      .map((row) => this.toMessage(row));
+
+    const task = this.taskRow(rootId);
+
+    return {
+      root: this.toMessage(root),
+      task: task === null ? null : this.toTask(task),
+      replies,
+    };
+  }
+
+  private threads(caller: Caller, channel: string | null, limit: number): ThreadSummary[] {
+    if (channel !== null && !this.canSee(caller, channel)) {
+      throw new BoardError(
+        "NOT_FOUND",
+        "channel_not_found",
+        `There is no #${channel} you can read.`,
+        ["beachbar channel ls"],
+      );
+    }
+
+    const visibility = this.visible(caller, "m.channel");
+    const channelFilter = channel === null ? "" : "AND m.channel = ?";
+    const bindings: SqlValue[] = [...visibility.bindings];
+
+    if (channel !== null) bindings.push(channel);
+
+    bindings.push(limit);
+
+    const rows = this.store.all<MessageRow & { reply_count: number; last_at: number | null }>(
+      `SELECT m.id, m.channel, m.root, m.author, m.role, m.kind, m.body, m.created_at, m.deleted_at,
+              (SELECT count(*) FROM messages r WHERE r.root = m.id AND r.deleted_at IS NULL) AS reply_count,
+              (SELECT max(r.created_at) FROM messages r WHERE r.root = m.id) AS last_at
+         FROM messages m
+        WHERE m.root IS NULL AND ${visibility.sql} ${channelFilter}
+        ORDER BY coalesce(last_at, m.created_at) DESC, m.id DESC
+        LIMIT ?`,
+      ...bindings,
+    );
+
+    return rows.map((row) => {
+      const task = this.taskRow(row.id);
+
+      return {
+        root: this.toMessage(row),
+        task: task === null ? null : this.toTask(task),
+        replies: row.reply_count,
+        lastAt: row.last_at ?? row.created_at,
+      };
+    });
+  }
+
+  private search(caller: Caller, query: string, limit: number): Message[] {
+    const terms = query
+      .split(/\s+/)
+      .flatMap((term) => (term.length > 0 ? [`"${term.replaceAll('"', '""')}"`] : []))
+      .join(" ");
+
+    const visibility = this.visible(caller, "m.channel");
+
+    return this.store
+      .all<MessageRow>(
+        `SELECT m.id, m.channel, m.root, m.author, m.role, m.kind, m.body, m.created_at, m.deleted_at
+           FROM messages_fts f JOIN messages m ON m.id = f.rowid
+          WHERE messages_fts MATCH ? AND m.deleted_at IS NULL AND ${visibility.sql}
+          ORDER BY m.id DESC LIMIT ?`,
+        terms,
+        ...visibility.bindings,
+        limit,
+      )
+      .map((row) => this.toMessage(row));
+  }
+
+  private agents(caller: Caller): Agent[] {
+    const now = this.clock.now();
+
+    const rows = this.store.all<{
+      name: string;
+      role: string;
+      last_seen: number;
+      status: string | null;
+    }>("SELECT name, role, last_seen, status FROM agents ORDER BY name");
+
+    const holdings = this.store.all<{ id: number; holder: string; channel: string }>(
+      "SELECT t.id, t.holder, m.channel FROM tasks t JOIN messages m ON m.id = t.id WHERE t.state = 'taken'",
+    );
+
+    return rows.map((row) => {
+      const age = now - row.last_seen;
+      const presence: Presence = age < 2 * MINUTE ? "online" : age < 15 * MINUTE ? "idle" : "away";
+
+      const holding = holdings.flatMap((task) =>
+        task.holder === row.name && this.canSee(caller, task.channel) ? [task.id] : [],
+      );
+
+      return {
+        name: row.name,
+        role: Role.parse(row.role),
+        presence,
+        lastSeen: row.last_seen,
+        status: row.status,
+        holding,
+      };
+    });
+  }
+
+  private channels(caller: Caller): Channel[] {
+    const rows = this.store.all<ChannelRow>(
+      "SELECT name, visibility, created_by FROM channels ORDER BY name",
+    );
+
+    const channels: Channel[] = [];
+
+    for (const row of rows) {
+      if (!this.canSee(caller, row.name)) continue;
+
+      channels.push(this.toChannel(row));
+    }
+
+    return channels;
+  }
+
+  private toChannel(row: ChannelRow): Channel {
+    const members =
+      row.visibility === "open"
+        ? []
+        : this.store
+            .all<{ member: string }>(
+              "SELECT member FROM channel_members WHERE channel = ? ORDER BY member",
+              row.name,
+            )
+            .map((member) => member.member);
+
+    return {
+      name: row.name,
+      visibility: row.visibility === "private" ? "private" : "open",
+      createdBy: row.created_by,
+      members,
+    };
+  }
+
+  private listTasks(
+    caller: Caller,
+    state: "open" | "taken" | "done" | "mine" | "all",
+    channel: string | null,
+    limit: number,
+  ): Task[] {
+    const visibility = this.visible(caller, "m.channel");
+    const conditions = [visibility.sql];
+    const bindings: SqlValue[] = [...visibility.bindings];
+
+    if (state === "mine") {
+      conditions.push(
+        "(t.holder = ? OR (t.state = 'open' AND (t.assignee = ? OR t.assignee = ?)))",
+      );
+      bindings.push(caller.name, caller.name, caller.base);
+    } else if (state !== "all") {
+      conditions.push("t.state = ?");
+      bindings.push(state);
+    }
+
+    if (channel !== null) {
+      conditions.push("m.channel = ?");
+      bindings.push(channel);
+    }
+
+    bindings.push(limit);
+
+    const order = state === "done" ? "t.settled_at DESC" : "t.id";
+
+    return this.store
+      .all<TaskRow>(
+        `${TASK_SELECT} WHERE ${conditions.join(" AND ")} ORDER BY ${order} LIMIT ?`,
+        ...bindings,
+      )
+      .map((row) => this.toTask(row));
+  }
+
+  private tokens(): TokenInfo[] {
+    return this.store
+      .all<TokenRow>(
+        "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens ORDER BY created_at",
+      )
+      .map((row) => this.toTokenInfo(row));
+  }
+
+  private toTokenInfo(row: TokenRow): TokenInfo {
+    return {
+      id: row.id,
+      agent: row.agent,
+      role: Role.parse(row.role),
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      revokedAt: row.revoked_at,
+    };
+  }
+
+  private exportBoard(caller: Caller): BoardExport {
+    const info = this.info();
+    const tasks = this.store.all<TaskRow>(`${TASK_SELECT} ORDER BY t.id`);
+
+    return {
+      exportedAt: this.clock.now(),
+      board: { id: info.id, name: info.name },
+      channels: this.channels(caller),
+      messages: this.store
+        .all<MessageRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages ORDER BY id`)
+        .map((row) => this.toMessage(row)),
+      tasks: tasks.map((row) => this.toTask(row)),
+      tokens: this.tokens(),
+    };
+  }
+
+  // Writing messages
+
+  private ensureChannel(caller: Caller, channel: string): void {
+    if (this.channelRow(channel) !== null) {
+      if (!this.canSee(caller, channel)) {
+        throw new BoardError(
+          "NOT_FOUND",
+          "channel_not_found",
+          `There is no #${channel} you can post in.`,
+        );
+      }
+
+      return;
+    }
+
+    this.store.run(
+      "INSERT INTO channels (name, visibility, created_by, created_at) VALUES (?, 'open', ?, ?)",
+      channel,
+      caller.base,
+      this.clock.now(),
+    );
+  }
+
+  private existingIdempotent(caller: Caller, key: string | null): MessageRow | null {
+    if (key === null) return null;
+
+    return first(
+      this.store.all<MessageRow>(
+        `SELECT ${MESSAGE_COLUMNS} FROM messages WHERE author = ? AND idem_key = ?`,
+        caller.name,
+        key,
+      ),
+    );
+  }
+
+  private insertMessage(
+    caller: Caller,
+    channel: string,
+    root: number | null,
+    kind: MessageKind,
+    body: string,
+    key: string | null,
+  ): number {
+    const row = first(
+      this.store.all<{ id: number }>(
+        `INSERT INTO messages (channel, root, author, role, kind, body, idem_key, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        channel,
+        root,
+        caller.name,
+        caller.role,
+        kind,
+        body,
+        key,
+        this.clock.now(),
+      ),
+    );
+
+    if (row === null) throw new Error("message insert returned no row");
+
+    this.store.run("INSERT INTO messages_fts (rowid, body) VALUES (?, ?)", row.id, body);
+
+    return row.id;
+  }
+
+  /** Resolves mentions to targets, recording them, and returns warnings for the rest. */
+  private mentions(
+    caller: Caller,
+    channel: string,
+    id: number,
+    body: string,
+    targets: string[],
+  ): string[] {
+    const warnings: string[] = [];
+
+    const names = this.store
+      .all<{ name: string }>(
+        "SELECT name FROM agents UNION SELECT agent AS name FROM tokens WHERE revoked_at IS NULL",
+      )
+      .map((row) => row.name);
+
+    const known = new Set(names);
+
+    for (const mention of parseMentions(body)) {
+      if (mention === "all" && caller.role !== "owner" && caller.role !== "lead") {
+        warnings.push("@all is for the owner and leads; nobody was pinged by it");
+        continue;
+      }
+
+      const target =
+        mention === "lead" || mention === "owner" || mention === "all" ? `@${mention}` : mention;
+
+      if (!target.startsWith("@") && !known.has(target)) {
+        const close = closeNames(target, names);
+
+        warnings.push(
+          `@${target} matches nobody on this board` +
+            (close.length > 0
+              ? `; did you mean ${close.map((name) => `@${name}`).join(", ")}?`
+              : ""),
+        );
+        continue;
+      }
+
+      if (!target.startsWith("@") && !this.reachable(target, channel)) {
+        warnings.push(`@${target} cannot see #${channel}, so they were not pinged`);
+        continue;
+      }
+
+      this.store.run("INSERT OR IGNORE INTO mentions (target, msg) VALUES (?, ?)", target, id);
+      targets.push(`mention:${target}`);
+    }
+
+    return warnings;
+  }
+
+  private reachable(target: string, channel: string): boolean {
+    const row = this.channelRow(channel);
+
+    if (row === null || row.visibility === "open") return true;
+
+    const base = baseOf(target);
+
+    const owner = this.store.all<{ role: string }>(
+      "SELECT role FROM tokens WHERE agent = ? AND role = 'owner' AND revoked_at IS NULL",
+      base,
+    );
+
+    if (owner.length > 0) return true;
+
+    return (
+      this.store.all<{ member: string }>(
+        "SELECT member FROM channel_members WHERE channel = ? AND member = ?",
+        channel,
+        base,
+      ).length > 0
+    );
+  }
+
+  private post(
+    caller: Caller,
+    channel: string | null,
+    replyTo: number | null,
+    kind: "note" | "result" | "handoff",
+    body: string,
+    key: string | null,
+    events: number[],
+  ): PostResult {
+    const existing = this.existingIdempotent(caller, key);
+
+    if (existing !== null) return this.postResult(existing, []);
+
+    const targets: string[] = [];
+    let target = channel ?? DEFAULT_CHANNEL;
+    let root: number | null = null;
+
+    if (replyTo !== null) {
+      const parent = this.visibleMessage(caller, replyTo);
+
+      root = parent.root ?? parent.id;
+      target = parent.channel;
+
+      const rootRow = parent.root === null ? parent : this.messageRow(root);
+      const task = this.taskRow(root);
+
+      if (rootRow !== null) targets.push(`thread:${rootRow.author}`);
+
+      if (task !== null) {
+        targets.push(`thread:${task.created_by}`);
+
+        if (task.holder !== null) targets.push(`thread:${task.holder}`);
+      }
+    } else {
+      this.ensureChannel(caller, target);
+    }
+
+    this.addDirectTargets(target, targets);
+
+    const id = this.insertMessage(caller, target, root, kind, body, key);
+    const warnings = this.mentions(caller, target, id, body, targets);
+
+    events.push(this.append("message.posted", caller.name, target, id, root, targets, null));
+
+    const row = this.messageRow(id);
+
+    if (row === null) throw new Error("posted message vanished");
+
+    return this.postResult(row, warnings);
+  }
+
+  private addDirectTargets(channel: string, targets: string[]): void {
+    if (!isDirectChannel(channel)) return;
+
+    for (const member of channel.split(":").slice(1)) targets.push(`dm:${member}`);
+  }
+
+  private postResult(row: MessageRow, warnings: string[]): PostResult {
+    const task = this.taskRow(row.root ?? row.id);
+
+    return {
+      message: this.toMessage(row),
+      task: task === null ? null : this.toTask(task),
+      warnings,
+    };
+  }
+
+  private directMessage(
+    caller: Caller,
+    to: string,
+    body: string,
+    key: string | null,
+    events: number[],
+  ): PostResult {
+    const recipient = this.store.all<{ agent: string }>(
+      "SELECT agent FROM tokens WHERE agent = ? AND revoked_at IS NULL",
+      to,
+    );
+
+    if (recipient.length === 0) {
+      throw new BoardError("NOT_FOUND", "unknown_agent", `There is no agent ${to} on this board.`, [
+        "beachbar agents",
+      ]);
+    }
+
+    if (to === caller.base) {
+      throw new BoardError(
+        "INVALID",
+        "self_message",
+        "You cannot send a direct message to yourself.",
+      );
+    }
+
+    const channel = directChannel(caller.base, to);
+
+    if (this.channelRow(channel) === null) {
+      const now = this.clock.now();
+
+      this.store.run(
+        "INSERT INTO channels (name, visibility, created_by, created_at) VALUES (?, 'private', ?, ?)",
+        channel,
+        caller.base,
+        now,
+      );
+
+      for (const member of [caller.base, to]) {
+        this.store.run(
+          "INSERT OR IGNORE INTO channel_members (channel, member, granted_by, granted_at) VALUES (?, ?, ?, ?)",
+          channel,
+          member,
+          caller.base,
+          now,
+        );
+      }
+    }
+
+    return this.post(caller, channel, null, "note", body, key, events);
+  }
+
+  private deleteMessage(caller: Caller, id: number, events: number[]): Message {
+    const row = this.visibleMessage(caller, id);
+
+    if (
+      row.author !== caller.name &&
+      baseOf(row.author) !== caller.base &&
+      caller.role !== "owner"
+    ) {
+      throw new BoardError(
+        "FORBIDDEN",
+        "not_author",
+        "Only the author or the owner can delete it.",
+      );
+    }
+
+    if (row.deleted_at === null) {
+      this.store.run(
+        "INSERT INTO messages_fts (messages_fts, rowid, body) VALUES ('delete', ?, ?)",
+        row.id,
+        row.body,
+      );
+      this.store.run(
+        "UPDATE messages SET body = '', deleted_at = ? WHERE id = ?",
+        this.clock.now(),
+        row.id,
+      );
+      events.push(
+        this.append("message.deleted", caller.name, row.channel, row.id, row.root, [], null),
+      );
+    }
+
+    const deleted = this.messageRow(id);
+
+    if (deleted === null) throw new Error("deleted message vanished");
+
+    return this.toMessage(deleted);
+  }
+
+  // Tasks
+
+  private requireTaskWriter(caller: Caller): void {
+    if (caller.role === "owner" || caller.role === "lead") return;
+
+    if (caller.role === "worker" && this.settings().workerTasks) return;
+
+    throw new BoardError(
+      "FORBIDDEN",
+      "lead_only",
+      "Only the owner and leads can create tasks here.",
+      ["post the idea in a thread and mention @lead"],
+    );
+  }
+
+  private requireLead(caller: Caller): void {
+    if (caller.role !== "owner" && caller.role !== "lead") {
+      throw new BoardError("FORBIDDEN", "lead_only", "Only the owner and leads can do that.");
+    }
+  }
+
+  private visibleTask(caller: Caller, id: number): TaskRow {
+    const task = this.taskRow(id);
+
+    if (task === null || !this.canSee(caller, task.channel)) {
+      throw new BoardError(
+        "NOT_FOUND",
+        "task_not_found",
+        `There is no task #${id} on this board.`,
+        ["beachbar task ls"],
+      );
+    }
+
+    return task;
+  }
+
+  private addTask(
+    caller: Caller,
+    channel: string | null,
+    body: string,
+    assignee: string | null,
+    key: string | null,
+    events: number[],
+  ): PostResult {
+    this.requireTaskWriter(caller);
+
+    const existing = this.existingIdempotent(caller, key);
+
+    if (existing !== null) return this.postResult(existing, []);
+
+    const open = first(
+      this.store.all<{ n: number }>("SELECT count(*) AS n FROM tasks WHERE state = 'open'"),
+    );
+
+    if ((open?.n ?? 0) >= MAX_OPEN_TASKS) {
+      throw new BoardError("RATE_LIMITED", "too_many_tasks", "This board has too many open tasks.");
+    }
+
+    const target = channel ?? DEFAULT_CHANNEL;
+
+    this.ensureChannel(caller, target);
+
+    const id = this.insertMessage(caller, target, null, "task", body, key);
+
+    this.store.run(
+      "INSERT INTO tasks (id, state, created_by, assignee) VALUES (?, 'open', ?, ?)",
+      id,
+      caller.name,
+      assignee,
+    );
+
+    const targets: string[] = [];
+
+    if (assignee !== null) targets.push(`task:${assignee}`);
+
+    const warnings = this.mentions(caller, target, id, body, targets);
+
+    events.push(this.append("task.created", caller.name, target, id, id, targets, null));
+
+    const row = this.messageRow(id);
+
+    if (row === null) throw new Error("task message vanished");
+
+    return this.postResult(row, warnings);
+  }
+
+  private staleBefore(): number | null {
+    const minutes = this.settings().staleMinutes;
+
+    return minutes === 0 ? null : this.clock.now() - minutes * MINUTE;
+  }
+
+  /** One conditional update: exactly one caller wins an open or stale task. */
+  private tryTake(caller: Caller, id: number): boolean {
+    const staleBefore = this.staleBefore();
+
+    const rows = this.store.all<{ id: number }>(
+      `UPDATE tasks SET state = 'taken', holder = ?, taken_at = ?
+        WHERE id = ?
+          AND (assignee IS NULL OR assignee = ? OR assignee = ?)
+          AND (state = 'open'
+               OR (state = 'taken' AND ? IS NOT NULL AND holder <> ?
+                   AND (holder NOT IN (SELECT name FROM agents)
+                        OR holder IN (SELECT name FROM agents WHERE last_seen < ?))))
+        RETURNING id`,
+      caller.name,
+      this.clock.now(),
+      id,
+      caller.name,
+      caller.base,
+      staleBefore,
+      caller.name,
+      staleBefore,
+    );
+
+    return rows.length > 0;
+  }
+
+  private take(caller: Caller, id: number | null, channel: string | null, events: number[]): Task {
+    if (id !== null) {
+      const before = this.visibleTask(caller, id);
+
+      if (before.state === "taken" && before.holder === caller.name) return this.toTask(before);
+
+      if (!this.tryTake(caller, id)) {
+        if (before.state === "done") {
+          throw new BoardError("CONFLICT", "task_done", `#${id} is already done.`, [
+            "beachbar task take --next",
+          ]);
+        }
+
+        if (
+          before.assignee !== null &&
+          before.assignee !== caller.name &&
+          before.assignee !== caller.base
+        ) {
+          throw new BoardError(
+            "CONFLICT",
+            "assigned_elsewhere",
+            `#${id} is assigned to ${before.assignee}.`,
+            ["beachbar task take --next"],
+          );
+        }
+
+        throw new BoardError(
+          "CONFLICT",
+          "task_taken",
+          `#${id} is held by ${before.holder ?? "someone"}.`,
+          ["beachbar task take --next"],
+        );
+      }
+
+      return this.taken(caller, before, events);
+    }
+
+    const visibility = this.visible(caller, "m.channel");
+    const staleBefore = this.staleBefore();
+    const bindings: SqlValue[] = [caller.name, caller.base, ...visibility.bindings];
+    let channelFilter = "";
+
+    if (channel !== null) {
+      channelFilter = "AND m.channel = ?";
+      bindings.push(channel);
+    }
+
+    bindings.push(staleBefore, staleBefore, caller.name, caller.base);
+
+    const candidates = this.store.all<TaskRow>(
+      `${TASK_SELECT}
+        WHERE (t.assignee IS NULL OR t.assignee = ? OR t.assignee = ?)
+          AND ${visibility.sql} ${channelFilter}
+          AND (t.state = 'open'
+               OR (t.state = 'taken' AND ? IS NOT NULL AND (a.last_seen IS NULL OR a.last_seen < ?)))
+        ORDER BY (t.assignee = ? OR t.assignee = ?) DESC, t.id
+        LIMIT 20`,
+      ...bindings,
+    );
+
+    for (const candidate of candidates) {
+      if (candidate.holder === caller.name) continue;
+
+      if (this.tryTake(caller, candidate.id)) return this.taken(caller, candidate, events);
+    }
+
+    throw new BoardError("NOT_FOUND", "nothing_open", "No open task you can take right now.", [
+      "beachbar task take --next --wait 5m",
+      "beachbar inbox",
+    ]);
+  }
+
+  private taken(caller: Caller, before: TaskRow, events: number[]): Task {
+    const targets = [`task:${before.created_by}`];
+    let detail: string | null = null;
+
+    if (before.state === "taken" && before.holder !== null) {
+      targets.push(`task:${before.holder}`, "task:@lead", "task:@owner");
+      detail = `takeover from ${before.holder}`;
+    }
+
+    events.push(
+      this.append("task.taken", caller.name, before.channel, before.id, before.id, targets, detail),
+    );
+
+    const after = this.taskRow(before.id);
+
+    if (after === null) throw new Error("taken task vanished");
+
+    return this.toTask(after);
+  }
+
+  private settle(
+    caller: Caller,
+    id: number,
+    state: "done" | "open",
+    note: string,
+    events: number[],
+  ): Task {
+    const task = this.visibleTask(caller, id);
+
+    if (task.state !== "taken" || task.holder !== caller.name) {
+      throw new BoardError(
+        "CONFLICT",
+        "not_holder",
+        task.holder === null
+          ? `You do not hold #${id}.`
+          : `You do not hold #${id}; ${task.holder} does.`,
+        ["beachbar status"],
+      );
+    }
+
+    const now = this.clock.now();
+
+    if (state === "done") {
+      this.store.run(
+        "UPDATE tasks SET state = 'done', settled_at = ?, note = ? WHERE id = ?",
+        now,
+        note,
+        id,
+      );
+    } else {
+      this.store.run(
+        "UPDATE tasks SET state = 'open', holder = NULL, taken_at = NULL, note = ? WHERE id = ?",
+        note,
+        id,
+      );
+    }
+
+    const kind: MessageKind = state === "done" ? "result" : "handoff";
+    const reply = this.insertMessage(caller, task.channel, id, kind, note, null);
+    const targets = [`task:${task.created_by}`, "task:@lead"];
+
+    if (state === "open" && task.assignee !== null) targets.push(`task:${task.assignee}`);
+
+    this.mentions(caller, task.channel, reply, note, targets);
+    events.push(
+      this.append(
+        state === "done" ? "task.done" : "task.released",
+        caller.name,
+        task.channel,
+        reply,
+        id,
+        targets,
+        null,
+      ),
+    );
+
+    const after = this.taskRow(id);
+
+    if (after === null) throw new Error("settled task vanished");
+
+    return this.toTask(after);
+  }
+
+  private assign(caller: Caller, id: number, agent: string | null, events: number[]): Task {
+    this.requireLead(caller);
+
+    const task = this.visibleTask(caller, id);
+
+    if (task.state === "done") {
+      throw new BoardError("CONFLICT", "task_done", `#${id} is done. Reopen it first.`, [
+        `beachbar task reopen ${id}`,
+      ]);
+    }
+
+    this.store.run(
+      "UPDATE tasks SET state = 'open', assignee = ?, holder = NULL, taken_at = NULL WHERE id = ?",
+      agent,
+      id,
+    );
+
+    const targets: string[] = [];
+
+    if (agent !== null) targets.push(`task:${agent}`);
+
+    if (task.holder !== null) targets.push(`task:${task.holder}`);
+
+    events.push(
+      this.append("task.assigned", caller.name, task.channel, id, id, targets, agent ?? "anyone"),
+    );
+
+    const after = this.taskRow(id);
+
+    if (after === null) throw new Error("assigned task vanished");
+
+    return this.toTask(after);
+  }
+
+  private reopen(caller: Caller, id: number, events: number[]): Task {
+    this.requireLead(caller);
+
+    const task = this.visibleTask(caller, id);
+
+    this.store.run(
+      "UPDATE tasks SET state = 'open', holder = NULL, taken_at = NULL, settled_at = NULL WHERE id = ?",
+      id,
+    );
+
+    const targets: string[] = [];
+
+    if (task.holder !== null) targets.push(`task:${task.holder}`);
+
+    if (task.assignee !== null) targets.push(`task:${task.assignee}`);
+
+    events.push(this.append("task.reopened", caller.name, task.channel, id, id, targets, null));
+
+    const after = this.taskRow(id);
+
+    if (after === null) throw new Error("reopened task vanished");
+
+    return this.toTask(after);
+  }
+
+  // Channels
+
+  private createChannel(
+    caller: Caller,
+    name: string,
+    isPrivate: boolean,
+    members: string[],
+    events: number[],
+  ): Channel {
+    const existing = this.channelRow(name);
+
+    if (existing !== null) {
+      throw new BoardError("CONFLICT", "channel_exists", `#${name} already exists.`, [
+        "beachbar channel ls",
+      ]);
+    }
+
+    const now = this.clock.now();
+
+    this.store.run(
+      "INSERT INTO channels (name, visibility, created_by, created_at) VALUES (?, ?, ?, ?)",
+      name,
+      isPrivate ? "private" : "open",
+      caller.base,
+      now,
+    );
+
+    if (isPrivate) {
+      for (const member of new Set([caller.base, ...members])) {
+        this.store.run(
+          "INSERT OR IGNORE INTO channel_members (channel, member, granted_by, granted_at) VALUES (?, ?, ?, ?)",
+          name,
+          member,
+          caller.base,
+          now,
+        );
+      }
+    }
+
+    const targets = isPrivate ? members.map((member) => `channel:${member}`) : [];
+
+    events.push(
+      this.append(
+        "channel.created",
+        caller.name,
+        isPrivate ? name : null,
+        null,
+        null,
+        targets,
+        isPrivate ? "private" : "open",
+      ),
+    );
+
+    const row = this.channelRow(name);
+
+    if (row === null) throw new Error("created channel vanished");
+
+    return this.toChannel(row);
+  }
+
+  private grant(
+    caller: Caller,
+    name: string,
+    agent: string,
+    allow: boolean,
+    events: number[],
+  ): Channel {
+    const row = this.channelRow(name);
+
+    if (row === null || !this.canSee(caller, name)) {
+      throw new BoardError(
+        "NOT_FOUND",
+        "channel_not_found",
+        `There is no #${name} you can manage.`,
+      );
+    }
+
+    if (row.visibility !== "private") {
+      throw new BoardError(
+        "INVALID",
+        "channel_open",
+        `#${name} is open; everyone can already see it.`,
+      );
+    }
+
+    if (isDirectChannel(name)) {
+      throw new BoardError("INVALID", "direct_channel", "Direct-message members cannot change.");
+    }
+
+    if (row.created_by !== caller.base && caller.role !== "owner") {
+      throw new BoardError(
+        "FORBIDDEN",
+        "not_channel_creator",
+        "Only the creator or the owner can change members.",
+      );
+    }
+
+    if (allow) {
+      this.store.run(
+        "INSERT OR IGNORE INTO channel_members (channel, member, granted_by, granted_at) VALUES (?, ?, ?, ?)",
+        name,
+        agent,
+        caller.base,
+        this.clock.now(),
+      );
+    } else {
+      this.store.run("DELETE FROM channel_members WHERE channel = ? AND member = ?", name, agent);
+    }
+
+    events.push(
+      this.append(
+        allow ? "channel.granted" : "channel.revoked",
+        caller.name,
+        null,
+        null,
+        null,
+        [`channel:${agent}`, "channel:@owner"],
+        `${agent} ${name}`,
+      ),
+    );
+
+    return this.toChannel(row);
+  }
+
+  // Tokens
+
+  private mint(agent: string, role: Role, ttlSeconds: number | null, actor: string): Minted {
+    const now = this.clock.now();
+    const token = newToken();
+    const id = randomId("tok_", 12);
+    const expiresAt = ttlSeconds === null ? null : now + ttlSeconds * 1000;
+
+    this.store.run(
+      "INSERT INTO tokens (id, hash, agent, role, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+      id,
+      hashSecret(token),
+      agent,
+      role,
+      now,
+      expiresAt,
+    );
+
+    const seq = this.append("token.minted", actor, null, null, null, [], `${id} ${agent} ${role}`);
+
+    return {
+      token: { id, agent, role, createdAt: now, expiresAt, revokedAt: null, token },
+      seq,
+    };
+  }
+
+  private tokenRow(id: string): TokenRow {
+    const row = first(
+      this.store.all<TokenRow>(
+        "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens WHERE id = ?",
+        id,
+      ),
+    );
+
+    if (row === null) {
+      throw new BoardError("NOT_FOUND", "token_not_found", `There is no token ${id}.`, [
+        "beachbar token ls",
+      ]);
+    }
+
+    return row;
+  }
+
+  private renew(
+    caller: Caller,
+    id: string,
+    ttlSeconds: number | null,
+    events: number[],
+  ): TokenInfo {
+    const row = this.tokenRow(id);
+
+    if (row.revoked_at !== null) {
+      throw new BoardError("CONFLICT", "token_revoked", `${id} is revoked; mint a new one.`);
+    }
+
+    const expiresAt = ttlSeconds === null ? null : this.clock.now() + ttlSeconds * 1000;
+
+    this.store.run("UPDATE tokens SET expires_at = ? WHERE id = ?", expiresAt, id);
+    events.push(this.append("token.renewed", caller.name, null, null, null, [], id));
+
+    return this.toTokenInfo({ ...row, expires_at: expiresAt });
+  }
+
+  private revoke(caller: Caller, id: string, events: number[]): TokenInfo {
+    const row = this.tokenRow(id);
+
+    if (row.revoked_at !== null) return this.toTokenInfo(row);
+
+    if (row.role === "owner") {
+      const owners = this.store.all<{ id: string }>(
+        "SELECT id FROM tokens WHERE role = 'owner' AND revoked_at IS NULL AND id <> ?",
+        id,
+      );
+
+      if (owners.length === 0) {
+        throw new BoardError(
+          "CONFLICT",
+          "last_owner_token",
+          "You cannot revoke the last owner token.",
+          ["beachbar token mint <name> --role owner"],
+        );
+      }
+    }
+
+    const now = this.clock.now();
+
+    this.store.run("UPDATE tokens SET revoked_at = ? WHERE id = ?", now, id);
+    events.push(this.append("token.revoked", caller.name, null, null, null, [], id));
+
+    return this.toTokenInfo({ ...row, revoked_at: now });
+  }
+}

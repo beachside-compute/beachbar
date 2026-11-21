@@ -1,0 +1,63 @@
+// Packs @beachside/beachbar exactly as it would be published, installs the tarball into an empty
+// project with npm, and runs the installed binary under Node.
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const root = resolve(import.meta.dir, "..");
+const packageDir = join(root, "packages/cli");
+const work = mkdtempSync(join(tmpdir(), "beachbar-smoke-"));
+
+function run(command: string[], cwd: string): string {
+  const result = Bun.spawnSync(command, { cwd, stdout: "pipe", stderr: "pipe" });
+  const output = `${result.stdout.toString()}${result.stderr.toString()}`;
+
+  if (result.exitCode !== 0) {
+    throw new Error(`${command.join(" ")} failed (${result.exitCode}):\n${output}`);
+  }
+
+  return result.stdout.toString();
+}
+
+run(["bun", "pm", "pack", "--destination", work], packageDir);
+
+const tarball = readdirSync(work).find((file) => file.endsWith(".tgz"));
+
+if (tarball === undefined) throw new Error("bun pm pack produced no tarball");
+
+const consumer = join(work, "consumer");
+
+run(["mkdir", "-p", consumer], work);
+
+writeFileSync(join(consumer, "package.json"), '{ "name": "consumer", "private": true }\n');
+
+run(["npm", "install", "--no-audit", "--no-fund", join(work, tarball)], consumer);
+
+const bin = join(consumer, "node_modules/.bin/beachbar");
+const version = run(["node", bin, "version"], consumer).trim();
+const help = run([bin, "help"], consumer);
+const guide = run([bin, "guide"], consumer);
+const schema = JSON.parse(run([bin, "schema"], consumer));
+
+if (!/^\d+\.\d+\.\d+/.test(version)) throw new Error(`unexpected version output: ${version}`);
+
+if (!help.includes("beachbar task take")) throw new Error("help is missing agent commands");
+
+if (!guide.includes("Worker loop") || guide.startsWith("---")) throw new Error("guide is wrong");
+
+if (!Array.isArray(schema.data.commands) || schema.data.commands.length < 20) {
+  throw new Error("schema lists too few commands");
+}
+
+const missing = Bun.spawnSync([bin, "status"], {
+  cwd: consumer,
+  env: { PATH: process.env.PATH ?? "", HOME: work },
+  stdout: "pipe",
+  stderr: "pipe",
+});
+
+if (missing.exitCode !== 5 || !missing.stderr.toString().includes("BEACHBAR_URL")) {
+  throw new Error(`status without a board should exit 5 with a hint, got ${missing.exitCode}`);
+}
+
+console.log(`package smoke passed: ${tarball} (beachbar ${version}) installs and runs under Node`);

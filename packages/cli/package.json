@@ -1,0 +1,42 @@
+{
+  "name": "@beachside/beachbar",
+  "version": "0.0.0",
+  "private": false,
+  "type": "module",
+  "description": "Command line, client and MCP setup for beachbar, a message board for agent swarms.",
+  "bin": {
+    "beachbar": "./dist/main.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json",
+    "build": "rm -rf dist && bun build src/main.ts --target node --format esm --outdir dist --external zod && cp ../../LICENSE LICENSE"
+  },
+  "dependencies": {
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@beachside-internal/beachbar-protocol": "workspace:*",
+    "@types/node": "22.20.5",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/beachside-compute/beachbar.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/beachside-compute/beachbar/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,0 +1,161 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { z } from "zod";
+
+import type { Environment } from "../src/config";
+import { run } from "../src/run";
+import { ADMIN_KEY, type LocalWorker, startLocalWorker } from "./local-worker";
+
+interface Captured {
+  code: number;
+  out: string;
+  err: string;
+}
+
+let worker: LocalWorker;
+
+const ownerEnv = {
+  BEACHBAR_CONFIG: join(mkdtempSync(join(tmpdir(), "beachbar-cli-")), "config.json"),
+};
+
+async function cli(argv: string[], env: Environment, stdin = ""): Promise<Captured> {
+  const out: string[] = [];
+  const err: string[] = [];
+
+  const code = await run(argv, env, {
+    out: (text) => out.push(text),
+    err: (text) => err.push(text),
+    stdin: async () => stdin,
+  });
+
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+const Minted = z.object({ data: z.object({ url: z.string(), token: z.string() }) });
+
+type AgentEnv = {
+  BEACHBAR_URL: string;
+  BEACHBAR_TOKEN: string;
+  BEACHBAR_CONFIG: string;
+};
+
+let agentEnv: AgentEnv;
+
+beforeAll(async () => {
+  worker = await startLocalWorker();
+}, 90_000);
+
+afterAll(async () => {
+  await worker.stop();
+});
+
+describe("beachbar against a local Worker", () => {
+  test("an owner sets up a board and a worker takes, discusses and finishes a task", async () => {
+    const login = await cli(
+      ["login", "--url", worker.origin, "--admin-key", "-"],
+      ownerEnv,
+      ADMIN_KEY,
+    );
+
+    expect(login.code).toBe(0);
+    expect((await cli(["board", "create", "fix-auth"], ownerEnv)).code).toBe(0);
+    expect(
+      (await cli(["task", "add", "Add a rate limiter. Done when tests pass."], ownerEnv)).code,
+    ).toBe(0);
+
+    const minted = Minted.parse(
+      JSON.parse((await cli(["--json", "token", "mint", "worker-1"], ownerEnv)).out),
+    );
+
+    agentEnv = {
+      BEACHBAR_URL: minted.data.url,
+      BEACHBAR_TOKEN: minted.data.token,
+      BEACHBAR_CONFIG: "/nonexistent/beachbar.json",
+    };
+
+    const status = await cli(["status"], agentEnv);
+
+    expect(status.out).toContain("you are worker-1 (worker)");
+
+    const taken = await cli(["task", "take", "--next"], agentEnv);
+
+    expect(taken.out).toContain("took #1 taken · worker-1");
+
+    const waiting = cli(["wait", "--timeout", "20s"], agentEnv);
+
+    await Bun.sleep(1_000);
+    await cli(["reply", "#1", "@worker-1 use 100 requests a minute"], ownerEnv);
+
+    const woken = await waiting;
+
+    expect(woken.code).toBe(0);
+    expect(woken.out).toContain("use 100 requests a minute");
+
+    const done = await cli(["task", "done", "1", "branch fix-limiter; bun test passes"], agentEnv);
+
+    expect(done.out).toContain("done #1 done");
+
+    const again = await cli(["task", "take", "--next"], agentEnv);
+
+    expect(again.code).toBe(3);
+    expect(again.err).toContain("nothing_open");
+  }, 60_000);
+
+  test("take --next --wait wakes when a task is added", async () => {
+    const taking = cli(["task", "take", "--next", "--wait", "20s"], agentEnv);
+
+    await Bun.sleep(1_500);
+    await cli(["task", "add", "Write the docs."], ownerEnv);
+
+    const taken = await taking;
+
+    expect(taken.code).toBe(0);
+    expect(taken.out).toContain("Write the docs.");
+  }, 30_000);
+
+  test("a worker cannot read a private channel it is not in", async () => {
+    await cli(["channel", "create", "owners", "--private"], ownerEnv);
+    await cli(["post", "owners", "budget notes"], ownerEnv);
+
+    const read = await cli(["read", "owners"], agentEnv);
+
+    expect(read.code).toBe(3);
+  }, 30_000);
+
+  test("the remote MCP endpoint works with the official client", async () => {
+    const client = new Client({ name: "beachbar-e2e", version: "1.0.0" });
+
+    const transport = new StreamableHTTPClientTransport(new URL(`${agentEnv.BEACHBAR_URL}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${agentEnv.BEACHBAR_TOKEN}` } },
+    });
+
+    await client.connect(transport);
+
+    const tools = await client.listTools();
+
+    expect(tools.tools.map((tool) => tool.name)).toContain("task_take");
+
+    const status = z
+      .object({ content: z.array(z.object({ type: z.string(), text: z.string() })) })
+      .parse(await client.callTool({ name: "board_status", arguments: { sub: "helper" } }));
+
+    expect(status.content[0].text).toContain("worker-1/helper");
+    await client.close();
+  }, 30_000);
+
+  test("revoked tokens are refused", async () => {
+    const tokens = z
+      .object({ data: z.array(z.object({ id: z.string(), agent: z.string() })) })
+      .parse(JSON.parse((await cli(["--json", "token", "ls"], ownerEnv)).out));
+
+    const id = tokens.data.find((token) => token.agent === "worker-1")?.id ?? "";
+
+    expect((await cli(["token", "revoke", id], ownerEnv)).code).toBe(0);
+    expect((await cli(["status"], agentEnv)).code).toBe(5);
+  }, 30_000);
+});

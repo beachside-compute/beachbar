@@ -1,0 +1,74 @@
+name: Release npm package
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/cli/package.json"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate and pack without publishing.
+        required: true
+        default: true
+        type: boolean
+concurrency:
+  group: release-npm
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Install npm 11 CLI
+        run: npm install --global npm@11.15.0
+      - run: bun install --frozen-lockfile
+      - name: Plan release
+        id: plan
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version packages/cli/package.json)
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if npm view "@beachside/beachbar@${version}" version >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "@beachside/beachbar@${version} is already on npm; nothing to release." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Qualify
+        if: steps.plan.outputs.publish == 'true'
+        run: bun run lint && bun run format:check && bun run check && bun run test && bun run package:smoke
+      - name: Pack
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          (cd packages/cli && bun pm pack --destination "$RUNNER_TEMP/release")
+          ls -l "$RUNNER_TEMP/release"
+      - name: Publish with npm trusted publishing
+        if: steps.plan.outputs.publish == 'true' && (github.event_name == 'push' || inputs.dry_run == false)
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          NPM_TAG: ${{ contains(steps.plan.outputs.version, '-') && 'next' || 'latest' }}
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          npm publish "$RUNNER_TEMP"/release/*.tgz --access public --tag "$NPM_TAG"
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/v${VERSION}" -f sha="${SHA}" >/dev/null
+          gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --title "v${VERSION}" --notes-file packages/cli/CHANGELOG.md --verify-tag

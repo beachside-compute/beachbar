@@ -456,7 +456,8 @@ describe("messages", () => {
     const harness = setup();
     const worker = harness.mint("worker-1", "worker");
 
-    for (let index = 0; index < 60; index += 1) post(harness, worker, `update ${index}`);
+    // Creating the identity on first use spends one write from the same bucket.
+    for (let index = 0; index < 59; index += 1) post(harness, worker, `update ${index}`);
 
     expect(failure(() => post(harness, worker, "one more")).reason).toBe("rate_limited");
     harness.clock.advance(60_000);
@@ -531,5 +532,172 @@ describe("subagents", () => {
     });
 
     expect(inbox(harness, worker, "reviewer").events).toHaveLength(0);
+  });
+});
+
+describe("review regressions", () => {
+  test("a private task cannot be assigned to a non-member and stays out of their status", () => {
+    const harness = setup();
+    const outsider = harness.mint("worker-1", "worker");
+
+    harness.run(harness.owner, {
+      op: "channel.create",
+      name: "secret",
+      private: true,
+      members: [],
+    });
+
+    const refused = failure(() =>
+      harness.run(harness.owner, {
+        op: "task.add",
+        channel: "secret",
+        body: "rotate the keys",
+        assignee: "worker-1",
+        idempotencyKey: null,
+      }),
+    );
+
+    expect(refused.reason).toBe("assignee_not_member");
+
+    const id = PostResult.parse(
+      harness.run(harness.owner, {
+        op: "task.add",
+        channel: "secret",
+        body: "rotate the keys",
+        assignee: null,
+        idempotencyKey: null,
+      }),
+    ).message.id;
+
+    expect(
+      failure(() => harness.run(harness.owner, { op: "task.assign", id, agent: "worker-1" }))
+        .reason,
+    ).toBe("assignee_not_member");
+
+    const seen = Status.parse(harness.run(outsider, { op: "status" }));
+
+    expect(seen.openTasks).toBe(0);
+    expect(seen.assigned).toHaveLength(0);
+    expect(Status.parse(harness.run(harness.owner, { op: "status" })).openTasks).toBe(1);
+  });
+
+  test("grant events reach the grantee but not other agents watching everything", () => {
+    const harness = setup();
+    const member = harness.mint("worker-1", "worker");
+
+    harness.mint("worker-2", "worker");
+    harness.mint("worker-3", "worker");
+    harness.run(member, { op: "channel.create", name: "secret", private: true, members: [] });
+
+    const caller = harness.board.authenticate({
+      tokenHash: hashSecret(member),
+      sub: null,
+      client: "test",
+    });
+
+    const outcome = harness.board.execute(caller, {
+      op: "channel.grant",
+      name: "secret",
+      agent: "worker-2",
+    });
+
+    const watch = (identity: string): number =>
+      harness.board.deliver(
+        { mode: "all", identity, role: "worker", tokenId: "unused", thread: null, advance: false },
+        outcome.events,
+      ).length;
+
+    expect(watch("worker-3")).toBe(0);
+    expect(watch("worker-2")).toBe(1);
+  });
+
+  test("a thread wait leaves the inbox alone", () => {
+    const harness = setup();
+    const author = harness.mint("worker-1", "worker");
+    const reader = harness.mint("worker-2", "worker");
+    const root = post(harness, reader, "root");
+
+    const caller = harness.board.authenticate({
+      tokenHash: hashSecret(author),
+      sub: null,
+      client: "test",
+    });
+
+    const outcome = harness.board.execute(caller, {
+      op: "post",
+      channel: null,
+      replyTo: root,
+      kind: "note",
+      body: "reply for @worker-2",
+      idempotencyKey: null,
+    });
+
+    const subscription = {
+      mode: "thread" as const,
+      identity: "worker-2",
+      role: "worker" as const,
+      tokenId: "unused",
+      thread: root,
+      advance: true,
+    };
+
+    const delivered = harness.board.deliver(subscription, outcome.events);
+
+    expect(delivered).toHaveLength(1);
+    harness.board.acknowledge(subscription, delivered[0].seq);
+    expect(inbox(harness, reader).events).toHaveLength(1);
+  });
+
+  test("a sandbox has a cap on subagent names", () => {
+    const harness = setup();
+    const worker = harness.mint("worker-1", "worker");
+
+    for (let index = 0; index < 32; index += 1) {
+      harness.run(worker, { op: "status" }, `sub-${index}`);
+    }
+
+    expect(failure(() => harness.run(worker, { op: "status" }, "one-more")).reason).toBe(
+      "too_many_subagents",
+    );
+
+    harness.clock.advance(2 * 86_400_000);
+    expect(Status.parse(harness.run(worker, { op: "status" }, "one-more")).me.name).toBe(
+      "worker-1/one-more",
+    );
+  });
+
+  test("a whitespace-only search finds nothing instead of failing", () => {
+    const harness = setup();
+
+    expect(
+      harness.board.execute(
+        harness.board.authenticate({
+          tokenHash: hashSecret(harness.owner),
+          sub: null,
+          client: "test",
+        }),
+        // The schema trims and refuses this; the core still must not hand FTS5 an empty match.
+        { op: "search", query: "   ", limit: 10 },
+      ).data,
+    ).toEqual([]);
+  });
+
+  test("an expired owner token does not count as another owner", () => {
+    const harness = setup();
+
+    harness.run(harness.owner, { op: "token.mint", agent: "owner", role: "owner", ttlSeconds: 60 });
+    harness.clock.advance(120_000);
+
+    const tokens = z
+      .array(z.object({ id: z.string(), expiresAt: z.number().nullable() }))
+      .parse(harness.run(harness.owner, { op: "token.list" }));
+
+    const lasting = tokens.find((token) => token.expiresAt === null);
+
+    expect(lasting).toBeDefined();
+    expect(
+      failure(() => harness.run(harness.owner, { op: "token.revoke", id: lasting?.id ?? "" }))
+        .reason,
+    ).toBe("last_owner_token");
   });
 });

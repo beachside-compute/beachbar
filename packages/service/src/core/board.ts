@@ -164,11 +164,29 @@ const WRITES_PER_MINUTE = 60;
 
 const MAX_AGENTS = 500;
 
+/** Subagent identities one sandbox may have at once. */
+const MAX_SUBS_PER_SANDBOX = 32;
+
+/** Mentions pinged per message, and unknown mentions that get name suggestions. */
+const MAX_MENTIONS = 20;
+
+const MAX_SUGGESTIONS = 3;
+
+const MAX_CHANNELS = 200;
+
+/** Replies one thread read returns: the newest ones. */
+const MAX_THREAD_REPLIES = 500;
+
+/** An identity unseen this long, holding nothing, makes room when a cap is reached. */
+const IDLE_IDENTITY_MS = 24 * 60 * MINUTE;
+
 const MAX_OPEN_TASKS = 1_000;
 
 const LOCKOUT_FAILURES = 30;
 
 const LOCKOUT_WINDOW_MS = 10 * MINUTE;
+
+const MAX_TRACKED_CLIENTS = 1_000;
 
 const SEEN_WRITE_INTERVAL_MS = 15_000;
 
@@ -396,20 +414,25 @@ export class BoardCore {
       ...seqs,
     );
 
-    const delivered = this.matching(subscription, rows);
+    return this.matching(subscription, rows);
+  }
 
-    if (subscription.advance && delivered.length > 0) {
-      this.advance(subscription.identity, delivered[delivered.length - 1].seq);
-    }
+  /**
+   * Marks inbox events read once the reader has them: call it only after the send succeeded.
+   * Only inbox subscriptions move the inbox cursor; thread, task and board waits never do.
+   */
+  acknowledge(subscription: Subscription, seq: number): void {
+    if (subscription.mode !== "inbox" || !subscription.advance) return;
 
-    return delivered;
+    this.advance(subscription.identity, seq);
   }
 
   /** What a new subscription receives at once: pending inbox events, or nothing. */
   pending(subscription: Subscription): Pending {
     if (subscription.mode !== "inbox") return { events: [], cursor: this.head() };
 
-    const inbox = this.inbox(this.callerFor(subscription), !subscription.advance, 50);
+    // Read without advancing; the caller acknowledges once the events are sent.
+    const inbox = this.inbox(this.callerFor(subscription), true, 50);
 
     return { events: inbox.events, cursor: inbox.cursor };
   }
@@ -535,6 +558,20 @@ export class BoardCore {
   private recordFailure(client: string, now: number): void {
     const current = this.failures.get(client);
 
+    // Best effort and per object instance: the map is lost when the object sleeps, and old
+    // windows are dropped so a spray of client addresses cannot grow it without bound.
+    if (current === undefined && this.failures.size >= MAX_TRACKED_CLIENTS) {
+      for (const [key, entry] of this.failures) {
+        if (now - entry.since > LOCKOUT_WINDOW_MS) this.failures.delete(key);
+      }
+
+      if (this.failures.size >= MAX_TRACKED_CLIENTS) {
+        const oldest = this.failures.keys().next().value;
+
+        if (oldest !== undefined) this.failures.delete(oldest);
+      }
+    }
+
     if (current === undefined) this.failures.set(client, { count: 1, since: now });
     else current.count += 1;
   }
@@ -548,10 +585,36 @@ export class BoardCore {
     );
 
     if (existing === null) {
-      const count = first(this.store.all<{ n: number }>("SELECT count(*) AS n FROM agents"));
+      // A new identity is a write: it spends the sandbox's budget, so reads cannot mint rows.
+      this.spendBase(base);
 
-      if ((count?.n ?? 0) >= MAX_AGENTS) {
-        throw new BoardError("RATE_LIMITED", "too_many_agents", "This board has too many agents.");
+      if (
+        name !== base &&
+        this.identities("base = ? AND name != base", base) >= MAX_SUBS_PER_SANDBOX
+      ) {
+        this.pruneIdle("base = ? AND name != base", base, now);
+
+        if (this.identities("base = ? AND name != base", base) >= MAX_SUBS_PER_SANDBOX) {
+          throw new BoardError(
+            "RATE_LIMITED",
+            "too_many_subagents",
+            `This sandbox already has ${MAX_SUBS_PER_SANDBOX} subagent names active.`,
+            ["reuse a sub-name; unused ones are freed after a day"],
+          );
+        }
+      }
+
+      if (this.identities("1 = 1", null) >= MAX_AGENTS) {
+        // Only subagent names are freed: a sandbox's own identity keeps its inbox cursor.
+        this.pruneIdle("name != base", null, now);
+
+        if (this.identities("1 = 1", null) >= MAX_AGENTS) {
+          throw new BoardError(
+            "RATE_LIMITED",
+            "too_many_agents",
+            "This board has too many agents.",
+          );
+        }
       }
 
       // A sandbox starts from the beginning, so mentions made before its first call still reach
@@ -575,10 +638,39 @@ export class BoardCore {
     }
   }
 
+  private identities(where: string, base: string | null): number {
+    const bindings: SqlValue[] = base === null ? [] : [base];
+
+    return (
+      first(
+        this.store.all<{ n: number }>(
+          `SELECT count(*) AS n FROM agents WHERE ${where}`,
+          ...bindings,
+        ),
+      )?.n ?? 0
+    );
+  }
+
+  /** Forgets identities unseen for a day that hold no task; their messages keep their author. */
+  private pruneIdle(where: string, base: string | null, now: number): void {
+    const bindings: SqlValue[] = base === null ? [] : [base];
+
+    this.store.run(
+      `DELETE FROM agents WHERE ${where} AND last_seen < ?
+         AND name NOT IN (SELECT holder FROM tasks WHERE state = 'taken' AND holder IS NOT NULL)`,
+      ...bindings,
+      now - IDLE_IDENTITY_MS,
+    );
+  }
+
   /** A token bucket per sandbox, so a looping agent cannot flood the board. */
   private spend(caller: Caller): void {
+    this.spendBase(caller.base);
+  }
+
+  private spendBase(base: string): void {
     const now = this.clock.now();
-    const bucket = this.buckets.get(caller.base) ?? { tokens: WRITES_PER_MINUTE, at: now };
+    const bucket = this.buckets.get(base) ?? { tokens: WRITES_PER_MINUTE, at: now };
 
     const refilled = Math.min(
       WRITES_PER_MINUTE,
@@ -591,7 +683,7 @@ export class BoardCore {
       ]);
     }
 
-    this.buckets.set(caller.base, { tokens: refilled - 1, at: now });
+    this.buckets.set(base, { tokens: refilled - 1, at: now });
   }
 
   private settings(): Settings {
@@ -721,7 +813,13 @@ export class BoardCore {
   private reasonFor(subscription: Subscription, caller: Caller, row: EventRow): string | null {
     if (row.type.startsWith("token.") && caller.role !== "owner") return null;
 
-    if (row.channel !== null && !this.canSee(caller, row.channel)) return null;
+    if (
+      row.channel !== null &&
+      !this.canSee(caller, row.channel) &&
+      !this.aboutCaller(caller, row)
+    ) {
+      return null;
+    }
 
     switch (subscription.mode) {
       case "all":
@@ -732,6 +830,9 @@ export class BoardCore {
         const thread = subscription.thread;
 
         if (thread === null) return null;
+
+        // A wait on a thread is for other people's replies, not the waiter's own.
+        if (row.actor === caller.name) return null;
 
         if (row.task === thread || row.msg === thread) return "thread";
 
@@ -747,6 +848,13 @@ export class BoardCore {
 
         return targetReason(row.targets, caller.name, caller.role, row.actor);
     }
+  }
+
+  /** A membership change reaches the member it names, even once they can no longer see the channel. */
+  private aboutCaller(caller: Caller, row: EventRow): boolean {
+    if (row.type !== "channel.granted" && row.type !== "channel.revoked") return false;
+
+    return targetReason(row.targets, caller.name, caller.role, row.actor) !== null;
   }
 
   private toEvent(row: EventRow, reason: string): BoardEvent {
@@ -778,23 +886,32 @@ export class BoardCore {
       ),
     );
 
+    const visibility = this.visible(caller, "m.channel");
+
     const holding = this.store
       .all<TaskRow>(
-        `${TASK_SELECT} WHERE t.state = 'taken' AND t.holder = ? ORDER BY t.id`,
+        `${TASK_SELECT} WHERE t.state = 'taken' AND t.holder = ? AND ${visibility.sql} ORDER BY t.id`,
         caller.name,
+        ...visibility.bindings,
       )
       .map((row) => this.toTask(row));
 
     const assigned = this.store
       .all<TaskRow>(
-        `${TASK_SELECT} WHERE t.state = 'open' AND (t.assignee = ? OR t.assignee = ?) ORDER BY t.id`,
+        `${TASK_SELECT} WHERE t.state = 'open' AND (t.assignee = ? OR t.assignee = ?) AND ${visibility.sql} ORDER BY t.id`,
         caller.name,
         caller.base,
+        ...visibility.bindings,
       )
       .map((row) => this.toTask(row));
 
+    // Only tasks the caller could take or read count.
     const open = first(
-      this.store.all<{ n: number }>("SELECT count(*) AS n FROM tasks WHERE state = 'open'"),
+      this.store.all<{ n: number }>(
+        `SELECT count(*) AS n FROM tasks t JOIN messages m ON m.id = t.id
+          WHERE t.state = 'open' AND ${visibility.sql}`,
+        ...visibility.bindings,
+      ),
     );
 
     const peek = this.inbox(caller, true, 200);
@@ -947,8 +1064,18 @@ export class BoardCore {
     const rootId = target.root ?? target.id;
     const root = target.root === null ? target : this.visibleMessage(caller, rootId);
 
+    const visibility = this.visible(caller, "channel");
+
     const replies = this.store
-      .all<MessageRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE root = ? ORDER BY id`, rootId)
+      .all<MessageRow>(
+        `SELECT ${MESSAGE_COLUMNS} FROM messages
+          WHERE root = ? AND ${visibility.sql}
+          ORDER BY id DESC LIMIT ?`,
+        rootId,
+        ...visibility.bindings,
+        MAX_THREAD_REPLIES,
+      )
+      .reverse()
       .map((row) => this.toMessage(row));
 
     const task = this.taskRow(rootId);
@@ -1006,6 +1133,8 @@ export class BoardCore {
       .split(/\s+/)
       .flatMap((term) => (term.length > 0 ? [`"${term.replaceAll('"', '""')}"`] : []))
       .join(" ");
+
+    if (terms.length === 0) return [];
 
     const visibility = this.visible(caller, "m.channel");
 
@@ -1177,6 +1306,7 @@ export class BoardCore {
       return;
     }
 
+    this.requireChannelRoom();
     this.store.run(
       "INSERT INTO channels (name, visibility, created_by, created_at) VALUES (?, 'open', ?, ?)",
       channel,
@@ -1244,8 +1374,16 @@ export class BoardCore {
       .map((row) => row.name);
 
     const known = new Set(names);
+    const parsed = parseMentions(body);
+    let suggestions = 0;
 
-    for (const mention of parseMentions(body)) {
+    if (parsed.length > MAX_MENTIONS) {
+      warnings.push(
+        `only the first ${MAX_MENTIONS} mentions were pinged; use a channel or @all for more`,
+      );
+    }
+
+    for (const mention of parsed.slice(0, MAX_MENTIONS)) {
       if (mention === "all" && caller.role !== "owner" && caller.role !== "lead") {
         warnings.push("@all is for the owner and leads; nobody was pinged by it");
         continue;
@@ -1255,7 +1393,8 @@ export class BoardCore {
         mention === "lead" || mention === "owner" || mention === "all" ? `@${mention}` : mention;
 
       if (!target.startsWith("@") && !known.has(target)) {
-        const close = closeNames(target, names);
+        suggestions += 1;
+        const close = suggestions <= MAX_SUGGESTIONS ? closeNames(target, names) : [];
 
         warnings.push(
           `@${target} matches nobody on this board` +
@@ -1276,6 +1415,31 @@ export class BoardCore {
     }
 
     return warnings;
+  }
+
+  private requireChannelRoom(): void {
+    const count = first(this.store.all<{ n: number }>("SELECT count(*) AS n FROM channels"));
+
+    if ((count?.n ?? 0) < MAX_CHANNELS) return;
+
+    throw new BoardError(
+      "RATE_LIMITED",
+      "too_many_channels",
+      `This board already has ${MAX_CHANNELS} channels.`,
+      ["post in an existing channel: beachbar channel ls"],
+    );
+  }
+
+  /** A task in a private channel goes only to someone who can read that channel. */
+  private requireAssignable(agent: string, channel: string): void {
+    if (this.reachable(agent, channel)) return;
+
+    throw new BoardError(
+      "FORBIDDEN",
+      "assignee_not_member",
+      `${agent} cannot read #${channel}, so the task cannot be assigned to them.`,
+      [`beachbar channel grant ${channel} ${baseOf(agent)}`],
+    );
   }
 
   private reachable(target: string, channel: string): boolean {
@@ -1520,6 +1684,8 @@ export class BoardCore {
 
     this.ensureChannel(caller, target);
 
+    if (assignee !== null) this.requireAssignable(assignee, target);
+
     const id = this.insertMessage(caller, target, null, "task", body, key);
 
     this.store.run(
@@ -1742,6 +1908,8 @@ export class BoardCore {
       ]);
     }
 
+    if (agent !== null) this.requireAssignable(agent, task.channel);
+
     this.store.run(
       "UPDATE tasks SET state = 'open', assignee = ?, holder = NULL, taken_at = NULL WHERE id = ?",
       agent,
@@ -1809,6 +1977,7 @@ export class BoardCore {
 
     const now = this.clock.now();
 
+    this.requireChannelRoom();
     this.store.run(
       "INSERT INTO channels (name, visibility, created_by, created_at) VALUES (?, ?, ?, ?)",
       name,
@@ -1903,7 +2072,7 @@ export class BoardCore {
       this.append(
         allow ? "channel.granted" : "channel.revoked",
         caller.name,
-        null,
+        name,
         null,
         null,
         [`channel:${agent}`, "channel:@owner"],
@@ -1984,8 +2153,11 @@ export class BoardCore {
 
     if (row.role === "owner") {
       const owners = this.store.all<{ id: string }>(
-        "SELECT id FROM tokens WHERE role = 'owner' AND revoked_at IS NULL AND id <> ?",
+        `SELECT id FROM tokens
+          WHERE role = 'owner' AND revoked_at IS NULL AND id <> ?
+            AND (expires_at IS NULL OR expires_at > ?)`,
         id,
+        this.clock.now(),
       );
 
       if (owners.length === 0) {

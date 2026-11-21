@@ -29,7 +29,15 @@ import {
 import { AdminClient, type BoardClient, boardUrl, originOf } from "./client";
 import type { Context } from "./context";
 import skillText from "../../../skills/beachbar/SKILL.md" with { type: "text" };
-import { looksLikeId, parseDuration, parseId, parseTtl, readText, usage } from "./input";
+import {
+  looksLikeId,
+  parseDuration,
+  parseId,
+  parseTtl,
+  readText,
+  splitChannel,
+  usage,
+} from "./input";
 import { VERSION } from "./version";
 
 type JsonValue = z.core.util.JSONType;
@@ -281,12 +289,11 @@ const agentCommands: CommandSpec[] = [
     },
     run: async (context, input) => {
       const board = context.board();
-      const args = [...input.args];
-      let channel: string | null = null;
+      const file = text(input, "file");
+      const [named, args] = splitChannel(input.args, file !== undefined);
+      const channel = named === null ? null : channelArg(named);
 
-      if (args.length > 1 && args[0] !== "-") channel = channelArg(args.shift());
-
-      const body = await readText(args, text(input, "file"), context.io, "message");
+      const body = await readText(args, file, context.io, "message");
       const kind = text(input, "kind") ?? "note";
 
       if (kind !== "note" && kind !== "result" && kind !== "handoff") {
@@ -409,12 +416,11 @@ const agentCommands: CommandSpec[] = [
       for: { type: "string", description: "Assign it to one agent." },
     },
     run: async (context, input) => {
-      const args = [...input.args];
-      let channel: string | null = null;
+      const file = text(input, "file");
+      const [named, args] = splitChannel(input.args, file !== undefined);
+      const channel = named === null ? null : channelArg(named);
 
-      if (args.length > 1 && args[0] !== "-") channel = channelArg(args.shift());
-
-      const body = await readText(args, text(input, "file"), context.io, "brief");
+      const body = await readText(args, file, context.io, "brief");
       const assignee = text(input, "for");
 
       const result = await context

@@ -35,6 +35,16 @@ export const AUTH_HEADER = "x-beachbar-auth";
 
 export const PROTOCOL_HEADER = "x-beachbar-protocol";
 
+/** Open WebSockets per board, and per token. */
+const MAX_SOCKETS = 256;
+
+const MAX_SOCKETS_PER_TOKEN = 8;
+
+const ThreadParam = z
+  .string()
+  .regex(/^\d{1,15}$/, "thread is a message number")
+  .transform(Number);
+
 const InternalAuth = z.object({
   tokenHash: z.string(),
   sub: z.string().nullable(),
@@ -64,11 +74,14 @@ export function failure(cause: unknown): Failure {
   };
 }
 
-function send(socket: WebSocket, frame: SocketFrame): void {
+/** Sends one frame; false when the socket closed in between, so nothing may be marked read. */
+function send(socket: WebSocket, frame: SocketFrame): boolean {
   try {
     socket.send(JSON.stringify(frame));
+
+    return true;
   } catch {
-    // The socket closed between selection and send; nothing to deliver to.
+    return false;
   }
 }
 
@@ -127,6 +140,17 @@ export class BoardObject extends DurableObject<Env> {
     return { ok: true, data: null };
   }
 
+  /** Checks a token, with the same lockout as every other call. Serialized like `run`. */
+  async verify(auth: AuthInput): Promise<string> {
+    try {
+      this.core.authenticate(auth);
+
+      return JSON.stringify({ ok: true, data: null });
+    } catch (cause) {
+      return JSON.stringify(failure(cause));
+    }
+  }
+
   /** Runs one command. The reply is the serialized envelope, so the Worker can pass it through. */
   async run(auth: AuthInput, command: BoardCommand): Promise<string> {
     let reply: Result<Json>;
@@ -157,19 +181,45 @@ export class BoardObject extends DurableObject<Env> {
       const caller = this.core.authenticate(auth);
       const url = new URL(request.url);
       const thread = url.searchParams.get("thread");
+      const mode = SubscriptionMode.parse(url.searchParams.get("mode") ?? "inbox");
+
+      if ((mode === "thread") !== (thread !== null)) {
+        throw new BoardError(
+          "INVALID",
+          "bad_thread",
+          "A thread wait needs a thread id, and only a thread wait takes one.",
+        );
+      }
+
+      const open = this.ctx.getWebSockets();
+
+      if (
+        open.length >= MAX_SOCKETS ||
+        this.ctx.getWebSockets(caller.tokenId).length >= MAX_SOCKETS_PER_TOKEN
+      ) {
+        throw new BoardError("RATE_LIMITED", "too_many_sockets", "Too many open waits.", [
+          "close other waits or watches on this token",
+        ]);
+      }
 
       attachment = {
-        mode: SubscriptionMode.parse(url.searchParams.get("mode") ?? "inbox"),
+        mode,
         identity: caller.name,
         role: caller.role,
         tokenId: caller.tokenId,
-        thread: thread === null ? null : Number(thread),
+        thread: thread === null ? null : ThreadParam.parse(thread),
         advance: url.searchParams.get("peek") !== "1",
         once: url.searchParams.get("once") === "1",
       };
     } catch (cause) {
       const result = failure(cause);
-      const status = result.error.code === "UNAUTHORIZED" ? 401 : 400;
+
+      const status =
+        result.error.code === "UNAUTHORIZED"
+          ? 401
+          : result.error.code === "RATE_LIMITED"
+            ? 429
+            : 400;
 
       return Response.json(result, { status });
     }
@@ -177,13 +227,16 @@ export class BoardObject extends DurableObject<Env> {
     const pair = new WebSocketPair();
     const server = pair[1];
 
-    this.ctx.acceptWebSocket(server);
+    // Tagged with the token, so the per-token cap can count its sockets.
+    this.ctx.acceptWebSocket(server, [attachment.tokenId]);
     server.serializeAttachment(attachment);
 
     const pending = this.core.pending(attachment);
 
     if (pending.events.length > 0) {
-      send(server, { type: "events", events: pending.events, cursor: pending.cursor });
+      if (send(server, { type: "events", events: pending.events, cursor: pending.cursor })) {
+        this.core.acknowledge(attachment, pending.cursor);
+      }
 
       if (attachment.once) closeQuietly(server, 1000, "delivered");
     } else {
@@ -231,7 +284,10 @@ export class BoardObject extends DurableObject<Env> {
 
       if (events.length === 0) continue;
 
-      send(socket, { type: "events", events, cursor: events[events.length - 1].seq });
+      const last = events[events.length - 1].seq;
+
+      if (send(socket, { type: "events", events, cursor: last }))
+        this.core.acknowledge(subscription, last);
 
       if (attachment.once) closeQuietly(socket, 1000, "delivered");
     }

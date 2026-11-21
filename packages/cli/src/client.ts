@@ -8,14 +8,15 @@ import {
   BoardInfo,
   Channel,
   CreatedBoard,
-  ErrorBody,
+  Envelope,
   IDEMPOTENCY_HEADER,
   Inbox,
   Message,
   MintedToken,
   PostResult,
   Settings,
-  SocketFrame,
+  parseFrame,
+  type SocketFrame,
   Status,
   SUB_HEADER,
   type SubscriptionMode,
@@ -28,11 +29,6 @@ import {
 } from "@beachside-internal/beachbar-protocol";
 
 import { VERSION } from "./version";
-
-const Envelope = z.union([
-  z.object({ ok: z.literal(true), data: z.json() }),
-  z.object({ ok: z.literal(false), error: ErrorBody }),
-]);
 
 type JsonValue = z.core.util.JSONType;
 
@@ -100,7 +96,7 @@ export class HttpClient {
       }
 
       const text = await response.text();
-      let parsed: z.ZodSafeParseResult<z.infer<typeof Envelope>>;
+      let parsed: z.ZodSafeParseResult<Envelope>;
 
       try {
         parsed = Envelope.safeParse(JSON.parse(text));
@@ -193,17 +189,17 @@ export class Subscription {
 
         if (data === "pong") return;
 
-        const frame = SocketFrame.safeParse(JSON.parse(data));
+        const frame = parseFrame(data);
 
-        if (!frame.success) return;
+        if (frame === null) return;
 
-        if (frame.data.type === "closing") {
-          finish(false, new BoardError("UNAUTHORIZED", "token_revoked", frame.data.reason));
+        if (frame.type === "closing") {
+          finish(false, new BoardError("UNAUTHORIZED", "token_revoked", frame.reason));
 
           return;
         }
 
-        if (onFrame(frame.data)) finish(true, null);
+        if (onFrame(frame)) finish(true, null);
       });
       socket.addEventListener("error", () =>
         finish(
@@ -216,8 +212,18 @@ export class Subscription {
       socket.addEventListener("close", (event) => {
         if (event.code === 4001) {
           finish(false, new BoardError("UNAUTHORIZED", "token_revoked", "The token was revoked."));
-        } else {
+        } else if (event.code === 1000 || event.code === 1005) {
           finish(false, null);
+        } else {
+          finish(
+            false,
+            new BoardError(
+              "UNAVAILABLE",
+              "socket_closed",
+              `The board closed the connection (code ${event.code}).`,
+              ["run the command again"],
+            ),
+          );
         }
       });
     });
@@ -506,5 +512,11 @@ export function boardUrl(origin: string, id: string): string {
 }
 
 export function originOf(url: string): string {
+  if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) {
+    throw new BoardError("INVALID", "bad_url", `${url} is not an http(s) URL.`, [
+      "check BEACHBAR_URL or the URL you passed",
+    ]);
+  }
+
   return new URL(url).origin;
 }

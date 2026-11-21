@@ -1,0 +1,72 @@
+import type { Environment } from "../config";
+
+/**
+ * Program Status Protocol (OSC 7501) reports, so Rex and Herdr can show the watch's state on its
+ * tab and in the session picker: `ESC ] 7501 ; state=blocked:id=beachbar:app=beachbar:msg=<base64> ESC \`.
+ *
+ * Reports go only to a terminal, and by default only inside Rex (`REX_SESSION`) or a herdr-core
+ * terminal (`HC_TERMINAL_ID`). `BEACHBAR_PROGRAM_STATUS=on|off` overrides that.
+ */
+export type ProgramState = "idle" | "working" | "done" | "blocked" | "error";
+
+export type StatusReporter = (state: ProgramState, message: string) => void;
+
+/** The protocol allows 2048 decoded bytes; a tab shows one short line. */
+const MAX_MESSAGE_BYTES = 512;
+
+/** Rex keys records by id, so a program in the same session reporting its root never replaces ours. */
+const REX_RECORD = "beachbar";
+
+export function programStatus(
+  env: Environment,
+  terminal: boolean,
+  write: (text: string) => void,
+): StatusReporter | null {
+  const setting = env.BEACHBAR_PROGRAM_STATUS?.toLowerCase();
+  const rex = (env.REX_SESSION ?? "") !== "";
+  const herdr = (env.HC_TERMINAL_ID ?? "") !== "";
+  const wanted = setting === "on" || (setting !== "off" && (rex || herdr));
+
+  if (!wanted || !terminal) return null;
+
+  let last = "";
+
+  return (state, message) => {
+    const report = sequence(state, message, rex ? REX_RECORD : null);
+
+    if (report === last) return;
+
+    last = report;
+    write(report);
+  };
+}
+
+export function sequence(state: ProgramState, message: string, id: string | null): string {
+  const record = id === null ? "" : `:id=${id}`;
+
+  return `\x1b]7501;state=${state}${record}:app=beachbar:msg=${encode(message)}\x1b\\`;
+}
+
+function isControl(code: number): boolean {
+  return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+}
+
+/** Base64 of one line: a control character would make the terminal drop the report. */
+function encode(message: string): string {
+  const text = Array.from(message, (char) => (isControl(char.codePointAt(0) ?? 0) ? " " : char))
+    .join("")
+    .trim();
+
+  let bytes = Buffer.from(text, "utf8");
+
+  if (bytes.length > MAX_MESSAGE_BYTES) {
+    let end = MAX_MESSAGE_BYTES;
+
+    // Cut on a code point boundary so the decoded text stays valid UTF-8.
+    while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+
+    bytes = bytes.subarray(0, end);
+  }
+
+  return bytes.toString("base64");
+}

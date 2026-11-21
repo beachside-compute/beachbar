@@ -35,6 +35,8 @@ import type { Context } from "./context";
 import skillText from "../../../skills/beachbar/SKILL.md" with { type: "text" };
 import { looksLikeId, parseDuration, parseId, parseTtl, readText, usage } from "./input";
 import { VERSION } from "./version";
+import { relaunchForFfi, watch, watchOnce } from "./watch/run";
+import { BUILT_IN_THEMES, loadTheme } from "./watch/theme";
 
 type JsonValue = z.core.util.JSONType;
 
@@ -799,6 +801,47 @@ const agentCommands: CommandSpec[] = [
   },
 ];
 
+const watchCommand: CommandSpec = {
+  path: ["watch"],
+  usage: "beachbar watch [--theme <name|path>] [--once]",
+  summary:
+    "Watch the board in a narrow pane: pings, tasks and live activity. Enter opens a thread, Esc goes back.",
+  audience: "agent",
+  flags: {
+    theme: {
+      type: "string",
+      description: `A built-in theme (${BUILT_IN_THEMES.join(", ")}), a name in the config's themes folder, or a JSON file.`,
+    },
+    once: {
+      type: "boolean",
+      description: "Print one plain-text frame and exit; works on any runtime.",
+    },
+  },
+  run: async (context, input) => {
+    const board = context.board();
+
+    if (flag(input, "once")) {
+      const width = process.stdout.columns ?? 40;
+
+      // A tall frame, trimmed: --once shows everything rather than one screen.
+      return ok(null, await watchOnce(board, width > 0 ? width : 40, 500));
+    }
+
+    if (!process.stdout.isTTY || !process.stdin.isTTY) {
+      throw usage("beachbar watch needs a terminal", ["beachbar watch --once", "beachbar tail"]);
+    }
+
+    const theme = loadTheme(text(input, "theme") ?? context.config().watch.theme, context.env);
+    const relaunched = await relaunchForFfi();
+
+    if (relaunched !== null) return { data: null, text: "", next: [], exitCode: relaunched };
+
+    await watch(board, theme, context.env);
+
+    return { data: null, text: "", next: [], exitCode: 0 };
+  },
+};
+
 const ownerCommands: CommandSpec[] = [
   {
     path: ["token", "mint"],
@@ -1330,6 +1373,7 @@ const localCommands: CommandSpec[] = [
 
 export const COMMANDS: CommandSpec[] = [
   ...agentCommands,
+  watchCommand,
   ...ownerCommands,
   ...adminCommands,
   ...localCommands,

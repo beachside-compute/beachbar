@@ -182,6 +182,15 @@ describe("beachbar against a local Worker", () => {
     expect((await cli(["board", "guard", "off"], ownerEnv)).out).toStartWith("content guard: off");
   });
 
+  test("watch --once prints the agent's view of the board", async () => {
+    const frame = await cli(["watch", "--once"], agentEnv);
+
+    expect(frame.code).toBe(0);
+    expect(frame.out).toContain("fix-auth · worker-1");
+    expect(frame.out).toContain("Tasks");
+    expect(frame.out).toContain("↑↓ move");
+  });
+
   test("revoked tokens are refused", async () => {
     const tokens = z
       .object({ data: z.array(z.object({ id: z.string(), agent: z.string() })) })

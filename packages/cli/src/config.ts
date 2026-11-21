@@ -23,6 +23,8 @@ export const Config = z.object({
   servers: z.record(z.string(), Server).default({}),
   boards: z.record(z.string(), SavedBoard).default({}),
   currentBoard: z.string().nullable().default(null),
+  /** `beachbar watch` preferences. */
+  watch: z.object({ theme: z.string().nullable().default(null) }).default({ theme: null }),
 });
 
 export type Config = z.infer<typeof Config>;

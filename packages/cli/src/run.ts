@@ -165,7 +165,8 @@ export async function run(argv: string[], env: Environment, io: Io): Promise<num
   const words = wordIndexes(argv).map((index) => argv[index]);
 
   if (argv.length === 0 || words[0] === "help" || (words.length === 0 && argv.includes("--help"))) {
-    io.out(help());
+    // With --json, help is the same machine-readable command list `schema` prints.
+    io.out(json ? schema() : help());
 
     return 0;
   }
@@ -222,7 +223,19 @@ export async function run(argv: string[], env: Environment, io: Io): Promise<num
   }
 
   if (booleans.has("help")) {
-    io.out(commandHelp(found.spec));
+    io.out(
+      json
+        ? JSON.stringify({
+            ok: true,
+            data: {
+              command: found.spec.path.join(" "),
+              usage: found.spec.usage,
+              summary: found.spec.summary,
+              flags: found.spec.flags,
+            },
+          })
+        : commandHelp(found.spec),
+    );
 
     return 0;
   }

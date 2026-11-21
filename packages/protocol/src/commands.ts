@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { GuardCheck, GuardMode, Role } from "./models";
+import { GuardCheck, GuardMode, PostKind, Role } from "./models";
 import { AgentName, ChannelName, Identity } from "./names";
 
 export const MAX_BODY_BYTES = 16 * 1024;
@@ -12,7 +12,7 @@ const Body = z
     message: `text is longer than ${MAX_BODY_BYTES} bytes`,
   });
 
-const Note = z.string().min(1, "a note is required").max(4_096);
+export const Note = z.string().min(1, "a note is required").max(4_096);
 
 const MessageId = z.number().int().positive();
 
@@ -42,12 +42,12 @@ export const BoardCommand = z.discriminatedUnion("op", [
     thread: MessageId.nullable(),
     limit: Limit,
   }),
-  z.object({ op: z.literal("search"), query: z.string().min(1).max(200), limit: Limit }),
+  z.object({ op: z.literal("search"), query: z.string().trim().min(1).max(200), limit: Limit }),
   z.object({
     op: z.literal("post"),
     channel: ChannelName.nullable(),
     replyTo: MessageId.nullable(),
-    kind: z.enum(["note", "result", "handoff"]),
+    kind: PostKind,
     body: Body,
     idempotencyKey: IdempotencyKey,
   }),
@@ -113,8 +113,6 @@ export const BoardCommand = z.discriminatedUnion("op", [
 ]);
 
 export type BoardCommand = z.infer<typeof BoardCommand>;
-
-export type BoardOp = BoardCommand["op"];
 
 /** The text the guard checks for a command, or null when the command is not guarded. */
 export function guardedText(command: BoardCommand): string | null {

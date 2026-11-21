@@ -1,6 +1,6 @@
 import { BoardError } from "@beachside-internal/beachbar-protocol";
 
-import { AdminClient, BoardClient } from "./client";
+import { AdminClient, BoardClient, originOf } from "./client";
 import {
   type Config,
   type Environment,
@@ -50,6 +50,8 @@ export class Context {
     const token = nonEmpty(this.env.BEACHBAR_TOKEN);
 
     if (this.options.board === null && url !== null && token !== null) {
+      originOf(url);
+
       return new BoardClient(url, token, sub);
     }
 

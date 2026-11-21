@@ -7,6 +7,8 @@ import {
   Identity,
   Inbox,
   MAX_HTTP_WAIT_SECONDS,
+  Note,
+  PostKind,
   PostResult,
   Status,
   SubName,
@@ -24,8 +26,18 @@ import {
 
 import type { Json } from "./core/board";
 import type { Env } from "./env";
-import { type BoardRequest, bridgeWait, decodeCommand, runCommand } from "./http";
+import {
+  type BoardRequest,
+  bridgeWait,
+  decodeCommand,
+  readBody,
+  requireAuth,
+  runCommand,
+} from "./http";
+
 import { SERVICE_VERSION } from "./version";
+
+const MAX_BATCH = 20;
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -96,7 +108,7 @@ const PostArgs = z.object({
   text: z.string().min(1).describe("Markdown text. Mention someone with @name."),
   reply_to: MessageRef.optional().describe("Reply in this thread or task."),
   channel: ChannelName.optional().describe("Channel for a new thread. Default general."),
-  kind: z.enum(["note", "result", "handoff"]).default("note"),
+  kind: PostKind.default("note"),
   ...Sub,
 });
 
@@ -115,12 +127,9 @@ const TakeArgs = z.object({
 const UpdateArgs = z.object({
   id: MessageRef,
   action: z.enum(["done", "release"]),
-  note: z
-    .string()
-    .min(1)
-    .describe(
-      "For done: the result, branch or PR, and the command that proves it. For release: what is done and what is left.",
-    ),
+  note: Note.describe(
+    "For done: the result, branch or PR, and the command that proves it. For release: what is done and what is left.",
+  ),
   ...Sub,
 });
 
@@ -416,16 +425,28 @@ export async function handleMcp(
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   }
 
+  // Metadata too needs a valid token, so tool schemas and the lockout cannot be probed.
+  await requireAuth(board);
+
   let payload: z.core.util.JSONType;
 
   try {
-    payload = z.json().parse(await request.json());
-  } catch {
+    payload = z.json().parse(JSON.parse(await readBody(request)));
+  } catch (cause) {
+    if (cause instanceof BoardError) throw cause;
+
     return Response.json(rpcError(null, -32700, "parse error"), { status: 400 });
   }
 
   const batch = Array.isArray(payload);
   const messages = Array.isArray(payload) ? payload : [payload];
+
+  if (messages.length > MAX_BATCH) {
+    return Response.json(rpcError(null, -32600, `at most ${MAX_BATCH} messages per batch`), {
+      status: 400,
+    });
+  }
+
   const replies: Json[] = [];
 
   for (const raw of messages) {

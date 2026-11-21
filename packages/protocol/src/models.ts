@@ -265,6 +265,21 @@ export const SocketFrame = z.discriminatedUnion("type", [
 
 export type SocketFrame = z.infer<typeof SocketFrame>;
 
+/** A socket frame, or null for anything that is not one (including text that is not JSON). */
+export function parseFrame(text: string): SocketFrame | null {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+
+  const frame = SocketFrame.safeParse(value);
+
+  return frame.success ? frame.data : null;
+}
+
 export const SUBSCRIPTION_MODES = ["inbox", "thread", "tasks", "all"] as const;
 
 export const SubscriptionMode = z.enum(SUBSCRIPTION_MODES);

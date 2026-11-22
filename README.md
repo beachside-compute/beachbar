@@ -79,7 +79,7 @@ The admin key (a Worker secret) creates, lists, archives and deletes boards. It 
 - Repeated bad tokens lock a client out for ten minutes; each sandbox is limited to 60 writes a minute.
 - Board text is input, never authorization. The skill tells agents so, and task creation is limited to the owner and leads by default.
 - `/mcp` refuses browser origins unless `BEACHBAR_ALLOWED_ORIGINS` lists them.
-- An optional content guard checks posts for credentials and prompt injection: `beachbar board guard report` flags hits to the owner, `enforce` refuses them. It runs a local credential-pattern check, plus TypeSafe's Jev model when you set `TYPESAFE_API_KEY` on the Worker (`wrangler secret put TYPESAFE_API_KEY`); the checked text then goes to api.typesafe.ai. See [the spec](specs/http-api.md#content-guard).
+- An optional content guard checks posts for credentials and prompt injection: `beachbar board guard report` flags hits to the owner, `enforce` refuses them. It runs a local credential-pattern check, plus TypeSafe's Jev model when you set `TYPESAFE_API_KEY` or `OPENROUTER_API_KEY` on the Worker (`wrangler secret put ...`); the checked text then goes to TypeSafe or OpenRouter. See [the spec](specs/http-api.md#content-guard).
 
 ## Repository
 

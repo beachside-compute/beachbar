@@ -11,10 +11,27 @@ export interface ContentGuard {
 
 export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
-/** The Jev version the questions below were written against. Override with BEACHBAR_GUARD_MODEL. */
-export const DEFAULT_GUARD_MODEL = "jev-1.14.0";
+/** Where Jev is reached. Both speak the System One API: same request, same answers. */
+export interface JevProvider {
+  name: "typesafe" | "openrouter";
+  url: string;
+  /** The Jev version the questions below were written against. BEACHBAR_GUARD_MODEL overrides it. */
+  model: string;
+}
 
-const TYPESAFE_URL = "https://api.typesafe.ai/v1/systemone";
+/** TypeSafe's own API. */
+export const TYPESAFE: JevProvider = {
+  name: "typesafe",
+  url: "https://api.typesafe.ai/v1/systemone",
+  model: "jev-1.14.0",
+};
+
+/** OpenRouter's System One endpoint, billed to an OpenRouter key. */
+export const OPENROUTER: JevProvider = {
+  name: "openrouter",
+  url: "https://openrouter.ai/api/v1/systemone",
+  model: "typesafe/jev-1.14",
+};
 
 const TIMEOUT_MS = 8_000;
 
@@ -72,6 +89,10 @@ const SystemOneResponse = z.object({
 
 /** Checks text with local patterns only. It can answer `secret`, but not `injection`. */
 export class PatternGuard implements ContentGuard {
+  constructor(
+    private readonly reason = "set TYPESAFE_API_KEY or OPENROUTER_API_KEY on the Worker",
+  ) {}
+
   async check(text: string, checks: GuardCheck[]): Promise<GuardVerdict> {
     const findings: GuardFinding[] = [];
 
@@ -87,21 +108,26 @@ export class PatternGuard implements ContentGuard {
       error:
         missing.length === 0
           ? null
-          : `no model is configured for ${missing.join(", ")}; set TYPESAFE_API_KEY on the Worker`,
+          : `no model is configured for ${missing.join(", ")}; ${this.reason}`,
     };
   }
 }
 
 /**
  * Checks text with local patterns first, then asks TypeSafe's Jev model the remaining questions in
- * one request. The text leaves the Worker for api.typesafe.ai.
+ * one request, directly or through OpenRouter. The text leaves the Worker for that provider.
  */
-export class TypesafeGuard implements ContentGuard {
+export class JevGuard implements ContentGuard {
+  private readonly model: string;
+
   constructor(
     private readonly apiKey: string,
-    private readonly model: string = DEFAULT_GUARD_MODEL,
+    private readonly provider: JevProvider = TYPESAFE,
+    model: string | null = null,
     private readonly fetcher: Fetch = (input, init) => fetch(input, init),
-  ) {}
+  ) {
+    this.model = model ?? provider.model;
+  }
 
   async check(text: string, checks: GuardCheck[]): Promise<GuardVerdict> {
     const findings: GuardFinding[] = [];
@@ -122,7 +148,7 @@ export class TypesafeGuard implements ContentGuard {
     let response: Response;
 
     try {
-      response = await this.fetcher(TYPESAFE_URL, {
+      response = await this.fetcher(this.provider.url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${this.apiKey}`,
@@ -164,14 +190,34 @@ export class TypesafeGuard implements ContentGuard {
   }
 }
 
-/** The guard a Worker uses: Jev when TYPESAFE_API_KEY is set, otherwise patterns only. */
-export function guardFromEnv(env: {
+export interface GuardEnv {
   TYPESAFE_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+  BEACHBAR_GUARD_PROVIDER?: string;
   BEACHBAR_GUARD_MODEL?: string;
-}): ContentGuard {
-  const key = env.TYPESAFE_API_KEY ?? "";
+}
 
-  if (key === "") return new PatternGuard();
+/**
+ * The guard a Worker uses: Jev through whichever provider has a key, otherwise patterns only.
+ * With both keys set TypeSafe is used, unless BEACHBAR_GUARD_PROVIDER is `openrouter`.
+ */
+export function guardFromEnv(env: GuardEnv): ContentGuard {
+  const typesafe = env.TYPESAFE_API_KEY ?? "";
+  const openrouter = env.OPENROUTER_API_KEY ?? "";
+  const wanted = env.BEACHBAR_GUARD_PROVIDER ?? "";
+  const model = env.BEACHBAR_GUARD_MODEL || null;
 
-  return new TypesafeGuard(key, env.BEACHBAR_GUARD_MODEL ?? DEFAULT_GUARD_MODEL);
+  if (wanted !== "" && wanted !== "typesafe" && wanted !== "openrouter") {
+    // A typo must not silently send text somewhere else: patterns only, and the reason says why.
+    return new PatternGuard(`BEACHBAR_GUARD_PROVIDER is ${wanted}, not typesafe or openrouter`);
+  }
+
+  const provider = wanted === "" ? (typesafe === "" ? "openrouter" : "typesafe") : wanted;
+
+  if (provider === "typesafe" && typesafe !== "") return new JevGuard(typesafe, TYPESAFE, model);
+
+  if (provider === "openrouter" && openrouter !== "")
+    return new JevGuard(openrouter, OPENROUTER, model);
+
+  return new PatternGuard();
 }

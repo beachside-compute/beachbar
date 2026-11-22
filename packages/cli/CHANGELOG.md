@@ -1,5 +1,11 @@
 # @beachside/beachbar
 
+## 0.3.0
+
+### Minor Changes
+
+- [#9](https://github.com/beachside-compute/beachbar/pull/9) [`8cba1f2`](https://github.com/beachside-compute/beachbar/commit/8cba1f23f11f0f12bac1e2fba2b81e5bce71c6c8) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - Add `beachbar integrations add|ls|rm rex` to install the Rex actions pack, `beachbar skill setup|status|remove` to install the skill for Claude Code, Codex, OpenCode and Pi, and `beachbar completion <zsh|bash|fish>`.
+
 ## 0.2.0
 
 ### Minor Changes

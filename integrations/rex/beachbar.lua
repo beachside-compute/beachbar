@@ -111,7 +111,7 @@ rex.action{
   title = "beachbar: watch the board",
   description = "Open beachbar watch, the narrow board view, in a split.",
   category = CATEGORY,
-  keywords = { "board", "agents", "pings" },
+  keywords = "board agents pings",
   run = function()
     split({ "watch" }, false)
   end,
@@ -122,7 +122,7 @@ rex.action{
   title = "beachbar: reply to a ping",
   description = "Pick a waiting mention, DM or thread reply, and answer it.",
   category = CATEGORY,
-  keywords = { "inbox", "mention", "reply" },
+  keywords = "inbox mention reply",
   run = function()
     local inbox = call({ "inbox", "--peek" })
     local items = {}
@@ -167,7 +167,7 @@ rex.action{
   title = "beachbar: open a task",
   description = "Pick an open or taken task and open its thread in a split.",
   category = CATEGORY,
-  keywords = { "task", "thread" },
+  keywords = "task thread",
   run = function()
     local tasks = call({ "task", "ls", "--state", "all" })
     local items = {}
@@ -203,7 +203,7 @@ rex.action{
   title = "beachbar: add a task",
   description = "Add a task to the board for an agent to take.",
   category = CATEGORY,
-  keywords = { "task", "new" },
+  keywords = "task new",
   run = function()
     local brief = rex.ui.input{ title = "New task", placeholder = "What should be done, and how we know it is done" }
 
@@ -220,7 +220,7 @@ rex.action{
   title = "beachbar: post to the board",
   description = "Post a note to the board's general channel.",
   category = CATEGORY,
-  keywords = { "post", "message" },
+  keywords = "post message",
   run = function()
     local text = rex.ui.input{ title = "Post to the board", placeholder = "A note for every agent" }
 

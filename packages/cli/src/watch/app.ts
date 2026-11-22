@@ -1,5 +1,6 @@
 import type { CliRenderer, RGBA, TextChunk, TextRenderable } from "@opentui/core";
 
+import { cells, safeText } from "./cells";
 import type { WatchController } from "./controller";
 import type { StatusReporter } from "./program-status";
 import type { ColorSpec, Style, Theme } from "./theme";
@@ -9,7 +10,7 @@ import type { Line } from "./view";
 export type OpenTui = typeof import("@opentui/core");
 
 /** Spans as OpenTUI chunks in the theme's colours. A selected line is padded to the full width. */
-export function toChunks(tui: OpenTui, lines: Line[], theme: Theme, width: number): TextChunk[] {
+function toChunks(tui: OpenTui, lines: Line[], theme: Theme, width: number): TextChunk[] {
   const color = (spec: ColorSpec, background: boolean): RGBA => {
     if (spec === "default") {
       return background ? tui.RGBA.defaultBackground() : tui.RGBA.defaultForeground();
@@ -45,7 +46,9 @@ export function toChunks(tui: OpenTui, lines: Line[], theme: Theme, width: numbe
 
     let used = 0;
 
-    for (const part of entry.spans) {
+    for (const span of entry.spans) {
+      // Lines from `render` are already clean; this keeps any other caller from reaching the terminal raw.
+      const part = { text: safeText(span.text).replace(/\n/g, " "), role: span.role };
       const style = entry.selected ? theme.styles.selected : theme.styles[part.role];
 
       chunks.push(
@@ -54,7 +57,7 @@ export function toChunks(tui: OpenTui, lines: Line[], theme: Theme, width: numbe
           entry.selected ? { ...style, bold: style.bold || theme.styles[part.role].bold } : style,
         ),
       );
-      used += Array.from(part.text).length;
+      used += cells(part.text);
     }
 
     // Pad every line so a themed background fills the pane, and a selected line reads as a bar.
@@ -89,8 +92,12 @@ export function mount(
 
   renderer.root.add(text);
 
+  let closed = false;
+
   const redraw = (): void => {
-    const width = Math.max(10, renderer.terminalWidth);
+    if (closed) return;
+
+    const width = Math.max(1, renderer.terminalWidth);
     const height = Math.max(3, renderer.terminalHeight);
     const frame = controller.frame(width, height);
 
@@ -98,16 +105,23 @@ export function mount(
 
     const tab = controller.tabStatus();
 
-    status?.(tab.state, tab.message);
+    status?.(tab.state, tab.message, tab.board);
   };
 
   renderer.keyInput.on("keypress", (key) => {
+    if (closed) return;
+
     void controller.key(key.name, key.ctrl).then((result) => {
-      if (result === "quit") onQuit();
-      else if (result === "redraw") redraw();
+      if (result === "quit") {
+        closed = true;
+        onQuit();
+      } else if (result === "redraw") {
+        redraw();
+      }
     });
   });
 
+  controller.onChange = redraw;
   renderer.on("resize", redraw);
   redraw();
 

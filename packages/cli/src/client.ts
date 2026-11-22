@@ -282,8 +282,10 @@ export class BoardClient {
     return Status.parse(await this.send("POST", "/status", { text }));
   }
 
-  async inbox(peek: boolean, waitSeconds: number): Promise<Inbox> {
+  async inbox(peek: boolean, waitSeconds: number, limit?: number): Promise<Inbox> {
     const query = new URLSearchParams({ peek: peek ? "1" : "0", wait: String(waitSeconds) });
+
+    if (limit !== undefined) query.set("limit", String(limit));
 
     return Inbox.parse(await this.get("/inbox", query));
   }

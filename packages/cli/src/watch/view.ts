@@ -1,6 +1,15 @@
 import { age, channelLabel } from "@beachside-internal/beachbar-protocol";
 
-import { type WatchState, activeTasks, pings, rows } from "./model";
+import { cells, clip, flat, safeText, take } from "./cells";
+import {
+  type PingKind,
+  type WatchState,
+  activeTasks,
+  pingLabel,
+  pings,
+  rows,
+  selectedIndex,
+} from "./model";
 import type { StyleRole } from "./theme";
 
 export interface Span {
@@ -20,41 +29,35 @@ const line = (...spans: Span[]): Line => ({ spans, selected: false });
 
 const blank = (): Line => line(span(""));
 
-/** Characters, not UTF-16 units, so names with emoji do not split. */
-function length(text: string): number {
-  return Array.from(text).length;
-}
-
-function clip(text: string, width: number): string {
-  const chars = Array.from(text);
-
-  if (chars.length <= width) return text;
-
-  return width <= 1 ? chars.slice(0, width).join("") : `${chars.slice(0, width - 1).join("")}…`;
-}
-
-/** Cuts a line's spans to the width. */
-export function fit(source: Line, width: number): Line {
+/** Cuts a line's spans to `width` terminal cells, removing control characters on the way. */
+function fit(source: Line, width: number): Line {
   const spans: Span[] = [];
   let room = width;
 
   for (const part of source.spans) {
     if (room <= 0) break;
 
-    const text = length(part.text) > room ? clip(part.text, room) : part.text;
+    const safe = safeText(part.text).replace(/\n/g, " ");
+    const text = cells(safe) > room ? clip(safe, room) : safe;
 
     spans.push({ text, role: part.role });
-    room -= length(text);
+    room -= cells(text);
   }
 
   return { spans, selected: source.selected };
 }
 
-/** Word-wraps text into lines no wider than `width`. */
+/**
+ * Word-wraps text into lines no wider than `width` cells. A line's leading spaces carry over to
+ * the lines it wraps onto, so indented code and lists keep their shape.
+ */
 export function wrap(text: string, width: number): string[] {
   const out: string[] = [];
 
-  for (const paragraph of text.split("\n")) {
+  for (const paragraph of safeText(text).split("\n")) {
+    const indent = (/^ */.exec(paragraph)?.[0] ?? "").slice(0, Math.max(0, Math.floor(width / 2)));
+    const room = Math.max(1, width - cells(indent));
+    const lines: string[] = [];
     let current = "";
 
     for (const word of paragraph.split(/\s+/)) {
@@ -62,22 +65,31 @@ export function wrap(text: string, width: number): string[] {
 
       if (current === "") {
         current = word;
-      } else if (length(current) + 1 + length(word) <= width) {
+      } else if (cells(current) + 1 + cells(word) <= room) {
         current = `${current} ${word}`;
       } else {
-        out.push(current);
+        lines.push(current);
         current = word;
       }
 
-      while (length(current) > width) {
-        const chars = Array.from(current);
+      while (cells(current) > room) {
+        const [head, rest] = take(current, room);
 
-        out.push(chars.slice(0, width).join(""));
-        current = chars.slice(width).join("");
+        // A grapheme wider than the room still has to go somewhere.
+        if (head === "") {
+          const [one, after] = take(current, 2);
+
+          lines.push(one);
+          current = after;
+        } else {
+          lines.push(head);
+          current = rest;
+        }
       }
     }
 
-    out.push(current);
+    lines.push(current);
+    out.push(...lines.map((entry) => (entry === "" ? "" : `${indent}${entry}`)));
   }
 
   return out;
@@ -87,27 +99,71 @@ const CONNECTION: Readonly<Record<WatchState["connection"], Span>> = {
   connecting: span("○ connecting", "muted"),
   live: span("● live", "accent"),
   reconnecting: span("○ reconnecting", "warn"),
+  "signed-out": span("× signed out", "error"),
 };
 
-function header(state: WatchState, width: number): Line {
+/** The board's state worth a glance: archived, or a token that expires within a day. */
+function boardFlags(state: WatchState, now: number): string {
   const snapshot = state.snapshot;
 
-  if (snapshot === null)
-    return line(span("beachbar", "accent"), span(" "), CONNECTION[state.connection]);
+  if (snapshot === null) return "";
 
-  const title = `${snapshot.status.board.name} · ${snapshot.status.me.name}`;
-  const status = CONNECTION[state.connection];
-  const gap = Math.max(1, width - length(title) - length(status.text));
+  const flags: string[] = [];
 
-  return line(span(title, "heading"), span(" ".repeat(gap)), status);
+  if (snapshot.status.board.archived) flags.push("archived");
+
+  const expires = snapshot.status.me.tokenExpiresAt;
+
+  if (expires !== null && expires - now < 24 * 3_600_000) {
+    flags.push(expires <= now ? "token expired" : `token ends in ${age(now, expires)}`);
+  }
+
+  return flags.length === 0 ? "" : ` · ${flags.join(" · ")}`;
 }
 
-const HINTS: Readonly<Record<WatchState["screen"], string>> = {
-  board: "↑↓ move · ⏎ open · a agents · c channels · q quit",
-  thread: "↑↓ scroll · esc back · q quit",
-  agents: "esc back · c channels · q quit",
-  channels: "esc back · a agents · q quit",
+function header(state: WatchState, now: number, width: number): Line {
+  const snapshot = state.snapshot;
+  const status = CONNECTION[state.connection];
+
+  const title =
+    snapshot === null
+      ? "beachbar"
+      : `${snapshot.status.board.name} · ${snapshot.status.me.name}${boardFlags(state, now)}`;
+
+  const room = width - cells(status.text) - 1;
+
+  if (room < 4) return line(span(clip(title, width), "heading"));
+
+  const shown = clip(title, room);
+
+  return line(
+    span(shown, snapshot === null ? "accent" : "heading"),
+    span(" ".repeat(Math.max(1, width - cells(shown) - cells(status.text)))),
+    status,
+  );
+}
+
+/** Key hints: the full set when there is room, a short set at 40 columns. */
+const HINTS: Readonly<Record<WatchState["screen"], readonly [string, string]>> = {
+  board: [
+    "↑↓ move · ⏎ open · x dismiss · r refresh · a agents · c channels · q quit",
+    "↑↓ ⏎ open · x dismiss · r a c · q quit",
+  ],
+  thread: ["↑↓ scroll · esc back · r refresh · q quit", "↑↓ · esc back · r · q quit"],
+  agents: ["↑↓ scroll · esc back · c channels · q quit", "esc back · c · q quit"],
+  channels: ["↑↓ scroll · esc back · a agents · q quit", "esc back · a · q quit"],
 };
+
+function hints(state: WatchState, width: number): string {
+  const [full, short] = HINTS[state.screen];
+
+  return cells(full) <= width ? full : short;
+}
+
+const SIGNED_OUT: readonly [string, string] = [
+  "token refused · renew it with beachbar token renew, then restart the watch",
+  "token refused · renew it, then restart",
+];
 
 /** The board screen's lines, and the line each selectable row is on. */
 interface BoardLayout {
@@ -120,6 +176,15 @@ interface Item {
   key: string;
   line: Line;
 }
+
+const GLYPH: Readonly<Record<PingKind, Span>> = {
+  mention: span("@ ", "ping"),
+  dm: span("» ", "ping"),
+  thread: span("↩ ", "ping"),
+  task: span("# ", "ping"),
+  stale: span("~ ", "warn"),
+  guard: span("! ", "error"),
+};
 
 function boardSections(state: WatchState, now: number): BoardLayout {
   const snapshot = state.snapshot;
@@ -143,30 +208,37 @@ function boardSections(state: WatchState, now: number): BoardLayout {
 
   const found = pings(snapshot, state.cleared, now);
 
-  if (found.length > 0) {
-    lines.push(line(span(`Pings ${found.length}`, "ping")));
+  if (found.length > 0 || snapshot.more) {
+    lines.push(line(span(`Pings ${pingLabel(snapshot, found.length)}`, "ping")));
     add(
       found.map((ping) => ({
         key: ping.key,
         line: line(
-          span(
-            ping.kind === "guard" || ping.kind === "stale" ? "! " : "@ ",
-            ping.kind === "guard" ? "error" : "ping",
-          ),
+          GLYPH[ping.kind],
           span(`${ping.who} `, "accent"),
           span(`${age(ping.at, now)} `, "muted"),
+          span(ping.where === "" ? "" : `${ping.where} `, "muted"),
           span(ping.text),
         ),
       })),
     );
+
+    if (snapshot.more) {
+      lines.push(line(span("  more waiting: read them with beachbar inbox", "muted")));
+    }
+
     lines.push(blank());
   }
 
   const tasks = activeTasks(snapshot);
   const taken = tasks.filter((task) => task.state === "taken").length;
+  const plus = snapshot.tasksCapped ? "+" : "";
 
   lines.push(
-    line(span("Tasks", "heading"), span(` ${tasks.length - taken} open · ${taken} taken`, "muted")),
+    line(
+      span("Tasks", "heading"),
+      span(` ${tasks.length - taken}${plus} open · ${taken}${plus} taken`, "muted"),
+    ),
   );
 
   if (tasks.length === 0) lines.push(line(span("  no open tasks", "muted")));
@@ -182,8 +254,8 @@ function boardSections(state: WatchState, now: number): BoardLayout {
           : span(task.assignee === null ? "open " : `for ${task.assignee} `, "muted");
 
       return {
-        key: `task${task.id}`,
-        line: line(span(`#${task.id} `, "muted"), who, span(task.brief.replace(/\s+/g, " "))),
+        key: `task:${task.id}`,
+        line: line(span(`#${task.id} `, "muted"), who, span(flat(task.brief))),
       };
     }),
   );
@@ -206,7 +278,16 @@ function boardSections(state: WatchState, now: number): BoardLayout {
 function threadLines(state: WatchState, now: number, width: number): Line[] {
   const thread = state.thread;
 
-  if (thread === null) return [line(span("loading the thread…", "muted"))];
+  if (thread === null) {
+    return [
+      line(
+        span(
+          state.opening === null ? "loading the thread…" : `loading #${state.opening}…`,
+          "muted",
+        ),
+      ),
+    ];
+  }
 
   const task = thread.task;
   const lines: Line[] = [];
@@ -237,10 +318,7 @@ function threadLines(state: WatchState, now: number, width: number): Line[] {
       ),
     );
 
-    for (const text of wrap(
-      message.deleted ? "(deleted)" : message.body,
-      Math.max(10, width - 2),
-    )) {
+    for (const text of wrap(message.deleted ? "(deleted)" : message.body, Math.max(8, width - 2))) {
       lines.push(line(span(`  ${text}`)));
     }
   }
@@ -264,7 +342,7 @@ function agentLines(state: WatchState, now: number): Line[] {
       ),
     );
 
-    if (agent.status !== null) lines.push(line(span(`  ${agent.status}`, "muted")));
+    if (agent.status !== null) lines.push(line(span(`  ${flat(agent.status)}`, "muted")));
   }
 
   return lines;
@@ -299,30 +377,42 @@ export interface Frame {
   lines: Line[];
   /** Where the body window starts, so scrolling stays stable between frames. */
   scroll: number;
+  /** The selected board row as drawn: its key, its index in `rows()` and its line. */
+  selection: { key: string; index: number; line: number } | null;
 }
 
 /** Renders the whole screen: header, body window and key hints. Pure, for tests. */
-export function render(state: WatchState, now: number, width: number, height: number): Frame {
+export function render(state: WatchState, now: number, wide: number, height: number): Frame {
+  const width = Math.max(1, wide);
   const bodyHeight = Math.max(1, height - 2);
   let body: Line[];
   let scroll = state.scroll;
+  let selection: Frame["selection"] = null;
 
   if (state.screen === "board") {
     const { lines, anchors } = boardSections(state, now);
     const selectable = rows(state, now);
-    const current = selectable[Math.min(state.selected, selectable.length - 1)];
-    const index = current === undefined ? 0 : (anchors.get(current.key) ?? 0);
+    const index = selectedIndex(state, selectable);
+    const current = selectable[index];
+    const at = current === undefined ? 0 : (anchors.get(current.key) ?? 0);
 
     if (current !== undefined) {
-      const target = lines[index];
+      const target = lines[at];
 
-      if (target !== undefined) lines[index] = { spans: target.spans, selected: true };
+      if (target !== undefined) lines[at] = { spans: target.spans, selected: true };
+
+      // Rows added above the selected one push it down; move the window with it.
+      if (state.anchor !== null && state.anchor.key === current.key) {
+        scroll += at - state.anchor.line;
+      }
+
+      selection = { key: current.key, index, line: at };
     }
 
-    scroll = windowStart(scroll, index, bodyHeight, lines.length);
+    scroll = windowStart(scroll, at, bodyHeight, lines.length);
 
     // Keep a section heading in view above the first row.
-    if (scroll > 0 && scroll === index) scroll -= 1;
+    if (scroll > 0 && scroll === at) scroll -= 1;
 
     body = lines;
   } else {
@@ -340,15 +430,17 @@ export function render(state: WatchState, now: number, width: number, height: nu
 
   while (visible.length < bodyHeight) visible.push(blank());
 
-  const problem = state.snapshot === null ? null : state.error;
-
-  const footer = line(
-    problem === null ? span(HINTS[state.screen], "muted") : span(problem, "error"),
-  );
+  const footer =
+    state.connection === "signed-out"
+      ? line(span(cells(SIGNED_OUT[0]) <= width ? SIGNED_OUT[0] : SIGNED_OUT[1], "error"))
+      : state.snapshot !== null && state.error !== null
+        ? line(span(state.error, "error"))
+        : line(span(hints(state, width), "muted"));
 
   return {
-    lines: [header(state, width), ...visible, footer].map((entry) => fit(entry, width)),
+    lines: [header(state, now, width), ...visible, footer].map((entry) => fit(entry, width)),
     scroll,
+    selection,
   };
 }
 
@@ -356,9 +448,8 @@ export function render(state: WatchState, now: number, width: number, height: nu
 export function frameText(frame: Frame): string {
   return frame.lines
     .map((entry) =>
-      entry.spans
-        .map((part) => part.text)
-        .join("")
+      safeText(entry.spans.map((part) => part.text).join(""))
+        .replace(/\n/g, " ")
         .trimEnd(),
     )
     .join("\n");

@@ -13,9 +13,16 @@ import type {
   ThreadSummary,
 } from "@beachside-internal/beachbar-protocol";
 
+import stringWidth from "string-width";
+
+import { BoardError } from "@beachside-internal/beachbar-protocol";
+
+import { cells, safeText } from "../src/watch/cells";
 import { type WatchSource, WatchController } from "../src/watch/controller";
+import { watchOnce } from "../src/watch/run";
 import { programStatus, sequence } from "../src/watch/program-status";
 import { loadTheme } from "../src/watch/theme";
+import { pingCount, rows } from "../src/watch/model";
 import { frameText, wrap } from "../src/watch/view";
 
 const NOW = 1_800_000_000_000;
@@ -107,6 +114,10 @@ class FakeSource implements WatchSource {
   peeks: boolean[] = [];
 
   async status(): Promise<Status> {
+    this.statusCalls += 1;
+
+    if (this.refuse) throw new BoardError("UNAUTHORIZED", "token_expired", "The token expired.");
+
     return this.statusValue;
   }
 
@@ -117,6 +128,8 @@ class FakeSource implements WatchSource {
   }
 
   async agents(): Promise<Agent[]> {
+    if (this.failAgents) throw new BoardError("UNAVAILABLE", "flaky", "agents read failed");
+
     return this.agentsValue;
   }
 
@@ -125,6 +138,8 @@ class FakeSource implements WatchSource {
   }
 
   async threads(): Promise<ThreadSummary[]> {
+    this.threadCalls += 1;
+
     return [
       {
         root: message(4, "owner", "Add a rate limiter"),
@@ -135,14 +150,31 @@ class FakeSource implements WatchSource {
     ];
   }
 
-  async inbox(peek: boolean) {
-    this.peeks.push(peek);
+  more = false;
 
-    return { events: this.pending, cursor: 10, more: false };
+  limits: (number | undefined)[] = [];
+
+  statusCalls = 0;
+
+  threadCalls = 0;
+
+  failAgents = false;
+
+  refuse = false;
+
+  threadDelay: Promise<void> | null = null;
+
+  async inbox(peek: boolean, _wait: number, limit?: number) {
+    this.peeks.push(peek);
+    this.limits.push(limit);
+
+    return { events: this.pending, cursor: 10, more: this.more };
   }
 
   async thread(id: number): Promise<Thread> {
     this.opened.push(id);
+
+    if (this.threadDelay !== null) await this.threadDelay;
 
     return {
       root: message(id, "owner", "Add a rate limiter to apps/api/checkout. Done when tests pass."),
@@ -153,7 +185,7 @@ class FakeSource implements WatchSource {
 }
 
 async function loaded(source = new FakeSource()) {
-  const controller = new WatchController(source, () => NOW);
+  const controller = new WatchController(source, { now: () => NOW, debounceMs: 0 });
 
   await controller.load();
   controller.connection("live");
@@ -168,15 +200,15 @@ describe("beachbar watch", () => {
     const lines = text.split("\n");
 
     expect(lines).toHaveLength(16);
-    expect(lines.every((entry) => Array.from(entry).length <= 40)).toBe(true);
+    expect(lines.every((entry) => stringWidth(entry) <= 40)).toBe(true);
     expect(lines[0]).toStartWith("fix-auth · lead");
     expect(lines[0]).toEndWith("● live");
     expect(text).toContain("Pings 1");
-    expect(text).toContain("@ worker-1 2m @lead should the limiter");
+    expect(text).toContain("@ worker-1 2m #general @lead should");
     expect(text).toContain("Tasks 1 open · 1 taken");
     expect(text).toContain("#4 worker-1 Add a rate limiter");
     expect(text).toContain("Activity");
-    expect(lines[15]).toStartWith("↑↓ move · ⏎ open");
+    expect(lines[15]).toBe("↑↓ ⏎ open · x dismiss · r a c · q quit");
   });
 
   test("never advances the viewer's inbox", async () => {
@@ -187,8 +219,16 @@ describe("beachbar watch", () => {
 
   test("Enter opens a ping's thread full-pane and clears the ping; Esc goes back", async () => {
     const { controller, source } = await loaded();
+    let arrive: () => void = () => {};
+
+    source.threadDelay = new Promise((resolve) => {
+      arrive = resolve;
+    });
 
     expect(await controller.key("return")).toBe("redraw");
+    expect(frameText(controller.frame(40, 20))).toContain("loading #4…");
+    arrive();
+    await controller.opened();
     expect(source.opened).toEqual([4]);
 
     const thread = frameText(controller.frame(40, 20));
@@ -201,7 +241,10 @@ describe("beachbar watch", () => {
     const board = frameText(controller.frame(40, 20));
 
     expect(board).not.toContain("Pings");
-    expect(controller.tabStatus()).toEqual({ state: "idle", message: "fix-auth: 1 open task" });
+    expect(controller.tabStatus()).toMatchObject({
+      state: "idle",
+      message: "fix-auth: 1 open task",
+    });
   });
 
   test("the cursor moves over tasks and activity, and q quits", async () => {
@@ -234,8 +277,8 @@ describe("beachbar watch", () => {
     const { controller } = await loaded(source);
     const text = frameText(controller.frame(40, 16));
 
-    expect(text).toContain("! worker-1 40m task #4 has had no");
-    expect(controller.tabStatus()).toEqual({ state: "blocked", message: "fix-auth: 1 ping" });
+    expect(text).toContain("~ worker-1 40m #general task #4");
+    expect(controller.tabStatus()).toMatchObject({ state: "blocked", message: "fix-auth: 1 ping" });
   });
 
   test("live events join the activity list, newest first", async () => {
@@ -261,6 +304,385 @@ describe("beachbar watch", () => {
   test("wrap keeps words whole and splits only words longer than the width", () => {
     expect(wrap("a rate limiter per route", 10)).toEqual(["a rate", "limiter", "per route"]);
     expect(wrap("abcdefghijkl", 5)).toEqual(["abcde", "fghij", "kl"]);
+  });
+});
+
+function posted(seq: number, body: string, extra: Partial<BoardEvent> = {}): BoardEvent {
+  return {
+    ...mention,
+    seq,
+    ts: NOW - seq * 1000,
+    message: message(100 + seq, "worker-1", body, 4),
+    ...extra,
+  };
+}
+
+const RLO = String.fromCodePoint(0x202e);
+
+const PDF = String.fromCodePoint(0x202c);
+
+const HOSTILE = `\x1b]52;c;ZXZpbA==\x07grab \x1b[2J\x9b31mred ${RLO}evil${PDF} done\r\nnext`;
+
+function clean(text: string): void {
+  const bad = Array.from(text).filter((char) => {
+    const code = char.codePointAt(0) ?? 0;
+
+    return (
+      (code < 0x20 && code !== 0x0a) ||
+      (code >= 0x7f && code <= 0x9f) ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    );
+  });
+
+  expect(bad).toEqual([]);
+}
+
+describe("beachbar watch: hostile and wide text", () => {
+  test("control characters, C1 and bidi overrides never reach the frame", async () => {
+    const source = new FakeSource();
+
+    source.pending = [posted(9, HOSTILE)];
+    source.agentsValue = [{ ...source.agentsValue[0]!, status: "\x1b[31mred status" }];
+
+    const { controller } = await loaded(source);
+    const board = frameText(controller.frame(80, 16));
+
+    clean(board);
+    expect(board).toContain("grab red evil done next");
+
+    await controller.key("a");
+    clean(frameText(controller.frame(80, 10)));
+
+    expect(safeText(HOSTILE)).toBe("grab red evil done\nnext");
+  });
+
+  test("a thread body with escapes is cleaned and keeps its line breaks", async () => {
+    const source = new FakeSource();
+
+    source.thread = async (id) => ({
+      root: { ...message(id, "owner", `line one\x1b[1A\r\nline two\x07`), deleted: false },
+      task: null,
+      replies: [{ ...message(8, "worker-1", "secret", id), deleted: true }],
+    });
+
+    const { controller } = await loaded(source);
+
+    await controller.key("return");
+    await controller.opened();
+
+    const text = frameText(controller.frame(40, 20));
+
+    clean(text);
+    expect(text).toContain("  line one\n  line two");
+    expect(text).toContain("(deleted)");
+    expect(text).not.toContain("secret");
+  });
+
+  test("widths are terminal cells: CJK, emoji, ZWJ sequences and combining marks", async () => {
+    const source = new FakeSource();
+
+    source.pending = [
+      posted(9, "漢字のテストです。とても長いメッセージがここに続きます"),
+      posted(8, "👩‍💻👩‍💻👩‍💻 deploying 🚀🚀🚀 now with café and é marks"),
+    ];
+
+    const { controller } = await loaded(source);
+
+    for (const width of [40, 23, 12]) {
+      const lines = frameText(controller.frame(width, 16)).split("\n");
+
+      expect(lines.every((entry) => stringWidth(entry) <= width)).toBe(true);
+      // A ZWJ sequence is never cut in half.
+      expect(lines.join("").includes("‍…")).toBe(false);
+    }
+
+    expect(cells("漢字")).toBe(4);
+    expect(cells("é")).toBe(1);
+    expect(cells("👩‍💻")).toBe(2);
+    expect(wrap("漢字漢字漢字", 5)).toEqual(["漢字", "漢字", "漢字"]);
+    expect(wrap("👩‍💻👩‍💻👩‍💻", 4)).toEqual(["👩‍💻👩‍💻", "👩‍💻"]);
+  });
+
+  test("wrapping keeps a line's indentation", () => {
+    expect(wrap("list:\n    one two three four", 12)).toEqual([
+      "list:",
+      "    one two",
+      "    three",
+      "    four",
+    ]);
+  });
+
+  test("a frame narrower than 10 columns still fits", async () => {
+    const { controller } = await loaded();
+
+    for (const width of [1, 5, 9]) {
+      const lines = frameText(controller.frame(width, 8)).split("\n");
+
+      expect(lines).toHaveLength(8);
+      expect(lines.every((entry) => stringWidth(entry) <= width)).toBe(true);
+    }
+  });
+});
+
+describe("beachbar watch: pings and selection", () => {
+  test("reads up to 200 inbox events and shows them all", async () => {
+    const source = new FakeSource();
+
+    source.pending = Array.from({ length: 60 }, (_, index) => posted(index + 1, `ping ${index}`));
+
+    const { controller } = await loaded(source);
+
+    expect(source.limits).toEqual([200]);
+    expect(frameText(controller.frame(40, 100))).toContain("Pings 60");
+    expect(controller.tabStatus()).toMatchObject({
+      state: "blocked",
+      message: "fix-auth: 60 pings",
+    });
+  });
+
+  test("an inbox with more than one read says so and stays blocked", async () => {
+    const source = new FakeSource();
+
+    source.pending = [];
+    source.more = true;
+
+    const { controller } = await loaded(source);
+    const text = frameText(controller.frame(60, 20));
+
+    expect(text).toContain("Pings 0+");
+    expect(text).toContain("more waiting");
+    expect(controller.tabStatus()).toMatchObject({
+      state: "blocked",
+      message: "fix-auth: 0+ pings",
+    });
+  });
+
+  test("row keys are namespaced, so a ping and an activity entry for one event differ", async () => {
+    const { controller } = await loaded();
+
+    await controller.events([
+      posted(9, "@lead should the limiter be per route?", { reason: "all" }),
+    ]);
+
+    const keys = rows(controller.state, NOW).map((row) => row.key);
+
+    expect(keys).toContain("ping:e9");
+    expect(keys).toContain("activity:e9");
+    expect(keys).toContain("task:4");
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  test("the cursor stays on its row when a ping arrives above it", async () => {
+    const source = new FakeSource();
+    const { controller } = await loaded(source);
+
+    await controller.key("down");
+    controller.frame(40, 30);
+    expect(controller.state.selected).toBe("task:4");
+
+    source.pending = [posted(12, "a new ping"), mention];
+    await controller.load();
+
+    const frame = controller.frame(40, 30);
+    const selected = frame.lines.find((entry) => entry.selected);
+
+    expect(controller.state.selected).toBe("task:4");
+    expect(selected?.spans.map((part) => part.text).join("")).toContain("#4 worker-1");
+  });
+
+  test("when the selected row goes away the cursor moves to its neighbour", async () => {
+    const source = new FakeSource();
+    const { controller } = await loaded(source);
+
+    controller.frame(40, 30);
+    expect(controller.state.selected).toBe("ping:e9");
+
+    source.pending = [];
+    await controller.load();
+    controller.frame(40, 30);
+
+    expect(controller.state.selected).toBe("task:4");
+  });
+
+  test("x dismisses a ping, and Enter dismisses one with nothing to open", async () => {
+    const source = new FakeSource();
+
+    source.pending = [
+      {
+        ...mention,
+        seq: 20,
+        ts: NOW,
+        type: "guard.unavailable",
+        message: null,
+        task: null,
+        reason: "all",
+      },
+      mention,
+    ];
+
+    const { controller } = await loaded(source);
+
+    expect(rows(controller.state, NOW)[0]?.target).toBeNull();
+    expect(await controller.key("return")).toBe("redraw");
+    expect(source.opened).toEqual([]);
+    expect(pingCount(controller.state, NOW)).toBe(1);
+
+    controller.frame(40, 30);
+    expect(await controller.key("x")).toBe("redraw");
+    expect(pingCount(controller.state, NOW)).toBe(0);
+    expect(source.opened).toEqual([]);
+  });
+});
+
+describe("beachbar watch: loading", () => {
+  test("loads run one at a time, and calls during one queue a single re-read", async () => {
+    const source = new FakeSource();
+    const controller = new WatchController(source, { now: () => NOW, debounceMs: 0 });
+
+    await Promise.all([controller.load(), controller.load(), controller.load()]);
+
+    expect(source.statusCalls).toBe(2);
+  });
+
+  test("threads are read only to seed activity, and live events stop any reseed", async () => {
+    const { controller, source } = await loaded();
+
+    await controller.events([posted(30, "live one", { reason: "all" })]);
+    await controller.load();
+
+    expect(source.threadCalls).toBe(1);
+    expect(controller.state.activity[0]?.text).toContain("live one");
+  });
+
+  test("a burst of live events reads the board once", async () => {
+    const source = new FakeSource();
+    const controller = new WatchController(source, { now: () => NOW, debounceMs: 20 });
+
+    await controller.load();
+
+    const before = source.statusCalls;
+
+    await Promise.all([
+      controller.events([posted(31, "a", { reason: "all" })]),
+      controller.events([posted(32, "b", { reason: "all" })]),
+      controller.events([posted(33, "c", { reason: "all" })]),
+    ]);
+
+    expect(source.statusCalls - before).toBe(1);
+    expect(controller.state.activity.slice(0, 3).map((entry) => entry.key)).toEqual([
+      "activity:e33",
+      "activity:e32",
+      "activity:e31",
+    ]);
+  });
+
+  test("one failed read keeps the rest of the board and shows the error", async () => {
+    const source = new FakeSource();
+    const { controller } = await loaded(source);
+
+    source.failAgents = true;
+    await controller.load();
+
+    const text = frameText(controller.frame(40, 16));
+
+    expect(controller.state.snapshot?.agents).toHaveLength(1);
+    expect(text).toContain("Tasks 1 open · 1 taken");
+    expect(text.split("\n").at(-1)).toBe("agents read failed");
+  });
+
+  test("a thread that arrives after the viewer left is dropped", async () => {
+    const source = new FakeSource();
+    const { controller } = await loaded(source);
+    let arrive: () => void = () => {};
+
+    source.threadDelay = new Promise((resolve) => {
+      arrive = resolve;
+    });
+
+    await controller.key("return");
+    await controller.key("escape");
+    arrive();
+    await controller.opened();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(controller.state.screen).toBe("board");
+    expect(controller.state.thread).toBeNull();
+  });
+
+  test("a refused token signs the watch out for good", async () => {
+    const source = new FakeSource();
+    const { controller } = await loaded(source);
+
+    source.refuse = true;
+    await controller.load();
+
+    expect(controller.state.connection).toBe("signed-out");
+
+    const calls = source.statusCalls;
+
+    await controller.load();
+    controller.connection("live");
+
+    expect(source.statusCalls).toBe(calls);
+    expect(controller.state.connection).toBe("signed-out");
+    expect(frameText(controller.frame(40, 8)).split("\n").at(-1)).toBe(
+      "token refused · renew it, then restart",
+    );
+    expect(frameText(controller.frame(40, 8))).toContain("× signed out");
+    expect(controller.tabStatus().state).toBe("error");
+  });
+
+  test("the header shows an archived board and a token about to expire", async () => {
+    const source = new FakeSource();
+
+    source.statusValue = {
+      ...status(),
+      board: { ...status().board, archived: true },
+      me: { ...status().me, tokenExpiresAt: NOW + 2 * 3_600_000 },
+    };
+
+    const { controller } = await loaded(source);
+    const header = frameText(controller.frame(80, 8)).split("\n")[0] ?? "";
+
+    expect(header).toContain("archived");
+    expect(header).toContain("token ends in 2h");
+    expect(frameText(controller.frame(30, 8)).split("\n")[0]).toEndWith("● live");
+  });
+
+  test("a full task read shows a plus", async () => {
+    const source = new FakeSource();
+
+    source.tasks = async (state: string) =>
+      state === "open"
+        ? Array.from({ length: 100 }, (_, index) => task(index + 10, "open", "busy"))
+        : [];
+
+    const { controller } = await loaded(source);
+
+    expect(frameText(controller.frame(40, 10))).toContain("Tasks 100+ open · 0+ taken");
+  });
+});
+
+describe("beachbar watch --once", () => {
+  test("draws one 40-column frame", async () => {
+    const text = await watchOnce(new FakeSource());
+    const lines = text.split("\n");
+
+    expect(lines[0]).toStartWith("fix-auth · lead");
+    expect(lines.every((entry) => stringWidth(entry) <= 40)).toBe(true);
+    expect(lines.at(-1)).toBe("↑↓ ⏎ open · x dismiss · r a c · q quit");
+  });
+
+  test("keeps the board's error code", async () => {
+    const source = new FakeSource();
+
+    source.refuse = true;
+
+    const failure = await watchOnce(source).catch((cause: unknown) => cause);
+
+    expect(failure).toBeInstanceOf(BoardError);
+    expect(failure instanceof BoardError ? failure.code : null).toBe("UNAUTHORIZED");
   });
 });
 
@@ -307,6 +729,36 @@ describe("themes", () => {
   test("an unknown theme names the built-ins", () => {
     expect(() => loadTheme("nope", env)).toThrow("No theme named nope");
   });
+
+  test("theme files are strict, small and regular, and errors never echo their contents", () => {
+    const dir = join(env.BEACHBAR_CONFIG, "..", "themes");
+
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "typo.json"),
+      JSON.stringify({ styles: { accent: { colour: "s3cret" } } }),
+    );
+    writeFileSync(join(dir, "big.json"), " ".repeat(70 * 1024));
+    writeFileSync(join(dir, "broken.json"), "{ s3cret");
+    mkdirSync(join(dir, "folder.json"));
+
+    const message = (name: string): string => {
+      try {
+        loadTheme(name, env);
+      } catch (cause) {
+        return cause instanceof Error ? cause.message : String(cause);
+      }
+
+      return "loaded";
+    };
+
+    expect(message("typo")).toContain("styles.accent has a key a theme does not use");
+    expect(message("big")).toContain("over 64 KiB");
+    expect(message("broken")).toContain("not valid JSON");
+    expect(message("folder")).toContain("not a regular file");
+
+    for (const name of ["typo", "broken"]) expect(message(name)).not.toContain("s3cret");
+  });
 });
 
 describe("Rex tab status", () => {
@@ -331,6 +783,17 @@ describe("Rex tab status", () => {
     expect(written).toEqual([
       `\x1b]7501;state=blocked:id=beachbar:app=beachbar:msg=${Buffer.from("fix-auth: 2 pings").toString("base64")}\x1b\\`,
     ]);
+  });
+
+  test("each board gets its own Rex record", () => {
+    const written: string[] = [];
+    const report = programStatus({ REX_SESSION: "s1" }, true, (text) => written.push(text));
+
+    report?.("idle", "a", "b_one");
+    report?.("idle", "a", "b_two");
+
+    expect(written[0]).toContain(":id=beachbar-b_one:");
+    expect(written[1]).toContain(":id=beachbar-b_two:");
   });
 
   test("messages are one line of base64", () => {

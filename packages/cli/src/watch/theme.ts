@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { z } from "zod";
@@ -43,13 +43,18 @@ const Style = z.object({
 export type Style = z.infer<typeof Style>;
 
 /** A theme file's change to one style; unset fields keep the base theme's value. */
-const StyleOverride = z.object({
-  fg: ColorSpec.optional(),
-  bg: ColorSpec.optional(),
-  bold: z.boolean().optional(),
-  dim: z.boolean().optional(),
-  reverse: z.boolean().optional(),
-});
+const StyleOverride = z
+  .object({
+    fg: ColorSpec.optional(),
+    bg: ColorSpec.optional(),
+    bold: z.boolean().optional(),
+    dim: z.boolean().optional(),
+    reverse: z.boolean().optional(),
+  })
+  .strict();
+
+/** A theme is a few lines of JSON; anything bigger is not one. */
+const MAX_THEME_BYTES = 64 * 1024;
 
 export type Theme = { name: string; styles: Record<StyleRole, Style> };
 
@@ -105,11 +110,26 @@ const BUILT_IN = new Map<string, ThemeStyles>(
 
 export const BUILT_IN_THEMES = [...BUILT_IN.keys()];
 
-const ThemeFile = z.object({
-  /** A built-in theme to start from; `terminal` when absent. */
-  extends: z.string().optional(),
-  styles: z.partialRecord(z.enum(STYLE_ROLES), StyleOverride).default({}),
-});
+const ThemeFile = z
+  .object({
+    /** A built-in theme to start from; `terminal` when absent. */
+    extends: z.string().optional(),
+    styles: z.partialRecord(z.enum(STYLE_ROLES), StyleOverride).default({}),
+  })
+  .strict();
+
+/** Where a theme file is wrong, without echoing its contents back. */
+function problem(error: z.ZodError): string {
+  const issue = error.issues[0];
+
+  if (issue === undefined) return "it is not a theme";
+
+  const where = issue.path.length === 0 ? "the top level" : issue.path.join(".");
+
+  return issue.code === "unrecognized_keys"
+    ? `${where} has a key a theme does not use`
+    : `${where} is not valid`;
+}
 
 function build(
   name: string,
@@ -146,15 +166,27 @@ export function loadTheme(spec: string | null, env: Environment): Theme {
 
   if (!existsSync(path)) throw themeError(`No theme named ${name}, and no file at ${path}.`);
 
-  let parsed: z.infer<typeof ThemeFile>;
+  const info = statSync(path);
+
+  if (!info.isFile()) throw themeError(`The theme ${path} is not a regular file.`);
+
+  if (info.size > MAX_THEME_BYTES) {
+    throw themeError(`The theme ${path} is over ${MAX_THEME_BYTES / 1024} KiB.`);
+  }
+
+  let json: unknown;
 
   try {
-    parsed = ThemeFile.parse(JSON.parse(readFileSync(path, "utf8")));
-  } catch (cause) {
-    throw themeError(
-      `Cannot read the theme ${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
-    );
+    json = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    throw themeError(`The theme ${path} is not valid JSON.`);
   }
+
+  const result = ThemeFile.safeParse(json);
+
+  if (!result.success) throw themeError(`Cannot use the theme ${path}: ${problem(result.error)}.`);
+
+  const parsed = result.data;
 
   const base = BUILT_IN.get(parsed.extends ?? "terminal");
 

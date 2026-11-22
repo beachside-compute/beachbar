@@ -188,7 +188,14 @@ describe("beachbar against a local Worker", () => {
     expect(frame.code).toBe(0);
     expect(frame.out).toContain("fix-auth · worker-1");
     expect(frame.out).toContain("Tasks");
-    expect(frame.out).toContain("↑↓ move");
+    expect(frame.out).toContain("↑↓ ⏎ open");
+    expect(
+      frame.out.split("\n").every((entry) => entry.startsWith("next:") || entry.length <= 40),
+    ).toBe(true);
+
+    const json = await cli(["watch", "--once", "--json"], agentEnv);
+
+    expect(json.out).toContain('"width":40');
   });
 
   test("revoked tokens are refused", async () => {

@@ -44,7 +44,7 @@ import {
   usage,
 } from "./input";
 import { VERSION } from "./version";
-import { relaunchForFfi, watch, watchOnce } from "./watch/run";
+import { ONCE_WIDTH, relaunchForFfi, watch, watchOnce } from "./watch/run";
 import { BUILT_IN_THEMES, loadTheme } from "./watch/theme";
 
 type JsonValue = z.core.util.JSONType;
@@ -825,18 +825,24 @@ const watchCommand: CommandSpec = {
   run: async (context, input) => {
     const board = context.board();
 
-    if (flag(input, "once")) {
-      const width = process.stdout.columns ?? 40;
+    // A dumb terminal cannot draw the full-screen view; it gets the plain frame instead.
+    if (flag(input, "once") || context.env.TERM === "dumb") {
+      const frame = await watchOnce(board);
 
-      // A tall frame, trimmed: --once shows everything rather than one screen.
-      return ok(null, await watchOnce(board, width > 0 ? width : 40, 500));
+      return ok({ frame, width: ONCE_WIDTH }, frame, [
+        "beachbar watch   (live, in a terminal)",
+        "beachbar inbox --peek",
+      ]);
     }
 
     if (!process.stdout.isTTY || !process.stdin.isTTY) {
       throw usage("beachbar watch needs a terminal", ["beachbar watch --once", "beachbar tail"]);
     }
 
-    const theme = loadTheme(text(input, "theme") ?? context.config().watch.theme, context.env);
+    // NO_COLOR (https://no-color.org) asks for no colour; a theme named on the command line wins.
+    const noColor = (context.env.NO_COLOR ?? "") !== "";
+    const configured = noColor ? "mono" : context.config().watch.theme;
+    const theme = loadTheme(text(input, "theme") ?? configured, context.env);
     const relaunched = await relaunchForFfi();
 
     if (relaunched !== null) return { data: null, text: "", next: [], exitCode: relaunched };

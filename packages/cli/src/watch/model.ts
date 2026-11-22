@@ -11,20 +11,31 @@ import {
   guardFindings,
 } from "@beachside-internal/beachbar-protocol";
 
+import { flat } from "./cells";
+
 /** How long a holder can be silent before the watch marks its task stale when takeover is off. */
-export const STALE_HINT_MS = 15 * 60_000;
+const STALE_HINT_MS = 15 * 60_000;
 
 const ACTIVITY_LIMIT = 50;
+
+/** The most inbox events one read returns; the board caps reads here. */
+export const INBOX_LIMIT = 200;
+
+/** The most tasks one read of a state returns. */
+export const TASK_LIMIT = 100;
 
 /** What the watch last fetched from the board. */
 export interface Snapshot {
   status: Status;
   tasks: Task[];
+  /** A task read came back full, so there may be more tasks than the watch shows. */
+  tasksCapped: boolean;
   agents: Agent[];
   channels: Channel[];
-  threads: ThreadSummary[];
   /** The viewer's inbox, read without advancing it. */
   pending: BoardEvent[];
+  /** The inbox has more events than one read returns. */
+  more: boolean;
 }
 
 export type PingKind = "mention" | "dm" | "thread" | "task" | "stale" | "guard";
@@ -33,10 +44,12 @@ export type PingKind = "mention" | "dm" | "thread" | "task" | "stale" | "guard";
 export interface Ping {
   key: string;
   kind: PingKind;
-  /** The thread Enter opens. */
+  /** The thread Enter opens; null when there is nothing to open, and Enter dismisses it. */
   target: number | null;
   at: number;
   who: string;
+  /** Where it happened, such as `#general` or `dm lead + worker-1`. */
+  where: string;
   text: string;
 }
 
@@ -49,17 +62,24 @@ export interface Activity {
 
 export type Screen = "board" | "thread" | "agents" | "channels";
 
-export type Connection = "connecting" | "live" | "reconnecting";
+/** `signed-out` is final: the token was refused, and the watch stops reading the board. */
+export type Connection = "connecting" | "live" | "reconnecting" | "signed-out";
 
 export interface WatchState {
   screen: Screen;
   snapshot: Snapshot | null;
-  /** Pings the viewer opened; they stay hidden. */
+  /** Pings the viewer opened or dismissed; they stay hidden. */
   cleared: Set<string>;
   activity: Activity[];
-  /** Index into the board screen's selectable rows. */
-  selected: number;
+  /** The selected board row, by key, so the cursor stays on it when rows come and go. */
+  selected: string | null;
+  /** Where the selected row was, so the cursor moves to a neighbour when its row goes away. */
+  selectedIndex: number;
+  /** The selected row's line in the last board frame, so new rows above it do not move it. */
+  anchor: { key: string; line: number } | null;
   thread: Thread | null;
+  /** The thread being opened, shown as loading until it arrives. */
+  opening: number | null;
   scroll: number;
   connection: Connection;
   error: string | null;
@@ -71,16 +91,15 @@ export function initialState(): WatchState {
     snapshot: null,
     cleared: new Set(),
     activity: [],
-    selected: 0,
+    selected: null,
+    selectedIndex: 0,
+    anchor: null,
     thread: null,
+    opening: null,
     scroll: 0,
     connection: "connecting",
     error: null,
   };
-}
-
-function flat(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 function threadOf(event: BoardEvent): number | null {
@@ -101,9 +120,15 @@ function pingKind(event: BoardEvent): PingKind | null {
   }
 }
 
+function body(message: BoardEvent["message"]): string {
+  if (message === null) return "";
+
+  return message.deleted ? "(deleted)" : flat(message.body);
+}
+
 function pingText(event: BoardEvent, kind: PingKind): string {
   if (kind === "guard") {
-    const findings = guardFindings(event);
+    const findings = flat(guardFindings(event));
 
     const verb =
       event.type === "guard.blocked"
@@ -121,7 +146,7 @@ function pingText(event: BoardEvent, kind: PingKind): string {
     return `task #${event.task?.id ?? "?"} ${verb}: ${flat(event.task?.brief ?? "")}`;
   }
 
-  return flat(event.message?.body ?? event.type);
+  return event.message === null ? flat(event.type) : body(event.message);
 }
 
 /** The viewer's pings: inbox events that name them, guard events, and stale tasks. */
@@ -130,7 +155,7 @@ export function pings(snapshot: Snapshot, cleared: ReadonlySet<string>, now: num
 
   for (const event of snapshot.pending) {
     const kind = pingKind(event);
-    const key = `e${event.seq}`;
+    const key = `ping:e${event.seq}`;
 
     if (kind === null || cleared.has(key)) continue;
 
@@ -139,7 +164,8 @@ export function pings(snapshot: Snapshot, cleared: ReadonlySet<string>, now: num
       kind,
       target: threadOf(event),
       at: event.ts,
-      who: event.actor,
+      who: flat(event.actor),
+      where: event.channel === null ? "" : flat(channelLabel(event.channel)),
       text: pingText(event, kind),
     });
   }
@@ -152,7 +178,7 @@ export function pings(snapshot: Snapshot, cleared: ReadonlySet<string>, now: num
       if (task.state !== "taken" || task.holder === null) continue;
 
       const last = seen.get(task.holder) ?? task.takenAt ?? now;
-      const key = `stale${task.id}:${task.holder}:${last}`;
+      const key = `ping:stale:${task.id}:${task.holder}:${last}`;
 
       if (now - last < STALE_HINT_MS || cleared.has(key)) continue;
 
@@ -161,13 +187,19 @@ export function pings(snapshot: Snapshot, cleared: ReadonlySet<string>, now: num
         kind: "stale",
         target: task.id,
         at: last,
-        who: task.holder,
+        who: flat(task.holder),
+        where: flat(channelLabel(task.channel)),
         text: `task #${task.id} has had no activity: ${flat(task.brief)}`,
       });
     }
   }
 
   return found.sort((left, right) => right.at - left.at);
+}
+
+/** The ping count as the viewer reads it: `200+` when the inbox holds more than one read. */
+export function pingLabel(snapshot: Snapshot, count: number): string {
+  return snapshot.more ? `${count}+` : String(count);
 }
 
 /** Open and taken tasks: the viewer's own first, then taken, then open, oldest first. */
@@ -186,36 +218,38 @@ export function activeTasks(snapshot: Snapshot): Task[] {
 }
 
 function describe(event: BoardEvent): string {
-  const message = event.message;
-  const where = event.channel === null ? "" : ` ${channelLabel(event.channel)}`;
+  const actor = flat(event.actor);
+  const where = event.channel === null ? "" : ` ${flat(channelLabel(event.channel))}`;
+  const id = event.task?.id ?? "?";
+  const detail = event.detail === null ? null : flat(event.detail);
 
   switch (event.type) {
     case "message.posted":
-      return `${event.actor}${where}: ${flat(message?.body ?? "")}`;
+      return `${actor}${where}: ${body(event.message)}`;
     case "task.created":
-      return `${event.actor} added #${event.task?.id ?? "?"}: ${flat(event.task?.brief ?? "")}`;
+      return `${actor} added #${id}: ${flat(event.task?.brief ?? "")}`;
     case "task.taken":
-      return `${event.actor} took #${event.task?.id ?? "?"}${event.detail === null ? "" : ` (${event.detail})`}`;
+      return `${actor} took #${id}${detail === null ? "" : ` (${detail})`}`;
     case "task.done":
-      return `${event.actor} finished #${event.task?.id ?? "?"}: ${flat(message?.body ?? "")}`;
+      return `${actor} finished #${id}: ${body(event.message)}`;
     case "task.released":
-      return `${event.actor} released #${event.task?.id ?? "?"}`;
+      return `${actor} released #${id}`;
     case "task.assigned":
-      return `#${event.task?.id ?? "?"} assigned to ${event.detail ?? "anyone"}`;
+      return `#${id} assigned to ${detail ?? "anyone"}`;
     case "task.reopened":
-      return `${event.actor} reopened #${event.task?.id ?? "?"}`;
+      return `${actor} reopened #${id}`;
     default:
-      return `${event.type} by ${event.actor}`;
+      return `${flat(event.type)} by ${actor}`;
   }
 }
 
 /** Seeds recent activity from the latest threads, before any live event arrives. */
 export function seedActivity(threads: ThreadSummary[]): Activity[] {
   return threads.map((thread) => ({
-    key: `t${thread.root.id}`,
-    at: thread.lastAt,
+    key: `activity:t${thread.root.id}`,
+    at: thread.root.createdAt,
     target: thread.root.id,
-    text: `${thread.root.author} ${channelLabel(thread.root.channel)}: ${flat(thread.root.deleted ? "(deleted)" : thread.root.body)}`,
+    text: `${flat(thread.root.author)} ${flat(channelLabel(thread.root.channel))}: ${thread.root.deleted ? "(deleted)" : flat(thread.root.body)}`,
   }));
 }
 
@@ -226,7 +260,14 @@ export function addActivity(current: Activity[], events: BoardEvent[]): Activity
     event.type.startsWith("guard.") ||
     event.type === "board.settings"
       ? []
-      : [{ key: `e${event.seq}`, at: event.ts, target: threadOf(event), text: describe(event) }],
+      : [
+          {
+            key: `activity:e${event.seq}`,
+            at: event.ts,
+            target: threadOf(event),
+            text: describe(event),
+          },
+        ],
   );
 
   const known = new Set(fresh.map((entry) => entry.key));
@@ -255,7 +296,7 @@ export function rows(state: WatchState, now: number): Row[] {
     })),
     ...activeTasks(snapshot).map((task) => ({
       section: "tasks" as const,
-      key: `task${task.id}`,
+      key: `task:${task.id}`,
       target: task.id,
     })),
     ...state.activity.map((entry) => ({
@@ -264,6 +305,18 @@ export function rows(state: WatchState, now: number): Row[] {
       target: entry.target,
     })),
   ];
+}
+
+/**
+ * The selected row's index: the row with the selected key, or, when that row went away, the row
+ * now where it was. -1 when there are no rows.
+ */
+export function selectedIndex(state: WatchState, list: readonly Row[]): number {
+  if (list.length === 0) return -1;
+
+  const found = state.selected === null ? -1 : list.findIndex((row) => row.key === state.selected);
+
+  return found >= 0 ? found : Math.max(0, Math.min(state.selectedIndex, list.length - 1));
 }
 
 /** The number of pings, for the tab status. */

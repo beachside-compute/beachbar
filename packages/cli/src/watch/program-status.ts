@@ -9,13 +9,21 @@ import type { Environment } from "../config";
  */
 export type ProgramState = "idle" | "working" | "done" | "blocked" | "error";
 
-export type StatusReporter = (state: ProgramState, message: string) => void;
+/** `board` is the board's id: each board gets its own Rex record. */
+export type StatusReporter = (state: ProgramState, message: string, board?: string) => void;
 
 /** The protocol allows 2048 decoded bytes; a tab shows one short line. */
 const MAX_MESSAGE_BYTES = 512;
 
-/** Rex keys records by id, so a program in the same session reporting its root never replaces ours. */
-const REX_RECORD = "beachbar";
+/**
+ * Rex keys records by id, so a program in the same session reporting its root never replaces
+ * ours, and watches of two boards in one session keep a record each.
+ */
+function rexRecord(board: string | undefined): string {
+  const safe = (board ?? "").replace(/[^A-Za-z0-9_-]/g, "");
+
+  return safe === "" ? "beachbar" : `beachbar-${safe}`;
+}
 
 export function programStatus(
   env: Environment,
@@ -31,8 +39,8 @@ export function programStatus(
 
   let last = "";
 
-  return (state, message) => {
-    const report = sequence(state, message, rex ? REX_RECORD : null);
+  return (state, message, board) => {
+    const report = sequence(state, message, rex ? rexRecord(board) : null);
 
     if (report === last) return;
 

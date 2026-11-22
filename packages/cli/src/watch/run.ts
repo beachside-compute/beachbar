@@ -5,7 +5,7 @@ import { BoardError } from "@beachside-internal/beachbar-protocol";
 import type { BoardClient } from "../client";
 import type { Environment } from "../config";
 import { type OpenTui, mount } from "./app";
-import { WatchController } from "./controller";
+import { WatchController, type WatchSource } from "./controller";
 import { programStatus } from "./program-status";
 import type { Theme } from "./theme";
 import { frameText } from "./view";
@@ -67,18 +67,30 @@ export async function relaunchForFfi(): Promise<number | null> {
   });
 }
 
+/** `--once` draws at a fixed width, so scripts and tests get the same frame in any terminal. */
+export const ONCE_WIDTH = 40;
+
 /** One plain-text frame, for scripts, tests and terminals without OpenTUI. */
 export async function watchOnce(
-  board: BoardClient,
-  width: number,
-  height: number,
+  board: WatchSource,
+  width = ONCE_WIDTH,
+  height = 500,
 ): Promise<string> {
   const controller = new WatchController(board);
 
   await controller.load();
 
-  if (controller.state.error !== null && controller.state.snapshot === null) {
-    throw new BoardError("UNAVAILABLE", "watch_failed", controller.state.error, [
+  if (controller.signedOut) {
+    throw new BoardError(
+      "UNAUTHORIZED",
+      "token_refused",
+      controller.state.error ?? "token refused",
+      ["beachbar token renew <token-id>   (as the board owner)", "beachbar doctor"],
+    );
+  }
+
+  if (controller.state.snapshot === null) {
+    throw new BoardError("UNAVAILABLE", "watch_failed", controller.state.error ?? "no board", [
       "beachbar doctor",
     ]);
   }
@@ -93,8 +105,34 @@ export async function watchOnce(
   return [...lines, "", footer].join("\n");
 }
 
+const BUN_MIN: readonly [number, number, number] = [1, 3, 14];
+
+function bunTooOld(version: string): boolean {
+  const parts = version.split(".").map((part) => Number.parseInt(part, 10) || 0);
+
+  for (let index = 0; index < BUN_MIN.length; index += 1) {
+    const have = parts[index] ?? 0;
+    const need = BUN_MIN[index] ?? 0;
+
+    if (have !== need) return have < need;
+  }
+
+  return false;
+}
+
 /** The full-screen watch. Resolves when the viewer quits. */
 export async function watch(board: BoardClient, theme: Theme, env: Environment): Promise<void> {
+  const bun = process.versions.bun;
+
+  if (bun !== undefined && bunTooOld(bun)) {
+    throw new BoardError(
+      "INVALID",
+      "runtime_too_old",
+      `beachbar watch needs Bun 1.3.14 or newer (this is Bun ${bun}).`,
+      ["bun upgrade", "beachbar watch --once   (one plain-text frame, any runtime)"],
+    );
+  }
+
   // A dynamic import keeps OpenTUI, and its native library, out of every other command.
   const tui: OpenTui = await import("@opentui/core");
   const controller = new WatchController(board);
@@ -108,66 +146,100 @@ export async function watch(board: BoardClient, theme: Theme, env: Environment):
 
   const status = programStatus(env, process.stderr.isTTY, (text) => process.stderr.write(text));
   let stopped = false;
+  let refresh: ReturnType<typeof setInterval> | null = null;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  let subscription: ReturnType<BoardClient["subscription"]> | null = null;
+  let wake: () => void = () => {};
   let quit: () => void = () => {};
 
   const done = new Promise<void>((resolve) => {
     quit = resolve;
   });
 
-  const stop = (): void => {
-    stopped = true;
-    quit();
+  /** Stops every timer and the socket; after this nothing redraws. */
+  const halt = (): void => {
+    if (refresh !== null) clearInterval(refresh);
+
+    if (retry !== null) clearTimeout(retry);
+
+    refresh = null;
+    retry = null;
+    controller.stop();
+    subscription?.close();
+    wake();
   };
 
-  const view = mount(tui, renderer, controller, theme, status, stop);
-  const refresh = setInterval(() => void controller.load().then(view.redraw), REFRESH_MS);
+  try {
+    const view = mount(tui, renderer, controller, theme, status, () => {
+      stopped = true;
+      halt();
+      quit();
+    });
 
-  void controller.load().then(view.redraw);
-
-  void (async () => {
-    let failures = 0;
-
-    while (!stopped) {
-      const subscription = board.subscription({
-        mode: "all",
-        thread: null,
-        once: false,
-        peek: true,
-        timeoutMs: 0,
-      });
-
-      try {
-        await subscription.run(6 * 3_600_000, (frame) => {
-          failures = 0;
-          controller.connection("live");
-
-          if (frame.type === "events") void controller.events(frame.events).then(view.redraw);
-          else view.redraw();
-
-          return stopped;
-        });
-      } catch (cause) {
-        if (cause instanceof BoardError && cause.code === "UNAUTHORIZED") {
-          controller.state.error = cause.message;
-          controller.connection("reconnecting");
-          view.redraw();
-
-          return;
-        }
-      }
-
+    const redraw = (): void => {
       if (stopped) return;
 
-      failures += 1;
-      controller.connection("reconnecting");
-      view.redraw();
-      await new Promise((resolve) => setTimeout(resolve, Math.min(30_000, 1000 * 2 ** failures)));
-    }
-  })();
+      if (controller.signedOut) halt();
 
-  await done;
-  clearInterval(refresh);
-  status?.("idle", "beachbar watch closed");
-  renderer.destroy();
-  await renderer.closed;
+      view.redraw();
+    };
+
+    controller.onChange = redraw;
+    refresh = setInterval(() => void controller.load().then(redraw), REFRESH_MS);
+    void controller.load().then(redraw);
+
+    void (async () => {
+      let failures = 0;
+
+      while (!stopped && !controller.signedOut) {
+        subscription = board.subscription({
+          mode: "all",
+          thread: null,
+          once: false,
+          peek: true,
+          timeoutMs: 0,
+        });
+
+        try {
+          await subscription.run(6 * 3_600_000, (frame) => {
+            if (stopped) return true;
+
+            failures = 0;
+            controller.connection("live");
+
+            if (frame.type === "events") void controller.events(frame.events);
+
+            redraw();
+
+            return stopped;
+          });
+        } catch (cause) {
+          if (cause instanceof BoardError && cause.code === "UNAUTHORIZED") {
+            controller.signOut(cause.message);
+            redraw();
+
+            return;
+          }
+        }
+
+        if (stopped || controller.signedOut) return;
+
+        failures += 1;
+        controller.connection("reconnecting");
+        redraw();
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+          retry = setTimeout(resolve, Math.min(30_000, 1000 * 2 ** failures));
+        });
+      }
+    })();
+
+    await done;
+  } finally {
+    stopped = true;
+    halt();
+    status?.("idle", "beachbar watch closed", controller.tabStatus().board);
+    renderer.destroy();
+    await renderer.closed;
+  }
 }

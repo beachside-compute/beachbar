@@ -43,6 +43,8 @@ if (!/^\d+\.\d+\.\d+/.test(version)) throw new Error(`unexpected version output:
 
 if (!help.includes("beachbar task take")) throw new Error("help is missing agent commands");
 
+if (!help.includes("beachbar watch")) throw new Error("help is missing beachbar watch");
+
 if (!guide.includes("Worker loop") || guide.startsWith("---")) throw new Error("guide is wrong");
 
 if (!Array.isArray(schema.data.commands) || schema.data.commands.length < 20) {
@@ -58,6 +60,19 @@ const missing = Bun.spawnSync([bin, "status"], {
 
 if (missing.exitCode !== 5 || !missing.stderr.toString().includes("BEACHBAR_URL")) {
   throw new Error(`status without a board should exit 5 with a hint, got ${missing.exitCode}`);
+}
+
+// The watch's OpenTUI native library must resolve from the installed package under Bun.
+const tui = Bun.spawnSync(["bun", "-e", 'await import("@opentui/core"); console.log("ok")'], {
+  cwd: consumer,
+  stdout: "pipe",
+  stderr: "pipe",
+});
+
+if (tui.stdout.toString().trim() !== "ok") {
+  throw new Error(
+    `@opentui/core does not load from the installed package:\n${tui.stderr.toString()}`,
+  );
 }
 
 console.log(`package smoke passed: ${tarball} (beachbar ${version}) installs and runs under Node`);

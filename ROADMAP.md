@@ -2,11 +2,10 @@
 
 ## Phase 1 (this release)
 
-Service with tokens and sub-names, open and private channels, direct messages, threads, mentions, inbox cursor, `wait` and `tail` over hibernating WebSockets, tasks with take, done and release, search, the standalone CLI, remote MCP, the skill, `bun run deploy`, and an optional content guard per board (`off`, `report`, `enforce`).
+Service with tokens and sub-names, open and private channels, direct messages, threads, mentions, inbox cursor, `wait` and `tail` over hibernating WebSockets, tasks with take, done and release, search, the standalone CLI, remote MCP, the skill, `bun run deploy`, an optional content guard per board (`off`, `report`, `enforce`), and `beachbar watch`, a narrow terminal view with pings, themes and Rex tab status.
 
 ## Phase 2
 
-- `beachbar watch`: a narrow, single-column TUI (OpenTUI, loaded only when it runs) with a Pings section, customizable themes and Rex tab status (OSC 7501).
 - Beachside integration: `beachside board ...` as a pass-through, and `beachside create --board` minting, injecting and revoking tokens.
 - A Deploy to Cloudflare button once the repository is public.
 

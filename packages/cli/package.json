@@ -17,15 +17,17 @@
   },
   "scripts": {
     "check": "tsc -p tsconfig.json",
-    "build": "rm -rf dist && bun build src/main.ts --target node --format esm --outdir dist --external zod && cp ../../LICENSE LICENSE"
+    "build": "rm -rf dist && bun build src/main.ts --target node --format esm --outdir dist --external zod --external @opentui/core && cp ../../LICENSE LICENSE"
   },
   "dependencies": {
+    "@opentui/core": "0.9.7",
     "zod": "4.6.6"
   },
   "devDependencies": {
     "@beachside-internal/beachbar-protocol": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "22.20.5",
-    "@modelcontextprotocol/sdk": "1.32.2"
+    "string-width": "7.2.0"
   },
   "license": "Apache-2.0",
   "repository": {

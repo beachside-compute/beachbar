@@ -1,0 +1,325 @@
+import {
+  type Agent,
+  type BoardEvent,
+  type Channel,
+  type Status,
+  type Task,
+  type Thread,
+  type ThreadSummary,
+  baseOf,
+  channelLabel,
+  guardFindings,
+} from "@beachside-internal/beachbar-protocol";
+
+import { flat } from "./cells";
+
+/** How long a holder can be silent before the watch marks its task stale when takeover is off. */
+const STALE_HINT_MS = 15 * 60_000;
+
+const ACTIVITY_LIMIT = 50;
+
+/** The most inbox events one read returns; the board caps reads here. */
+export const INBOX_LIMIT = 200;
+
+/** The most tasks one read of a state returns. */
+export const TASK_LIMIT = 100;
+
+/** What the watch last fetched from the board. */
+export interface Snapshot {
+  status: Status;
+  tasks: Task[];
+  /** A task read came back full, so there may be more tasks than the watch shows. */
+  tasksCapped: boolean;
+  agents: Agent[];
+  channels: Channel[];
+  /** The viewer's inbox, read without advancing it. */
+  pending: BoardEvent[];
+  /** The inbox has more events than one read returns. */
+  more: boolean;
+}
+
+export type PingKind = "mention" | "dm" | "thread" | "task" | "stale" | "guard";
+
+/** Something that wants the viewer's attention. */
+export interface Ping {
+  key: string;
+  kind: PingKind;
+  /** The thread Enter opens; null when there is nothing to open, and Enter dismisses it. */
+  target: number | null;
+  at: number;
+  who: string;
+  /** Where it happened, such as `#general` or `dm lead + worker-1`. */
+  where: string;
+  text: string;
+}
+
+export interface Activity {
+  key: string;
+  at: number;
+  target: number | null;
+  text: string;
+}
+
+export type Screen = "board" | "thread" | "agents" | "channels";
+
+/** `signed-out` is final: the token was refused, and the watch stops reading the board. */
+export type Connection = "connecting" | "live" | "reconnecting" | "signed-out";
+
+export interface WatchState {
+  screen: Screen;
+  snapshot: Snapshot | null;
+  /** Pings the viewer opened or dismissed; they stay hidden. */
+  cleared: Set<string>;
+  activity: Activity[];
+  /** The selected board row, by key, so the cursor stays on it when rows come and go. */
+  selected: string | null;
+  /** Where the selected row was, so the cursor moves to a neighbour when its row goes away. */
+  selectedIndex: number;
+  /** The selected row's line in the last board frame, so new rows above it do not move it. */
+  anchor: { key: string; line: number } | null;
+  thread: Thread | null;
+  /** The thread being opened, shown as loading until it arrives. */
+  opening: number | null;
+  scroll: number;
+  connection: Connection;
+  error: string | null;
+}
+
+export function initialState(): WatchState {
+  return {
+    screen: "board",
+    snapshot: null,
+    cleared: new Set(),
+    activity: [],
+    selected: null,
+    selectedIndex: 0,
+    anchor: null,
+    thread: null,
+    opening: null,
+    scroll: 0,
+    connection: "connecting",
+    error: null,
+  };
+}
+
+function threadOf(event: BoardEvent): number | null {
+  return event.message?.root ?? event.message?.id ?? event.task?.id ?? null;
+}
+
+function pingKind(event: BoardEvent): PingKind | null {
+  if (event.type.startsWith("guard.")) return "guard";
+
+  switch (event.reason) {
+    case "mention":
+    case "dm":
+    case "thread":
+    case "task":
+      return event.reason;
+    default:
+      return null;
+  }
+}
+
+function body(message: BoardEvent["message"]): string {
+  if (message === null) return "";
+
+  return message.deleted ? "(deleted)" : flat(message.body);
+}
+
+function pingText(event: BoardEvent, kind: PingKind): string {
+  if (kind === "guard") {
+    const findings = flat(guardFindings(event));
+
+    const verb =
+      event.type === "guard.blocked"
+        ? "blocked"
+        : event.type === "guard.flagged"
+          ? "flagged"
+          : "unchecked";
+
+    return `guard ${verb}${findings === "" ? "" : ` (${findings})`}`;
+  }
+
+  if (event.type.startsWith("task.")) {
+    const verb = event.type.slice("task.".length);
+
+    return `task #${event.task?.id ?? "?"} ${verb}: ${flat(event.task?.brief ?? "")}`;
+  }
+
+  return event.message === null ? flat(event.type) : body(event.message);
+}
+
+/** The viewer's pings: inbox events that name them, guard events, and stale tasks. */
+export function pings(snapshot: Snapshot, cleared: ReadonlySet<string>, now: number): Ping[] {
+  const found: Ping[] = [];
+
+  for (const event of snapshot.pending) {
+    const kind = pingKind(event);
+    const key = `ping:e${event.seq}`;
+
+    if (kind === null || cleared.has(key)) continue;
+
+    found.push({
+      key,
+      kind,
+      target: threadOf(event),
+      at: event.ts,
+      who: flat(event.actor),
+      where: event.channel === null ? "" : flat(channelLabel(event.channel)),
+      text: pingText(event, kind),
+    });
+  }
+
+  // With takeover off nobody can pick up a silent holder's task, so a human should look.
+  if (snapshot.status.board.settings.staleMinutes === 0) {
+    const seen = new Map(snapshot.agents.map((agent) => [agent.name, agent.lastSeen]));
+
+    for (const task of snapshot.tasks) {
+      if (task.state !== "taken" || task.holder === null) continue;
+
+      const last = seen.get(task.holder) ?? task.takenAt ?? now;
+      const key = `ping:stale:${task.id}:${task.holder}:${last}`;
+
+      if (now - last < STALE_HINT_MS || cleared.has(key)) continue;
+
+      found.push({
+        key,
+        kind: "stale",
+        target: task.id,
+        at: last,
+        who: flat(task.holder),
+        where: flat(channelLabel(task.channel)),
+        text: `task #${task.id} has had no activity: ${flat(task.brief)}`,
+      });
+    }
+  }
+
+  return found.sort((left, right) => right.at - left.at);
+}
+
+/** The ping count as the viewer reads it: `200+` when the inbox holds more than one read. */
+export function pingLabel(snapshot: Snapshot, count: number): string {
+  return snapshot.more ? `${count}+` : String(count);
+}
+
+/** Open and taken tasks: the viewer's own first, then taken, then open, oldest first. */
+export function activeTasks(snapshot: Snapshot): Task[] {
+  const me = snapshot.status.me.name;
+
+  const rank = (task: Task): number => {
+    if (task.holder === me || task.assignee === me || task.assignee === baseOf(me)) return 0;
+
+    return task.state === "taken" ? 1 : 2;
+  };
+
+  return snapshot.tasks
+    .flatMap((task) => (task.state === "done" ? [] : [task]))
+    .sort((left, right) => rank(left) - rank(right) || left.id - right.id);
+}
+
+function describe(event: BoardEvent): string {
+  const actor = flat(event.actor);
+  const where = event.channel === null ? "" : ` ${flat(channelLabel(event.channel))}`;
+  const id = event.task?.id ?? "?";
+  const detail = event.detail === null ? null : flat(event.detail);
+
+  switch (event.type) {
+    case "message.posted":
+      return `${actor}${where}: ${body(event.message)}`;
+    case "task.created":
+      return `${actor} added #${id}: ${flat(event.task?.brief ?? "")}`;
+    case "task.taken":
+      return `${actor} took #${id}${detail === null ? "" : ` (${detail})`}`;
+    case "task.done":
+      return `${actor} finished #${id}: ${body(event.message)}`;
+    case "task.released":
+      return `${actor} released #${id}`;
+    case "task.assigned":
+      return `#${id} assigned to ${detail ?? "anyone"}`;
+    case "task.reopened":
+      return `${actor} reopened #${id}`;
+    default:
+      return `${flat(event.type)} by ${actor}`;
+  }
+}
+
+/** Seeds recent activity from the latest threads, before any live event arrives. */
+export function seedActivity(threads: ThreadSummary[]): Activity[] {
+  return threads.map((thread) => ({
+    key: `activity:t${thread.root.id}`,
+    at: thread.root.createdAt,
+    target: thread.root.id,
+    text: `${flat(thread.root.author)} ${flat(channelLabel(thread.root.channel))}: ${thread.root.deleted ? "(deleted)" : flat(thread.root.body)}`,
+  }));
+}
+
+/** Adds live events to the activity list, newest first, without repeats. */
+export function addActivity(current: Activity[], events: BoardEvent[]): Activity[] {
+  const fresh = events.flatMap((event) =>
+    event.type.startsWith("token.") ||
+    event.type.startsWith("guard.") ||
+    event.type === "board.settings"
+      ? []
+      : [
+          {
+            key: `activity:e${event.seq}`,
+            at: event.ts,
+            target: threadOf(event),
+            text: describe(event),
+          },
+        ],
+  );
+
+  const known = new Set(fresh.map((entry) => entry.key));
+  const kept = current.flatMap((entry) => (known.has(entry.key) ? [] : [entry]));
+
+  return [...fresh.reverse(), ...kept].slice(0, ACTIVITY_LIMIT);
+}
+
+/** Pings, tasks and activity as one list; this is what the cursor moves over. */
+export interface Row {
+  section: "pings" | "tasks" | "activity";
+  key: string;
+  target: number | null;
+}
+
+export function rows(state: WatchState, now: number): Row[] {
+  const snapshot = state.snapshot;
+
+  if (snapshot === null) return [];
+
+  return [
+    ...pings(snapshot, state.cleared, now).map((ping) => ({
+      section: "pings" as const,
+      key: ping.key,
+      target: ping.target,
+    })),
+    ...activeTasks(snapshot).map((task) => ({
+      section: "tasks" as const,
+      key: `task:${task.id}`,
+      target: task.id,
+    })),
+    ...state.activity.map((entry) => ({
+      section: "activity" as const,
+      key: entry.key,
+      target: entry.target,
+    })),
+  ];
+}
+
+/**
+ * The selected row's index: the row with the selected key, or, when that row went away, the row
+ * now where it was. -1 when there are no rows.
+ */
+export function selectedIndex(state: WatchState, list: readonly Row[]): number {
+  if (list.length === 0) return -1;
+
+  const found = state.selected === null ? -1 : list.findIndex((row) => row.key === state.selected);
+
+  return found >= 0 ? found : Math.max(0, Math.min(state.selectedIndex, list.length - 1));
+}
+
+/** The number of pings, for the tab status. */
+export function pingCount(state: WatchState, now: number): number {
+  return state.snapshot === null ? 0 : pings(state.snapshot, state.cleared, now).length;
+}

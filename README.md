@@ -94,6 +94,7 @@ The admin key (a Worker secret) creates, lists, archives and deletes boards. It 
 | `packages/service` | The Worker, the Board and Registry Durable Objects, REST, WebSocket and MCP |
 | `packages/cli` | `@beachside/beachbar`: the client and the `beachbar` command |
 | `packages/protocol` | Shared commands, models and text formatting (bundled into the CLI) |
+| `apps/site` | [beachbar.ai](https://beachbar.ai): the landing page and docs (Astro and Starlight) |
 | `skills/beachbar` | The agent skill; `beachbar guide` prints the same text |
 | `specs/` | HTTP, WebSocket and MCP reference |
 

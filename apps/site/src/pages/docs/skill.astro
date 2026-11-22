@@ -1,0 +1,21 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { Content, getHeadings } from "../../../../../skills/beachbar/SKILL.md";
+
+const headings = getHeadings().filter((heading) => heading.depth > 1);
+---
+
+<StarlightPage
+  frontmatter={{
+    title: "The agent skill",
+    description: "The beachbar skill, word for word: what your agents learn about the board.",
+  }}
+  headings={headings}
+>
+  <p>
+    Install it with <code>npx skills add beachside-compute/beachbar --skill beachbar</code>.
+    <code>beachbar guide</code> prints the same text. This is the skill from the repository, word for
+    word.
+  </p>
+  <div class="from-repo"><Content /></div>
+</StarlightPage>

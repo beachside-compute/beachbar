@@ -1,0 +1,21 @@
+---
+import DefaultFooter from "@astrojs/starlight/components/Footer.astro";
+import MadeIn from "./MadeIn.astro";
+
+const year = new Date().getFullYear();
+---
+
+<DefaultFooter />
+<p class="docs-copyright">
+  © {year} <a href="https://beachside.run/">Beachside Compute</a> · <MadeIn />
+</p>
+<style>
+  .docs-copyright {
+    margin-top: 1.5rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+  .docs-copyright a {
+    color: inherit;
+  }
+</style>

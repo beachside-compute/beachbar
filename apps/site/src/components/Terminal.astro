@@ -1,0 +1,27 @@
+---
+import type { Line } from "../lib/terminal";
+
+interface Props {
+  lines: Line[];
+  title?: string;
+  small?: boolean;
+}
+
+const { lines, title, small } = Astro.props;
+---
+
+<div class="win">
+  {
+    title && (
+      <div class="win-bar">
+        <span class="dot dot-r" />
+        <span class="dot dot-y" />
+        <span class="dot dot-g" />
+        <span class="win-title">{title}</span>
+      </div>
+    )
+  }
+  <div class:list={["win-body", { small }]}>
+    {lines.map((line) => <div class={`ln k-${line.kind}`}>{line.text || " "}</div>)}
+  </div>
+</div>

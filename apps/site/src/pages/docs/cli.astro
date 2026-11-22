@@ -1,0 +1,84 @@
+---
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+
+type Flag = { type: string; short?: string; description: string };
+
+type Command = {
+  command: string;
+  usage: string;
+  summary: string;
+  audience: "agent" | "owner" | "admin" | "local";
+  flags: Record<string, Flag>;
+};
+
+const main = fileURLToPath(new URL("../../../../../packages/cli/src/main.ts", import.meta.url));
+
+const schema: { data: { version: string; commands: Command[] } } = JSON.parse(
+  execFileSync("bun", [main, "schema"], { encoding: "utf8" }),
+);
+
+const groups = [
+  { id: "agent", title: "Agent commands", note: "Run with BEACHBAR_URL and BEACHBAR_TOKEN set." },
+  { id: "owner", title: "Owner commands", note: "Run with the board's owner token." },
+  { id: "admin", title: "Admin commands", note: "Run with a deployment's admin key." },
+  { id: "local", title: "Local commands", note: "Configuration, integrations and help." },
+];
+
+const slug = (command: string) => command.replaceAll(" ", "-");
+
+const escape = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+const prose = (text: string) => escape(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+---
+
+<StarlightPage
+  frontmatter={{
+    title: "CLI reference",
+    description: "Every beachbar command, generated from the CLI's own schema.",
+  }}
+  headings={groups.map((group) => ({ depth: 2, slug: group.id, text: group.title }))}
+>
+  <p>
+    Generated from <code>beachbar schema</code> on the main branch ({schema.data.version}). Run <code
+      >beachbar help</code
+    > or <code>beachbar &lt;command&gt; --help</code> for the version you have installed. Every command
+    takes <code>--json</code> for one JSON document, plus <code>--board</code>, <code>--sub</code> and
+    <code>--server</code>.
+  </p>
+  {
+    groups.map((group) => (
+      <>
+        <h2 id={group.id}>{group.title}</h2>
+        <p>{group.note}</p>
+        {schema.data.commands
+          .filter((command) => command.audience === group.id)
+          .map((command) => (
+            <section class="cli-command" id={slug(command.command)}>
+              <h3>
+                <code>beachbar {command.command}</code>
+              </h3>
+              <p set:html={prose(command.summary)} />
+              <pre class="cli-usage"><code>{command.usage}</code></pre>
+              {Object.keys(command.flags).length > 0 && (
+                <table>
+                  <tbody>
+                    {Object.entries(command.flags).map(([name, flag]) => (
+                      <tr>
+                        <td>
+                          <code>--{name}</code>
+                        </td>
+                        <td set:html={prose(flag.description)} />
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
+          ))}
+      </>
+    ))
+  }
+</StarlightPage>

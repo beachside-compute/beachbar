@@ -1,0 +1,43 @@
+name: Deploy site
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/site/**"
+      - "skills/beachbar/SKILL.md"
+      - "specs/**"
+      - "packages/cli/src/**"
+      - "bun.lock"
+      - ".github/workflows/site-deploy.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Holds CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; pull requests never receive them.
+    environment:
+      name: production
+      url: https://beachbar.ai
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: bun install --frozen-lockfile
+      - name: Check and build the site
+        run: bun run site:build
+      - name: Deploy to Cloudflare Workers
+        run: bunx wrangler deploy
+        working-directory: apps/site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

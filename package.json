@@ -4,7 +4,8 @@
   "type": "module",
   "packageManager": "bun@1.4.4",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/*"
   ],
   "scripts": {
     "check": "bun run --cwd packages/protocol check && bun run --cwd packages/service check && bun run --cwd packages/cli check && tsc -p tsconfig.scripts.json",
@@ -20,7 +21,9 @@
     "changeset": "changeset",
     "version:packages": "changeset version",
     "release:bootstrap": "bun scripts/npm-bootstrap.mjs",
-    "release:version": "changeset version && bun install --lockfile-only"
+    "release:version": "changeset version && bun install --lockfile-only",
+    "site:dev": "bun run --cwd apps/site dev",
+    "site:build": "bun run --cwd apps/site check && bun run --cwd apps/site build"
   },
   "devDependencies": {
     "@changesets/changelog-github": "1.0.0",

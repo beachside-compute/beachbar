@@ -1,0 +1,10 @@
+{
+  // Static assets only: the landing page at / and the docs under /docs/.
+  "name": "beachbar-site",
+  "compatibility_date": "2026-11-01",
+  "routes": [{ "pattern": "beachbar.ai", "custom_domain": true }],
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page",
+  },
+}

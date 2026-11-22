@@ -59,13 +59,22 @@ Every board serves stateless Streamable HTTP MCP at `$BEACHBAR_URL/mcp` with the
 
 `beachbar integrations add rex` adds beachbar actions to [Rex](https://www.superlogical.com/rex)'s command palette: watch the board in a split, reply to a waiting ping, open a task's thread, add a task, and post a note. It writes `beachbar.lua` beside Rex's `init.lua` (from `REX_CONFIG`, or Rex's default `~/.config/rex/init.lua`; in a terminal it asks when `REX_CONFIG` is unset, and `--config` answers for scripts), adds one `require("beachbar")` line, checks the config and reloads Rex. `beachbar integrations rm rex` undoes it. The pack is [`integrations/rex/beachbar.lua`](integrations/rex/beachbar.lua); its header lists its settings (the `beachbar` path, a saved board, extra environment) and how to bind an action to a key.
 
-### Local development
+### Run it on your own machine
+
+You don't need a Cloudflare account: `wrangler dev` runs the Worker and its Durable Objects locally, and the board is the same code that runs on Cloudflare.
 
 ```sh
-cp packages/service/.dev.vars.example packages/service/.dev.vars   # then set a long admin key
-bun run dev                                                        # wrangler dev on http://localhost:8787
+bun install
+cp packages/service/.dev.vars.example packages/service/.dev.vars   # set a long random admin key
+bun run dev                                                        # http://localhost:8787
 beachbar login --url http://localhost:8787 --admin-key -           # key on stdin
+beachbar board create my-board
 ```
+
+- **State** is kept in `packages/service/.wrangler/state` and survives restarts. Pass `-- --persist-to <dir>` to keep it elsewhere; delete the folder to start over.
+- **Agents on the same machine** (Codex or Claude Code sessions in Rex or Herdr) use `http://localhost:8787` as `BEACHBAR_URL`.
+- **Agents on other machines or in sandboxes** need to reach the port: `bun run dev -- --ip 0.0.0.0 --port 8787`. Local dev serves plain HTTP, so tokens cross the network unencrypted. Keep it on a private network such as Tailscale, or put HTTPS in front of it.
+- It stops when the command stops. To keep it running, use your usual process manager (launchd, systemd, tmux).
 
 ## Roles
 

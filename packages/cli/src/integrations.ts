@@ -1,0 +1,224 @@
+import { execFile } from "node:child_process";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+
+import { BoardError } from "@beachside-internal/beachbar-protocol";
+
+import type { Environment } from "./config";
+import { nonEmpty } from "./context";
+import rexPack from "../../../integrations/rex/beachbar.lua" with { type: "text" };
+
+export const INTEGRATIONS = [
+  { name: "rex", summary: "Rex command palette actions: watch, pings, tasks, post" },
+] as const;
+
+export type IntegrationName = (typeof INTEGRATIONS)[number]["name"];
+
+const packMarker =
+  "-- Installed by `beachbar integrations add rex`; `beachbar integrations rm rex` removes it.";
+
+const requireMarker = "-- Added by `beachbar integrations add rex`.";
+
+const requireLine = 'require("beachbar")';
+
+const requireBlock = `${requireMarker}\n${requireLine}\n`;
+
+export const installedPack = `${packMarker}\n${rexPack}`;
+
+type FileState = "current" | "outdated" | "missing" | "foreign";
+
+export interface RexPaths {
+  init: string;
+  pack: string;
+  /** Where the path came from: a flag (or an answer), REX_CONFIG, or Rex's default. */
+  source: "flag" | "env" | "default";
+}
+
+function home(env: Environment): string {
+  return nonEmpty(env.HOME) ?? homedir();
+}
+
+/** Rex's own default: `$XDG_CONFIG_HOME/rex/init.lua`, else `~/.config/rex/init.lua`. */
+export function defaultRexInit(env: Environment): string {
+  return join(nonEmpty(env.XDG_CONFIG_HOME) ?? join(home(env), ".config"), "rex", "init.lua");
+}
+
+function expand(path: string, env: Environment): string {
+  return path === "~" || path.startsWith("~/") ? join(home(env), path.slice(1)) : path;
+}
+
+export function rexPaths(env: Environment, flag: string | undefined): RexPaths {
+  const fromEnv = nonEmpty(env.REX_CONFIG);
+
+  const init =
+    flag !== undefined ? expand(flag, env) : fromEnv !== null ? fromEnv : defaultRexInit(env);
+
+  const source = flag !== undefined ? "flag" : fromEnv !== null ? "env" : "default";
+
+  return { init, pack: join(dirname(init), "beachbar.lua"), source };
+}
+
+async function readOrNull(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (cause) {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return null;
+
+    throw cause;
+  }
+}
+
+function packState(text: string | null): FileState {
+  if (text === null) return "missing";
+
+  if (text === installedPack) return "current";
+
+  return text.startsWith(packMarker) ? "outdated" : "foreign";
+}
+
+/** True when init.lua already loads the pack, whoever added the line. */
+function requires(init: string | null): boolean {
+  return (init ?? "").split("\n").some((line) => line.trim() === requireLine);
+}
+
+export interface RexStatus {
+  integration: "rex";
+  config: string;
+  pack: { path: string; state: FileState };
+  required: boolean;
+  installed: boolean;
+}
+
+export async function rexStatus(paths: RexPaths): Promise<RexStatus> {
+  const state = packState(await readOrNull(paths.pack));
+  const required = requires(await readOrNull(paths.init));
+
+  return {
+    integration: "rex",
+    config: paths.init,
+    pack: { path: paths.pack, state },
+    required,
+    installed: state === "current" && required,
+  };
+}
+
+export interface RexChange {
+  path: string;
+  result: "written" | "updated" | "replaced" | "unchanged" | "removed" | "missing" | "left";
+  reason?: string;
+}
+
+export async function addRex(
+  paths: RexPaths,
+  options: { force: boolean; dryRun: boolean },
+): Promise<RexChange[]> {
+  const state = packState(await readOrNull(paths.pack));
+
+  if (state === "foreign" && !options.force) {
+    throw new BoardError(
+      "CONFLICT",
+      "integration_foreign",
+      `${paths.pack} exists and beachbar did not write it.`,
+      ["beachbar integrations add rex --force   (replaces it)"],
+    );
+  }
+
+  const init = await readOrNull(paths.init);
+  const changes: RexChange[] = [];
+
+  const packResult = (
+    { missing: "written", outdated: "updated", foreign: "replaced", current: "unchanged" } as const
+  )[state];
+
+  changes.push({ path: paths.pack, result: packResult });
+  changes.push({ path: paths.init, result: requires(init) ? "unchanged" : "updated" });
+
+  if (options.dryRun) return changes;
+
+  await mkdir(dirname(paths.pack), { recursive: true });
+
+  if (state !== "current") await writeFile(paths.pack, installedPack);
+
+  if (!requires(init)) {
+    const base = init === null || init === "" || init.endsWith("\n") ? (init ?? "") : `${init}\n`;
+
+    await writeFile(paths.init, `${base}${base === "" ? "" : "\n"}${requireBlock}`);
+  }
+
+  return changes;
+}
+
+/** Removes the pack and the line `add` wrote. A line someone added by hand is left alone. */
+export async function removeRex(paths: RexPaths, dryRun: boolean): Promise<RexChange[]> {
+  const pack = await readOrNull(paths.pack);
+  const state = packState(pack);
+  const init = await readOrNull(paths.init);
+  const changes: RexChange[] = [];
+
+  if (state === "foreign")
+    changes.push({ path: paths.pack, result: "left", reason: "beachbar did not write it" });
+  else changes.push({ path: paths.pack, result: state === "missing" ? "missing" : "removed" });
+
+  const ours = init !== null && init.includes(requireBlock);
+
+  if (ours) changes.push({ path: paths.init, result: "updated" });
+  else if (requires(init))
+    changes.push({
+      path: paths.init,
+      result: "left",
+      reason: `remove the ${requireLine} line you added by hand`,
+    });
+
+  if (dryRun) return changes;
+
+  if (state === "current" || state === "outdated") await rm(paths.pack);
+
+  if (ours) {
+    const stripped = init.replace(`\n${requireBlock}`, "").replace(requireBlock, "");
+
+    if (stripped.trim() === "") await rm(paths.init);
+    else await writeFile(paths.init, stripped);
+  }
+
+  return changes;
+}
+
+async function executable(path: string): Promise<boolean> {
+  try {
+    await access(path);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `rex` on PATH, or the one inside the Mac app, which does not put it on PATH. */
+export async function findRex(env: Environment): Promise<string | null> {
+  const onPath = (nonEmpty(env.PATH) ?? "").split(delimiter).map((dir) => join(dir, "rex"));
+
+  const app = (name: string) =>
+    `/Applications/${name}.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex`;
+
+  for (const candidate of [...onPath, app("Rex"), app("Rex Beta")]) {
+    if (await executable(candidate)) return candidate;
+  }
+
+  return null;
+}
+
+export interface RexRun {
+  ok: boolean;
+  output: string;
+}
+
+export function runRex(binary: string, args: string[], env: Environment): Promise<RexRun> {
+  return new Promise((resolve) => {
+    execFile(binary, args, { env, timeout: 15_000 }, (error, stdout, stderr) => {
+      const output = `${stdout}${stderr}`.trim();
+
+      resolve({ ok: error === null, output });
+    });
+  });
+}

@@ -47,6 +47,12 @@ if (!help.includes("beachbar watch")) throw new Error("help is missing beachbar 
 
 if (!guide.includes("Worker loop") || guide.startsWith("---")) throw new Error("guide is wrong");
 
+if (!run([bin, "completion", "zsh"], consumer).startsWith("#compdef beachbar"))
+  throw new Error("completion zsh printed no script");
+
+if (!run([bin, "integrations", "ls"], consumer).includes("rex"))
+  throw new Error("integrations ls does not list rex");
+
 if (!Array.isArray(schema.data.commands) || schema.data.commands.length < 20) {
   throw new Error("schema lists too few commands");
 }

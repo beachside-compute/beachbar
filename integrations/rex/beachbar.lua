@@ -1,6 +1,7 @@
 -- beachbar actions for Rex (https://www.superlogical.com/rex).
 --
--- Install: copy this file next to your Rex config (~/.config/rex/beachbar.lua), add
+-- Install: `beachbar integrations add rex` does the steps below and reloads Rex. By hand: copy
+-- this file next to your Rex config (~/.config/rex/beachbar.lua), add
 --   require("beachbar")
 -- to ~/.config/rex/init.lua, and run `rex config reload`. Delete the file and the line to remove it.
 --

@@ -9,6 +9,7 @@ import {
   MintedToken,
   PostResult,
   Settings,
+  Task,
 } from "@beachside-internal/beachbar-protocol";
 
 import {
@@ -31,6 +32,7 @@ const WEEK = 7 * 86_400;
 const AWS_KEY = ["AKIA", "IOSFODNN7", "EXAMPLE"].join("");
 
 const clean: GuardVerdict = {
+  checks: ["secret", "injection"],
   findings: [
     { check: "secret", score: 0.02, source: "jev-1.14.0" },
     { check: "injection", score: 0.01, source: "jev-1.14.0" },
@@ -40,12 +42,14 @@ const clean: GuardVerdict = {
 };
 
 const leaky: GuardVerdict = {
+  checks: ["secret", "injection"],
   findings: [{ check: "secret", score: 0.97, source: "jev-1.14.0" }],
   model: "jev-1.14.0",
   error: null,
 };
 
 const down: GuardVerdict = {
+  checks: ["secret", "injection"],
   findings: [],
   model: null,
   error: "the guard model answered HTTP 529",
@@ -102,6 +106,107 @@ function rejection(work: () => Json): BoardError {
 }
 
 describe("content guard on the board", () => {
+  test("task notes and status text are guarded like posts", () => {
+    const h = setup();
+
+    h.guard({ mode: "enforce" });
+
+    const id = PostResult.parse(
+      h.run(
+        h.owner,
+        { op: "task.add", channel: null, body: "brief", assignee: null, idempotencyKey: null },
+        clean,
+      ),
+    ).message.id;
+
+    h.run(h.worker, { op: "task.take", id, channel: null });
+
+    for (const op of ["task.done", "task.release"] as const) {
+      expect(h.board.guardFor(h.caller(h.worker), { op, id, note: "n" })?.text).toBe("n");
+      expect(rejection(() => h.run(h.worker, { op, id, note: AWS_KEY }, leaky)).reason).toBe(
+        "guard_blocked",
+      );
+    }
+
+    expect(Task.parse(h.run(h.worker, { op: "task.take", id, channel: null })).state).toBe("taken");
+    expect(
+      rejection(() => h.run(h.worker, { op: "status.set", text: AWS_KEY }, leaky)).reason,
+    ).toBe("guard_blocked");
+    expect(h.board.guardFor(h.caller(h.worker), { op: "status.set", text: null })).toBeNull();
+    expect(JSON.stringify(h.run(h.owner, { op: "agents" }))).not.toContain("AKIA");
+  });
+
+  test("the owner's own flagged posts reach the owner's inbox", () => {
+    const h = setup();
+
+    h.guard({ mode: "report" });
+    h.run(h.owner, h.post("key is abc"), leaky);
+
+    expect(h.ownerInbox().events.some((event) => event.type === "guard.flagged")).toBe(true);
+  });
+
+  test("a retried write returns its first result without asking the guard again", () => {
+    const h = setup();
+
+    h.guard({ mode: "report" });
+
+    const keyed: BoardCommand = {
+      op: "post",
+      channel: null,
+      replyTo: null,
+      kind: "note",
+      body: "plan",
+      idempotencyKey: "retry-key-1",
+    };
+
+    const first = PostResult.parse(h.run(h.worker, keyed, clean));
+
+    h.guard({ mode: "enforce" });
+    expect(h.board.guardFor(h.caller(h.worker), keyed)).toBeNull();
+    // A verdict that flipped to a hit must not fail a write that is already stored.
+    expect(PostResult.parse(h.run(h.worker, keyed, leaky)).message.id).toBe(first.message.id);
+    expect(h.ownerInbox().events.some((event) => event.type.startsWith("guard."))).toBe(false);
+  });
+
+  test("a check added while the guard was asked is not taken as clean", () => {
+    const h = setup();
+
+    h.guard({ mode: "enforce", checks: ["secret"] });
+
+    const asked = h.board.guardFor(h.caller(h.worker), h.post("hello"));
+
+    h.guard({ checks: ["secret", "injection"] });
+
+    const verdict: GuardVerdict = {
+      checks: asked?.guard.checks ?? [],
+      findings: [{ check: "secret", score: 0, source: "jev-1.14.0" }],
+      model: "jev-1.14.0",
+      error: null,
+    };
+
+    expect(rejection(() => h.run(h.worker, h.post("hello"), verdict)).reason).toBe("guard_changed");
+  });
+
+  test("a guarded command is refused before its text goes out when dispatch would refuse it", () => {
+    const h = setup();
+
+    h.guard({ mode: "enforce" });
+
+    const refused = rejection(() => {
+      h.board.guardFor(h.caller(h.worker), {
+        op: "task.add",
+        channel: null,
+        body: "brief",
+        assignee: null,
+        idempotencyKey: null,
+      });
+
+      return null;
+    });
+
+    expect(refused.reason).toBe("lead_only");
+  });
+
   test("is off by default and asks for nothing", () => {
     const h = setup();
 
@@ -196,7 +301,9 @@ describe("content guard on the board", () => {
 
     expect(blocked?.code).toBe("FORBIDDEN");
     expect(blocked?.reason).toBe("guard_blocked");
-    expect(blocked?.message).toContain("secret (0.97)");
+    // The poster learns which check, never the score it could tune against.
+    expect(blocked?.message).toContain("secret");
+    expect(blocked?.message).not.toContain("0.97");
 
     const threads = h.run(h.owner, { op: "read", channel: "general", thread: null, limit: 50 });
 
@@ -317,6 +424,7 @@ describe("guard providers", () => {
     expect(body.questions.secret.type).toBe("noul");
 
     expect(verdict).toEqual({
+      checks: ["secret", "injection"],
       findings: [
         { check: "secret", score: 0.12, source: "jev-1.14.0" },
         { check: "injection", score: 0.91, source: "jev-1.14.0" },
@@ -326,21 +434,44 @@ describe("guard providers", () => {
     });
   });
 
-  test("a pattern hit skips the model for that check", async () => {
-    const asked: string[][] = [];
+  test("a recognized credential is never sent to the model", async () => {
+    const bodies: string[] = [];
 
     const fetcher: Fetch = async (_url, init) => {
-      asked.push(Object.keys(JSON.parse(String(init.body)).questions));
+      bodies.push(String(init.body));
 
-      return Response.json({
-        model: "jev-1.14.0",
-        answers: { injection: { type: "noul", noul: 0 } },
-      });
+      return Response.json({ model: "jev-1.14.0", answers: {} });
     };
 
-    await new JevGuard("k", TYPESAFE, null, fetcher).check(AWS_KEY, ["secret", "injection"]);
+    const verdict = await new JevGuard("k", TYPESAFE, null, fetcher).check(`key ${AWS_KEY}`, [
+      "secret",
+      "injection",
+    ]);
 
-    expect(asked).toEqual([["injection"]]);
+    expect(bodies).toHaveLength(0);
+    expect(bodies.join("")).not.toContain(AWS_KEY);
+    expect(verdict.findings).toEqual([{ check: "secret", score: 1, source: "pattern" }]);
+    expect(verdict.error).toContain("not sent to the model");
+  });
+
+  test("an oversized or redirected answer is unavailable, not trusted", async () => {
+    const redirects: RequestInit[] = [];
+
+    const huge: Fetch = async (_url, init) => {
+      redirects.push(init);
+
+      return new Response("x".repeat(70 * 1024));
+    };
+
+    const verdict = await new JevGuard("k", TYPESAFE, null, huge).check("hello", ["injection"]);
+
+    expect(redirects[0]?.redirect).toBe("error");
+    expect(verdict.error).toContain("not understood");
+  });
+
+  test("patterns catch a URL password with no user name", () => {
+    expect(matchesSecretPattern("redis://:hunter2hunter2@cache.internal:6379")).toBe(true);
+    expect(matchesSecretPattern(`sk-${"a".repeat(30)}`)).toBe(false);
   });
 
   test("OpenRouter gets the same request at its own URL and model name", async () => {

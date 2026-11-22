@@ -19,7 +19,7 @@ import {
   type Json,
   type Subscription,
 } from "./core/board";
-import { type GuardRequest, GuardRejection, type GuardVerdict } from "./core/guard";
+import { type GuardRequest, GuardRejection, GuardVerdict } from "./core/guard";
 import { systemClock } from "./core/store";
 import { DurableStore } from "./durable-store";
 import type { Env } from "./env";
@@ -166,7 +166,9 @@ export class BoardObject extends DurableObject<Env> {
       const request = verdict === undefined ? this.core.guardFor(caller, command) : null;
 
       if (request === null) {
-        const outcome = this.core.execute(caller, command, verdict ?? null);
+        // The verdict crosses an RPC boundary: parse it rather than trust its type.
+        const checked = verdict === undefined ? null : GuardVerdict.parse(verdict);
+        const outcome = this.core.execute(caller, command, checked);
 
         this.fanOut(outcome.events);
         reply = { ok: true, data: outcome.data };

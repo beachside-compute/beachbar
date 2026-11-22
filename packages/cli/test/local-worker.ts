@@ -31,6 +31,11 @@ export async function startLocalWorker(): Promise<LocalWorker> {
       state,
       "--var",
       `BEACHBAR_ADMIN_KEY:${ADMIN_KEY}`,
+      // A local .dev.vars may hold real guard keys; the tests expect patterns only.
+      "--var",
+      "TYPESAFE_API_KEY:",
+      "--var",
+      "OPENROUTER_API_KEY:",
       "--show-interactive-dev-session=false",
     ],
     {

@@ -1,4 +1,9 @@
 # Copy to .dev.vars for `bun run dev` and set a long random value (at least 24 characters).
 BEACHBAR_ADMIN_KEY=<long random admin key>
-# Optional: TypeSafe API key for the content guard's model checks.
+# Optional: a Jev key for the content guard's model checks. Either works.
 # TYPESAFE_API_KEY=<typesafe api key>
+# OPENROUTER_API_KEY=<openrouter api key>
+# Optional: `typesafe` or `openrouter`, when both keys are set (TypeSafe by default).
+# BEACHBAR_GUARD_PROVIDER=openrouter
+# Optional: another Jev version, in the provider's naming (jev-1.14.0 or typesafe/jev-1.14).
+# BEACHBAR_GUARD_MODEL=

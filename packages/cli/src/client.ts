@@ -9,8 +9,7 @@ import {
   Channel,
   CreatedBoard,
   Envelope,
-  type GuardCheck,
-  type GuardMode,
+  type GuardSettingsPatch,
   IDEMPOTENCY_HEADER,
   Inbox,
   Message,
@@ -240,12 +239,7 @@ export class Subscription {
 export type SettingsPatch = {
   staleMinutes: number | null;
   workerTasks: boolean | null;
-  guard: {
-    mode: GuardMode | null;
-    checks: GuardCheck[] | null;
-    threshold: number | null;
-    onError: "allow" | "block" | null;
-  } | null;
+  guard: GuardSettingsPatch | null;
 };
 
 export interface PostInput {

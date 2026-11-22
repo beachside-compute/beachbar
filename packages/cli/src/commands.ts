@@ -10,6 +10,7 @@ import {
   ChannelName,
   GuardCheck,
   GuardMode,
+  GuardOnError,
   Identity,
   MAX_HTTP_WAIT_SECONDS,
   Role,
@@ -89,8 +90,6 @@ function staleMinutes(value: string): number {
 
   return Math.round(parseDuration(/^\d+$/.test(value) ? `${value}m` : value, "--stale") / 60);
 }
-
-const OnError = z.enum(["allow", "block"]);
 
 function onOff(value: string, name: string): boolean {
   if (value === "on") return true;
@@ -992,7 +991,8 @@ const ownerCommands: CommandSpec[] = [
               mode: mode === undefined ? null : parseChoice(GuardMode, mode, "mode"),
               checks: checks === undefined ? null : parseChecks(checks),
               threshold: threshold === undefined ? null : parseThreshold(threshold),
-              onError: onError === undefined ? null : parseChoice(OnError, onError, "--on-error"),
+              onError:
+                onError === undefined ? null : parseChoice(GuardOnError, onError, "--on-error"),
             },
           });
 

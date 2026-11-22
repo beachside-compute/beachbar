@@ -6,6 +6,8 @@ import type { GuardVerdict } from "./core/guard";
 
 /** A content guard: checks one text and reports a score per check. It never decides. */
 export interface ContentGuard {
+  /** Whether a model answers the checks the patterns cannot. */
+  readonly hasModel: boolean;
   check(text: string, checks: GuardCheck[]): Promise<GuardVerdict>;
 }
 
@@ -13,7 +15,6 @@ export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
 /** Where Jev is reached. Both speak the System One API: same request, same answers. */
 export interface JevProvider {
-  name: "typesafe" | "openrouter";
   url: string;
   /** The Jev version the questions below were written against. BEACHBAR_GUARD_MODEL overrides it. */
   model: string;
@@ -21,14 +22,12 @@ export interface JevProvider {
 
 /** TypeSafe's own API. */
 export const TYPESAFE: JevProvider = {
-  name: "typesafe",
   url: "https://api.typesafe.ai/v1/systemone",
   model: "jev-1.14.0",
 };
 
 /** OpenRouter's System One endpoint, billed to an OpenRouter key. */
 export const OPENROUTER: JevProvider = {
-  name: "openrouter",
   url: "https://openrouter.ai/api/v1/systemone",
   model: "typesafe/jev-1.14",
 };
@@ -43,14 +42,15 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\bgithub_pat_[A-Za-z0-9_]{60,}\b/,
   /\bglpat-[A-Za-z0-9_-]{20,}\b/,
   /\bsk-ant-[A-Za-z0-9_-]{32,}/,
-  /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{40,}/,
+  /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}/,
+  /\bsk-[A-Za-z0-9]{48}\b/,
   /\bxox[abposr]-[A-Za-z0-9-]{10,}/,
   /\b[rs]k_live_[A-Za-z0-9]{20,}\b/,
   /\bAIza[A-Za-z0-9_-]{35}\b/,
   /\bnpm_[A-Za-z0-9]{36}\b/,
   /\bdop_v1_[a-f0-9]{64}\b/,
   /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/,
-  /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s:/@]{6,}@[^\s/]+/,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:[^\s:/@]{6,}@[^\s/]+/,
 ];
 
 /** Whether the text holds a credential with a well-known shape. */
@@ -89,6 +89,8 @@ const SystemOneResponse = z.object({
 
 /** Checks text with local patterns only. It can answer `secret`, but not `injection`. */
 export class PatternGuard implements ContentGuard {
+  readonly hasModel = false;
+
   constructor(
     private readonly reason = "set TYPESAFE_API_KEY or OPENROUTER_API_KEY on the Worker",
   ) {}
@@ -103,6 +105,7 @@ export class PatternGuard implements ContentGuard {
     const missing = checks.filter((check) => check !== "secret");
 
     return {
+      checks,
       findings,
       model: null,
       error:
@@ -113,11 +116,63 @@ export class PatternGuard implements ContentGuard {
   }
 }
 
+/** Longest provider answer read; a System One answer for two questions is a few hundred bytes. */
+const MAX_RESPONSE_BYTES = 64 * 1024;
+
+async function readCapped(response: Response): Promise<string | null> {
+  if (response.body === null) return "";
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+
+    if (done) break;
+
+    size += value.byteLength;
+
+    if (size > MAX_RESPONSE_BYTES) {
+      await reader.cancel();
+
+      return null;
+    }
+
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new TextDecoder().decode(bytes);
+}
+
+type SystemOneAnswer = z.infer<typeof SystemOneResponse>;
+
+function parseAnswer(text: string): SystemOneAnswer | null {
+  try {
+    const parsed = SystemOneResponse.safeParse(JSON.parse(text));
+
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Checks text with local patterns first, then asks TypeSafe's Jev model the remaining questions in
- * one request, directly or through OpenRouter. The text leaves the Worker for that provider.
+ * one request, directly or through OpenRouter. The text leaves the Worker for that provider, except
+ * when it holds a credential the patterns recognize: then it is never sent.
  */
 export class JevGuard implements ContentGuard {
+  readonly hasModel = true;
+
   private readonly model: string;
 
   constructor(
@@ -130,20 +185,29 @@ export class JevGuard implements ContentGuard {
   }
 
   async check(text: string, checks: GuardCheck[]): Promise<GuardVerdict> {
-    const findings: GuardFinding[] = [];
-    const ask: GuardCheck[] = [];
+    // A recognized credential must not leave the Worker, even to the guard's own provider.
+    if (checks.includes("secret") && matchesSecretPattern(text)) {
+      const skipped = checks.filter((check) => check !== "secret");
 
-    for (const check of checks) {
-      if (check === "secret" && matchesSecretPattern(text)) {
-        findings.push({ check, score: 1, source: "pattern" });
-      } else {
-        ask.push(check);
-      }
+      return {
+        checks,
+        findings: [{ check: "secret", score: 1, source: "pattern" }],
+        model: null,
+        error:
+          skipped.length === 0
+            ? null
+            : `${skipped.join(", ")} not checked: the text holds a credential, so it was not sent to the model`,
+      };
     }
 
-    if (ask.length === 0) return { findings, model: null, error: null };
+    const questions = Object.fromEntries(checks.map((check) => [check, QUESTIONS[check]]));
 
-    const questions = Object.fromEntries(ask.map((check) => [check, QUESTIONS[check]]));
+    const unavailable = (error: string): GuardVerdict => ({
+      checks,
+      findings: [],
+      model: null,
+      error,
+    });
 
     let response: Response;
 
@@ -155,36 +219,36 @@ export class JevGuard implements ContentGuard {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ model: this.model, state: text, questions }),
+        redirect: "error",
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch (cause) {
-      const reason = cause instanceof Error ? cause.name : "network error";
-
-      return { findings, model: null, error: `the guard model did not answer (${reason})` };
+      return unavailable(
+        `the guard model did not answer (${cause instanceof Error ? cause.name : "network error"})`,
+      );
     }
 
-    if (!response.ok) {
-      return { findings, model: null, error: `the guard model answered HTTP ${response.status}` };
-    }
+    if (!response.ok) return unavailable(`the guard model answered HTTP ${response.status}`);
 
-    const parsed = SystemOneResponse.safeParse(await response.json().catch(() => null));
+    const body = await readCapped(response).catch(() => null);
+    const answer = body === null ? null : parseAnswer(body);
 
-    if (!parsed.success) {
-      return { findings, model: null, error: "the guard model's answer was not understood" };
-    }
+    if (answer === null) return unavailable("the guard model's answer was not understood");
 
+    const findings: GuardFinding[] = [];
     const unanswered: GuardCheck[] = [];
 
-    for (const check of ask) {
-      const answer = parsed.data.answers[check];
+    for (const check of checks) {
+      const found = answer.answers[check];
 
-      if (answer === undefined) unanswered.push(check);
-      else findings.push({ check, score: answer.noul, source: parsed.data.model });
+      if (found === undefined) unanswered.push(check);
+      else findings.push({ check, score: found.noul, source: answer.model });
     }
 
     return {
+      checks,
       findings,
-      model: parsed.data.model,
+      model: answer.model,
       error: unanswered.length === 0 ? null : `the guard model skipped ${unanswered.join(", ")}`,
     };
   }
@@ -207,17 +271,26 @@ export function guardFromEnv(env: GuardEnv): ContentGuard {
   const wanted = env.BEACHBAR_GUARD_PROVIDER ?? "";
   const model = env.BEACHBAR_GUARD_MODEL || null;
 
-  if (wanted !== "" && wanted !== "typesafe" && wanted !== "openrouter") {
-    // A typo must not silently send text somewhere else: patterns only, and the reason says why.
-    return new PatternGuard(`BEACHBAR_GUARD_PROVIDER is ${wanted}, not typesafe or openrouter`);
+  if (wanted === "") {
+    if (typesafe !== "") return new JevGuard(typesafe, TYPESAFE, model);
+
+    if (openrouter !== "") return new JevGuard(openrouter, OPENROUTER, model);
+
+    return new PatternGuard();
   }
 
-  const provider = wanted === "" ? (typesafe === "" ? "openrouter" : "typesafe") : wanted;
+  if (wanted === "typesafe") {
+    return typesafe === ""
+      ? new PatternGuard("BEACHBAR_GUARD_PROVIDER is typesafe, but TYPESAFE_API_KEY is not set")
+      : new JevGuard(typesafe, TYPESAFE, model);
+  }
 
-  if (provider === "typesafe" && typesafe !== "") return new JevGuard(typesafe, TYPESAFE, model);
+  if (wanted === "openrouter") {
+    return openrouter === ""
+      ? new PatternGuard("BEACHBAR_GUARD_PROVIDER is openrouter, but OPENROUTER_API_KEY is not set")
+      : new JevGuard(openrouter, OPENROUTER, model);
+  }
 
-  if (provider === "openrouter" && openrouter !== "")
-    return new JevGuard(openrouter, OPENROUTER, model);
-
-  return new PatternGuard();
+  // A typo must not silently send text somewhere else: patterns only, and the reason says why.
+  return new PatternGuard(`BEACHBAR_GUARD_PROVIDER is ${wanted}, not typesafe or openrouter`);
 }

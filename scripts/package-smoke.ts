@@ -75,4 +75,54 @@ if (tui.stdout.toString().trim() !== "ok") {
   );
 }
 
-console.log(`package smoke passed: ${tarball} (beachbar ${version}) installs and runs under Node`);
+// The library loads under Node and its declarations type-check in a strict consumer.
+writeFileSync(
+  join(consumer, "use.mts"),
+  `import { BoardClient, BoardError, VERSION, openSavedBoard, run, type MintedToken } from "@beachside/beachbar";
+
+const minted: MintedToken | null = null;
+const client: BoardClient = new BoardClient("https://example.com/b/b_test", "bbr_test", null);
+
+try {
+  openSavedBoard({ BEACHBAR_CONFIG: "/nonexistent/config.json" }, "nope");
+} catch (cause) {
+  if (!(cause instanceof BoardError) || cause.reason !== "board_not_saved") throw cause;
+}
+
+const code: number = await run(["version"], {}, { out: () => {}, err: () => {}, stdin: async () => "" });
+
+console.log(JSON.stringify({ version: VERSION, code, url: client.url, minted }));
+`,
+);
+
+writeFileSync(
+  join(consumer, "tsconfig.json"),
+  JSON.stringify({
+    compilerOptions: {
+      target: "ES2022",
+      module: "NodeNext",
+      moduleResolution: "NodeNext",
+      strict: true,
+      noEmit: true,
+      skipLibCheck: false,
+      types: ["node"],
+    },
+    files: ["use.mts"],
+  }),
+);
+
+run(
+  ["npm", "install", "--no-audit", "--no-fund", "typescript@5.9.3", "@types/node@22.20.5"],
+  consumer,
+);
+
+run(["node_modules/.bin/tsc", "-p", "tsconfig.json"], consumer);
+
+const used = JSON.parse(run(["node", "use.mts"], consumer));
+
+if (used.version !== version || used.code !== 0)
+  throw new Error(`library smoke failed: ${JSON.stringify(used)}`);
+
+console.log(
+  `package smoke passed: ${tarball} (beachbar ${version}) installs and runs under Node, and its library loads and type-checks`,
+);

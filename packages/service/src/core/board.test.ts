@@ -362,7 +362,7 @@ describe("private topics", () => {
     ).toHaveLength(1);
   });
 
-  test("direct messages reach the other party and nobody else", () => {
+  test("direct messages reach the other party and the owner, and nobody else", () => {
     const harness = setup();
     const first = harness.mint("worker-1", "worker");
     const second = harness.mint("worker-2", "worker");
@@ -377,6 +377,16 @@ describe("private topics", () => {
         .array(ThreadSummary)
         .parse(harness.run(third, { op: "read", channel: null, thread: null, limit: 10 })),
     ).toHaveLength(0);
+    expect(
+      z
+        .array(ThreadSummary)
+        .parse(harness.run(harness.owner, { op: "read", channel: null, thread: null, limit: 10 })),
+    ).toHaveLength(1);
+    expect(
+      z
+        .array(z.json())
+        .parse(harness.run(harness.owner, { op: "search", query: "rebase", limit: 10 })),
+    ).toHaveLength(1);
   });
 });
 

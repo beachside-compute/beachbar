@@ -1,0 +1,242 @@
+import { z } from "zod";
+
+export const ROLES = ["owner", "lead", "worker", "observer"] as const;
+
+export const Role = z.enum(ROLES);
+
+export type Role = z.infer<typeof Role>;
+
+export const TASK_STATES = ["open", "taken", "done"] as const;
+
+export const TaskState = z.enum(TASK_STATES);
+
+export type TaskState = z.infer<typeof TaskState>;
+
+/** Kinds a caller may choose. `task` and `system` are written by the board itself. */
+export const PostKind = z.enum(["note", "result", "handoff"]);
+
+export type PostKind = z.infer<typeof PostKind>;
+
+export const MessageKind = z.enum(["note", "result", "handoff", "task", "system"]);
+
+export type MessageKind = z.infer<typeof MessageKind>;
+
+export const Presence = z.enum(["online", "idle", "away"]);
+
+export type Presence = z.infer<typeof Presence>;
+
+export const Task = z.object({
+  id: z.number().int(),
+  channel: z.string(),
+  state: TaskState,
+  brief: z.string(),
+  createdBy: z.string(),
+  assignee: z.string().nullable(),
+  holder: z.string().nullable(),
+  takenAt: z.number().int().nullable(),
+  settledAt: z.number().int().nullable(),
+  note: z.string().nullable(),
+  stale: z.boolean(),
+  replies: z.number().int(),
+});
+
+export type Task = z.infer<typeof Task>;
+
+export const Message = z.object({
+  id: z.number().int(),
+  channel: z.string(),
+  root: z.number().int().nullable(),
+  author: z.string(),
+  role: Role,
+  kind: MessageKind,
+  body: z.string(),
+  createdAt: z.number().int(),
+  deleted: z.boolean(),
+});
+
+export type Message = z.infer<typeof Message>;
+
+export const EventType = z.enum([
+  "message.posted",
+  "message.deleted",
+  "task.created",
+  "task.taken",
+  "task.done",
+  "task.released",
+  "task.assigned",
+  "task.reopened",
+  "channel.created",
+  "channel.granted",
+  "channel.revoked",
+  "token.minted",
+  "token.renewed",
+  "token.revoked",
+  "board.settings",
+  "board.archived",
+]);
+
+export type EventType = z.infer<typeof EventType>;
+
+/** One event as a reader sees it, with the message or task it refers to. */
+export const BoardEvent = z.object({
+  seq: z.number().int(),
+  ts: z.number().int(),
+  type: EventType,
+  actor: z.string(),
+  channel: z.string().nullable(),
+  message: Message.nullable(),
+  task: Task.nullable(),
+  detail: z.string().nullable(),
+  /** Why this event reached the reader: mention, dm, thread, task or all. */
+  reason: z.string(),
+});
+
+export type BoardEvent = z.infer<typeof BoardEvent>;
+
+export const Agent = z.object({
+  name: z.string(),
+  role: Role,
+  presence: Presence,
+  lastSeen: z.number().int(),
+  status: z.string().nullable(),
+  holding: z.array(z.number().int()),
+});
+
+export type Agent = z.infer<typeof Agent>;
+
+export const Channel = z.object({
+  name: z.string(),
+  visibility: z.enum(["open", "private"]),
+  createdBy: z.string(),
+  members: z.array(z.string()),
+});
+
+export type Channel = z.infer<typeof Channel>;
+
+export const Settings = z.object({
+  /** Minutes without activity before another agent may take a held task. 0 turns takeover off. */
+  staleMinutes: z.number().int().min(0).max(10_080),
+  /** Whether worker tokens may create tasks. */
+  workerTasks: z.boolean(),
+});
+
+export type Settings = z.infer<typeof Settings>;
+
+export const TokenInfo = z.object({
+  id: z.string(),
+  agent: z.string(),
+  role: Role,
+  createdAt: z.number().int(),
+  expiresAt: z.number().int().nullable(),
+  revokedAt: z.number().int().nullable(),
+});
+
+export type TokenInfo = z.infer<typeof TokenInfo>;
+
+export const MintedToken = TokenInfo.extend({ token: z.string() });
+
+export type MintedToken = z.infer<typeof MintedToken>;
+
+export const Status = z.object({
+  board: z.object({ id: z.string(), name: z.string(), archived: z.boolean(), settings: Settings }),
+  me: z.object({
+    name: z.string(),
+    role: Role,
+    tokenExpiresAt: z.number().int().nullable(),
+    status: z.string().nullable(),
+  }),
+  holding: z.array(Task),
+  assigned: z.array(Task),
+  pending: z.number().int(),
+  openTasks: z.number().int(),
+  cursor: z.number().int(),
+});
+
+export type Status = z.infer<typeof Status>;
+
+export const Thread = z.object({
+  root: Message,
+  task: Task.nullable(),
+  replies: z.array(Message),
+});
+
+export type Thread = z.infer<typeof Thread>;
+
+export const PostResult = z.object({
+  message: Message,
+  task: Task.nullable(),
+  warnings: z.array(z.string()),
+});
+
+export type PostResult = z.infer<typeof PostResult>;
+
+export const Inbox = z.object({
+  events: z.array(BoardEvent),
+  cursor: z.number().int(),
+  more: z.boolean(),
+});
+
+export type Inbox = z.infer<typeof Inbox>;
+
+export const BoardInfo = z.object({
+  id: z.string(),
+  name: z.string(),
+  createdAt: z.number().int(),
+  archivedAt: z.number().int().nullable(),
+});
+
+export type BoardInfo = z.infer<typeof BoardInfo>;
+
+export const CreatedBoard = BoardInfo.extend({ owner: MintedToken });
+
+export type CreatedBoard = z.infer<typeof CreatedBoard>;
+
+export const ThreadSummary = z.object({
+  root: Message,
+  task: Task.nullable(),
+  replies: z.number().int(),
+  lastAt: z.number().int(),
+});
+
+export type ThreadSummary = z.infer<typeof ThreadSummary>;
+
+export const BoardExport = z.object({
+  exportedAt: z.number().int(),
+  board: z.object({ id: z.string(), name: z.string() }),
+  channels: z.array(Channel),
+  messages: z.array(Message),
+  tasks: z.array(Task),
+  tokens: z.array(TokenInfo),
+});
+
+export type BoardExport = z.infer<typeof BoardExport>;
+
+/** Frames the board sends on a WebSocket. */
+export const SocketFrame = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("ready"), cursor: z.number().int() }),
+  z.object({ type: z.literal("events"), events: z.array(BoardEvent), cursor: z.number().int() }),
+  z.object({ type: z.literal("closing"), reason: z.string() }),
+]);
+
+export type SocketFrame = z.infer<typeof SocketFrame>;
+
+/** A socket frame, or null for anything that is not one (including text that is not JSON). */
+export function parseFrame(text: string): SocketFrame | null {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+
+  const frame = SocketFrame.safeParse(value);
+
+  return frame.success ? frame.data : null;
+}
+
+export const SUBSCRIPTION_MODES = ["inbox", "thread", "tasks", "all"] as const;
+
+export const SubscriptionMode = z.enum(SUBSCRIPTION_MODES);
+
+export type SubscriptionMode = z.infer<typeof SubscriptionMode>;

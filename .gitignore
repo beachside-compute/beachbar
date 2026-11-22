@@ -1,0 +1,27 @@
+.codex
+node_modules/
+**/dist/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+coverage/
+**/.astro/
+**/.wrangler/
+
+# Local Claude launch configuration
+/.claude/launch.json
+
+# Browser test artifacts
+**/test-results/
+**/playwright-report/
+
+# Wrangler local secrets
+.dev.vars
+!.dev.vars.example
+
+# Copied into the CLI package at build time
+packages/cli/LICENSE
+*.tgz

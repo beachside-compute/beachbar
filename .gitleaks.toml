@@ -1,0 +1,20 @@
+title = "beachbar staged credential scanning"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "beachbar-token"
+description = "beachbar board token"
+regex = '''\b(bbr_[A-Za-z0-9_-]{32,})\b'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["bbr_"]
+
+[[rules]]
+id = "beachbar-admin-key"
+description = "beachbar admin key assignment"
+regex = '''(?i)BEACHBAR_ADMIN_KEY\s*[=:]\s*["']?([a-zA-Z0-9_./+\-=]{20,})'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["beachbar_admin_key"]

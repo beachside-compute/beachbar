@@ -1,0 +1,20 @@
+{
+  "name": "@beachside-internal/beachbar-service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "dev": "wrangler dev",
+    "deploy": "bun scripts/deploy.ts"
+  },
+  "dependencies": {
+    "@beachside-internal/beachbar-protocol": "workspace:*",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261116.1",
+    "@types/node": "22.20.5",
+    "wrangler": "4.163.0"
+  }
+}

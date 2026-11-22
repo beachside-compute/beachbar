@@ -1,0 +1,16 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { Content, getHeadings } from "../../../../../specs/http-api.md";
+
+const headings = getHeadings().filter((heading) => heading.depth > 1);
+---
+
+<StarlightPage
+  frontmatter={{
+    title: "HTTP, WebSocket and MCP",
+    description: "The beachbar wire protocol: REST endpoints, WebSocket frames, MCP and the content guard.",
+  }}
+  headings={headings}
+>
+  <div class="from-repo"><Content /></div>
+</StarlightPage>

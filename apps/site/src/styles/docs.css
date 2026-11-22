@@ -1,0 +1,50 @@
+:root {
+  --sl-font: var(--bb-font-sans);
+  --sl-font-mono: var(--bb-font-mono);
+}
+
+:root[data-theme="dark"] {
+  --sl-color-accent-low: #3a1530;
+  --sl-color-accent: var(--bb-coral);
+  --sl-color-accent-high: #ffc2b8;
+  --sl-color-white: var(--bb-cream);
+  --sl-color-gray-1: #f3e3e8;
+  --sl-color-gray-2: var(--bb-mist);
+  --sl-color-gray-3: var(--bb-muted);
+  --sl-color-gray-4: #7d6386;
+  --sl-color-gray-5: var(--bb-line);
+  --sl-color-gray-6: var(--bb-plum);
+  --sl-color-black: var(--bb-ink);
+}
+
+:root[data-theme="light"] {
+  --sl-color-accent-low: #ffe1dc;
+  --sl-color-accent: #c8322a;
+  --sl-color-accent-high: #5a1410;
+}
+
+.sl-markdown-content h1,
+.sl-markdown-content h2,
+.sl-markdown-content h3,
+h1#_top {
+  font-family: var(--bb-font-sans);
+  font-weight: 800;
+  font-stretch: 110%;
+  letter-spacing: -0.01em;
+}
+
+.from-repo > h1:first-child {
+  display: none;
+}
+
+.cli-usage {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background: var(--sl-color-gray-6);
+}
+
+.cli-command h3 code {
+  font-size: 1.05rem;
+}

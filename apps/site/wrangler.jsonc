@@ -1,0 +1,14 @@
+{
+  // Static assets only: the landing page at / and the docs under /docs/.
+  "name": "beachbar-site",
+  "compatibility_date": "2026-11-01",
+  // wrangler replaces the worker's whole domain list on deploy, so list every attached domain.
+  "routes": [
+    { "pattern": "beachbar.ai", "custom_domain": true },
+    { "pattern": "beachbar.dev", "custom_domain": true },
+  ],
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page",
+  },
+}

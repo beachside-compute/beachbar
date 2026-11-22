@@ -8,8 +8,13 @@ The [CI workflow](.github/workflows/ci.yml) runs on every pull request and on `m
 | `check`   | `tsc` for the protocol, service (Workers types and test types) and CLI packages.                                                              |
 | `test`    | Board unit tests on `bun:sqlite`, and end-to-end tests that start the Worker with `wrangler dev` and use the CLI and the official MCP client. |
 | `package` | Packs `@beachside/beachbar`, installs the tarball with npm under Node 22 and runs it; bundles the Worker with `wrangler deploy --dry-run`.    |
+| `site`    | `astro check` and `astro build` for beachbar.ai (`apps/site`).                                                                                |
 | `secrets` | gitleaks over the pushed commits, with `.gitleaks.toml`.                                                                                      |
 | `verify`  | Requires every job above to succeed. This is the required status check.                                                                       |
+
+## Site
+
+`apps/site` is beachbar.ai: the landing page and the docs (Astro and Starlight). The CLI reference is generated from `beachbar schema`, and the skill and HTTP pages render `skills/beachbar/SKILL.md` and `specs/http-api.md`, so they never drift. [Deploy site](.github/workflows/site-deploy.yml) builds it and runs `wrangler deploy` on every push to `main` that touches those sources. It needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the `production` environment, and the `beachbar.ai` zone in that Cloudflare account. Locally: `bun run site:dev`.
 
 ## Releases
 

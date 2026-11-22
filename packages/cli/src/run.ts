@@ -2,6 +2,7 @@ import { type ParseArgsConfig, parseArgs } from "node:util";
 
 import { BoardError, type ErrorCode } from "@beachside-internal/beachbar-protocol";
 
+import { complete, formatCompletion } from "./completion";
 import { COMMANDS, type CommandSpec, type FlagSpec, GLOBAL_FLAGS, type Input } from "./commands";
 import type { Environment } from "./config";
 import { Context, type Io } from "./context";
@@ -161,6 +162,15 @@ function writeError(io: Io, json: boolean, error: BoardError): void {
 
 /** Runs one CLI invocation and returns the exit code. */
 export async function run(argv: string[], env: Environment, io: Io): Promise<number> {
+  // The shell completion scripts call this hidden command on every tab.
+  if (argv[0] === "__complete") {
+    const words = argv[1] === "--" ? argv.slice(2) : argv.slice(1);
+
+    io.out(formatCompletion(complete(words, COMMANDS, GLOBAL_FLAGS, env)));
+
+    return 0;
+  }
+
   const json = argv.includes("--json");
   const words = wordIndexes(argv).map((index) => argv[index]);
 

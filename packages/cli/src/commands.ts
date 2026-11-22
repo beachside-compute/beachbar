@@ -43,6 +43,30 @@ import {
   splitChannel,
   usage,
 } from "./input";
+import { COMPLETION_SCRIPTS, SHELLS } from "./completion";
+import {
+  INTEGRATIONS,
+  type IntegrationName,
+  type RexChange,
+  addRex,
+  defaultRexInit,
+  findRex,
+  removeRex,
+  rexPaths,
+  rexStatus,
+  runRex,
+} from "./integrations";
+import { askRexInit, interactive } from "./prompt";
+import {
+  SKILL_AGENTS,
+  type SkillAgent,
+  type SkillChange,
+  chooseLocations,
+  removeSkill,
+  setupSkill,
+  skillLocations,
+  skillState,
+} from "./skill";
 import { VERSION } from "./version";
 import { ONCE_WIDTH, relaunchForFfi, watch, watchOnce } from "./watch/run";
 import { BUILT_IN_THEMES, loadTheme } from "./watch/theme";
@@ -81,6 +105,75 @@ export interface CommandSpec {
 }
 
 const DAY = 86_400;
+
+const integrationConfigFlag = {
+  type: "string",
+  description:
+    "Rex's init.lua. Default: REX_CONFIG, else $XDG_CONFIG_HOME/rex/init.lua or ~/.config/rex/init.lua.",
+} satisfies FlagSpec;
+
+const skillFlags = {
+  agent: {
+    type: "string",
+    description: "Only these agents, comma separated: claude, codex, opencode, pi.",
+  },
+  project: {
+    type: "boolean",
+    description: "Install into this project's folders instead of your home.",
+  },
+  "dry-run": { type: "boolean", description: "Show what would change; change nothing." },
+} satisfies Readonly<Record<string, FlagSpec>>;
+
+function integrationArg(args: string[]): IntegrationName {
+  const known = INTEGRATIONS.find((entry) => entry.name === args[0]);
+
+  if (args.length !== 1 || known === undefined)
+    throw usage(`name one integration: ${INTEGRATIONS.map((entry) => entry.name).join(", ")}`, [
+      "beachbar integrations ls",
+    ]);
+
+  return known.name;
+}
+
+function changeData(changes: RexChange[]): JsonValue {
+  return changes.map((entry) => ({ ...entry }));
+}
+
+function changeLines(
+  changes: { path: string; result: string; reason?: string }[],
+  dryRun: boolean,
+): string[] {
+  return changes.map((entry) => {
+    const result = dryRun ? `would be ${entry.result}` : entry.result;
+
+    return `${result.padEnd(dryRun ? 19 : 9)} ${entry.path}${entry.reason === undefined ? "" : ` (${entry.reason})`}`;
+  });
+}
+
+function agentsArg(input: Input): SkillAgent[] {
+  const names = (text(input, "agent") ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+
+  for (const name of names)
+    if (!SKILL_AGENTS.some((agent) => agent === name))
+      throw usage(`unknown agent ${name}: use ${SKILL_AGENTS.join(", ")}`);
+
+  return SKILL_AGENTS.filter((agent) => names.includes(agent));
+}
+
+async function skillLocationsFor(context: Context, input: Input) {
+  return await skillLocations(context.env, flag(input, "project") ? process.cwd() : null);
+}
+
+function skillData(changes: SkillChange[]): JsonValue {
+  return changes.map((entry) => ({ ...entry }));
+}
+
+function skillLines(changes: SkillChange[], dryRun: boolean): string {
+  return changeLines(changes, dryRun).join("\n");
+}
 
 /** The skill file without its front matter: the same text agents get from `npx skills add`. */
 const guideText = skillText.replace(/^---\n[\s\S]*?\n---\n+/, "");
@@ -1363,6 +1456,227 @@ const localCommands: CommandSpec[] = [
       ];
 
       return ok({ url, header: "Authorization: Bearer $BEACHBAR_TOKEN" }, lines.join("\n"));
+    },
+  },
+  {
+    path: ["integrations", "ls"],
+    usage: "beachbar integrations ls [--config <init.lua>]",
+    summary: "List the integrations beachbar can set up, and whether each one is installed.",
+    audience: "local",
+    flags: { config: integrationConfigFlag },
+    run: async (context, input) => {
+      const rex = await rexStatus(rexPaths(context.env, text(input, "config")));
+
+      const state = rex.installed
+        ? "installed"
+        : rex.pack.state === "missing"
+          ? "not installed"
+          : rex.pack.state;
+
+      return ok(
+        { integrations: [{ name: "rex", summary: INTEGRATIONS[0].summary, ...rex }] },
+        `rex  ${state}  ${rex.pack.path}\n     ${INTEGRATIONS[0].summary}`,
+        rex.installed ? [] : ["beachbar integrations add rex"],
+      );
+    },
+  },
+  {
+    path: ["integrations", "add"],
+    usage: "beachbar integrations add <rex> [--config <init.lua>] [--force] [--dry-run]",
+    summary:
+      "Set up an integration. rex: install the actions pack beside Rex's init.lua, load it, and reload Rex.",
+    audience: "local",
+    flags: {
+      config: integrationConfigFlag,
+      force: {
+        type: "boolean",
+        description: "Replace a beachbar.lua that beachbar did not write.",
+      },
+      "dry-run": { type: "boolean", description: "Show what would change; change nothing." },
+    },
+    run: async (context, input) => {
+      integrationArg(input.args);
+
+      const dryRun = flag(input, "dry-run");
+      let paths = rexPaths(context.env, text(input, "config"));
+
+      if (paths.source === "default" && interactive(context.env, context.options.json))
+        paths = rexPaths(context.env, await askRexInit(context.env));
+
+      const changes = await addRex(paths, { force: flag(input, "force"), dryRun });
+      const lines = changeLines(changes, dryRun);
+      const next: string[] = [];
+      const binary = dryRun ? null : await findRex(context.env);
+      let reloaded = false;
+
+      if (!dryRun && binary === null) next.push("install Rex, then run: rex config reload");
+
+      if (binary !== null) {
+        const check = await runRex(binary, ["config", "check", paths.init], context.env);
+
+        if (!check.ok) {
+          throw new BoardError(
+            "INVALID",
+            "rex_config_invalid",
+            `rex config check failed:\n${check.output}`,
+            ["beachbar integrations rm rex   (undoes this)"],
+          );
+        }
+
+        const reload = await runRex(binary, ["config", "reload"], context.env);
+
+        reloaded = reload.ok;
+        lines.push(reload.ok ? "reloaded  Rex" : `Rex did not reload: ${reload.output}`);
+
+        if (!reload.ok) next.push("rex config reload   (with the Rex server running)");
+      }
+
+      if (!dryRun) {
+        if (paths.source !== "env" && paths.init !== defaultRexInit(context.env))
+          next.push(`start the Rex server with REX_CONFIG=${paths.init}, or Rex will not read it`);
+
+        next.push("open Rex's command palette and type beachbar");
+      }
+
+      return ok(
+        {
+          integration: "rex",
+          config: paths.init,
+          changes: changeData(changes),
+          dryRun,
+          rex: { binary, reloaded },
+        },
+        lines.join("\n"),
+        next,
+      );
+    },
+  },
+  {
+    path: ["integrations", "rm"],
+    usage: "beachbar integrations rm <rex> [--config <init.lua>] [--dry-run]",
+    summary: "Remove what `integrations add` installed, and reload Rex.",
+    audience: "local",
+    flags: {
+      config: integrationConfigFlag,
+      "dry-run": { type: "boolean", description: "Show what would change; change nothing." },
+    },
+    run: async (context, input) => {
+      integrationArg(input.args);
+
+      const dryRun = flag(input, "dry-run");
+      const paths = rexPaths(context.env, text(input, "config"));
+      const changes = await removeRex(paths, dryRun);
+      const lines = changeLines(changes, dryRun);
+
+      if (
+        !dryRun &&
+        changes.some((entry) => entry.result === "removed" || entry.result === "updated")
+      ) {
+        const binary = await findRex(context.env);
+
+        if (binary !== null && (await runRex(binary, ["config", "reload"], context.env)).ok)
+          lines.push("reloaded  Rex");
+      }
+
+      return ok(
+        { integration: "rex", config: paths.init, changes: changeData(changes), dryRun },
+        lines.join("\n"),
+      );
+    },
+  },
+  {
+    path: ["skill", "setup"],
+    usage:
+      "beachbar skill setup [--agent claude,codex,opencode,pi] [--project] [--force] [--dry-run]",
+    summary:
+      "Install the beachbar skill for your agents. It points them at `beachbar guide`, so upgrades need no rerun.",
+    audience: "local",
+    flags: {
+      ...skillFlags,
+      force: { type: "boolean", description: "Replace a beachbar skill installed another way." },
+    },
+    run: async (context, input) => {
+      const dryRun = flag(input, "dry-run");
+      const locations = chooseLocations(await skillLocationsFor(context, input), agentsArg(input));
+
+      const changes = await Promise.all(
+        locations.map((location) => setupSkill(location, { force: flag(input, "force"), dryRun })),
+      );
+
+      if (changes.every((entry) => entry.result === "skipped")) {
+        throw new BoardError(
+          "CONFLICT",
+          "skill_foreign",
+          `The beachbar skill is already installed another way: ${changes.map((entry) => entry.path).join(", ")}`,
+          ["beachbar skill setup --force   (replaces it)"],
+        );
+      }
+
+      return ok({ skills: skillData(changes), dryRun }, skillLines(changes, dryRun));
+    },
+  },
+  {
+    path: ["skill", "status"],
+    usage: "beachbar skill status [--agent claude,codex,opencode,pi] [--project]",
+    summary: "Report where the beachbar skill is installed.",
+    audience: "local",
+    flags: { agent: skillFlags.agent, project: skillFlags.project },
+    run: async (context, input) => {
+      const all = await skillLocationsFor(context, input);
+      const agents = agentsArg(input);
+      const shown = agents.length === 0 ? all : chooseLocations(all, agents);
+
+      const skills = await Promise.all(
+        shown.map(async (location) => ({
+          location: location.name,
+          agents: location.agents,
+          detected: location.detected,
+          path: location.path,
+          state: await skillState(location.path),
+        })),
+      );
+
+      return ok(
+        { skills },
+        skills
+          .map((entry) => `${entry.state.padEnd(9)} ${entry.path}  (${entry.agents.join(", ")})`)
+          .join("\n"),
+      );
+    },
+  },
+  {
+    path: ["skill", "remove"],
+    usage: "beachbar skill remove [--agent claude,codex,opencode,pi] [--project] [--dry-run]",
+    summary:
+      "Remove the skill `beachbar skill setup` installed. Copies installed another way stay.",
+    audience: "local",
+    flags: skillFlags,
+    run: async (context, input) => {
+      const all = await skillLocationsFor(context, input);
+      const agents = agentsArg(input);
+      const dryRun = flag(input, "dry-run");
+      const targets = agents.length === 0 ? all : chooseLocations(all, agents);
+      const changes = await Promise.all(targets.map((location) => removeSkill(location, dryRun)));
+
+      return ok({ skills: skillData(changes), dryRun }, skillLines(changes, dryRun));
+    },
+  },
+  {
+    path: ["completion"],
+    usage: `beachbar completion <${SHELLS.join("|")}>`,
+    summary: "Print shell completion. Enable with: source <(beachbar completion zsh)",
+    audience: "local",
+    flags: {},
+    run: async (_context, input) => {
+      const shell = input.args[0] ?? "";
+      const script = Object.entries(COMPLETION_SCRIPTS).find(([name]) => name === shell)?.[1];
+
+      if (input.args.length !== 1 || script === undefined)
+        throw usage(`beachbar completion takes one of ${SHELLS.join(", ")}`, [
+          "source <(beachbar completion zsh)",
+        ]);
+
+      return ok({ shell, script }, script.trimEnd());
     },
   },
   {

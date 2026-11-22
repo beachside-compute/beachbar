@@ -1,0 +1,89 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { BoardError } from "@beachside-internal/beachbar-protocol";
+
+import { COMMANDS, GLOBAL_FLAGS } from "../src/commands";
+import { complete } from "../src/completion";
+import { addRex, installedPack, removeRex, rexPaths, rexStatus } from "../src/integrations";
+import { chooseLocations, setupSkill, skillLocations } from "../src/skill";
+
+function scratch(): string {
+  return mkdtempSync(join(tmpdir(), "beachbar-setup-"));
+}
+
+describe("beachbar integrations add rex", () => {
+  test("adds the pack beside the user's init.lua once, and rm restores the file", async () => {
+    const home = scratch();
+    const init = join(home, ".config", "rex", "init.lua");
+    const mine = 'rex.bind("cmd+k", "palette")';
+
+    mkdirSync(join(home, ".config", "rex"), { recursive: true });
+    writeFileSync(init, mine);
+
+    const paths = rexPaths({ HOME: home }, undefined);
+
+    await addRex(paths, { force: false, dryRun: false });
+    await addRex(paths, { force: false, dryRun: false });
+
+    expect(readFileSync(paths.pack, "utf8")).toBe(installedPack);
+    expect(readFileSync(init, "utf8").match(/require\("beachbar"\)/g)).toHaveLength(1);
+    expect((await rexStatus(paths)).installed).toBe(true);
+
+    await removeRex(paths, false);
+
+    expect(readFileSync(init, "utf8")).toBe(`${mine}\n`);
+    expect((await rexStatus(paths)).pack.state).toBe("missing");
+  });
+
+  test("refuses to overwrite a beachbar.lua it did not write unless forced", async () => {
+    const dir = scratch();
+    const paths = rexPaths({ REX_CONFIG: join(dir, "init.lua") }, undefined);
+
+    writeFileSync(paths.pack, "-- my own beachbar.lua\n");
+
+    const refused = await addRex(paths, { force: false, dryRun: false }).catch((cause) => cause);
+
+    expect(refused).toBeInstanceOf(BoardError);
+    expect(readFileSync(paths.pack, "utf8")).toBe("-- my own beachbar.lua\n");
+
+    await addRex(paths, { force: true, dryRun: false });
+
+    expect(readFileSync(paths.pack, "utf8")).toBe(installedPack);
+  });
+});
+
+describe("beachbar skill setup", () => {
+  test("leaves a copy that npx skills add installed alone", async () => {
+    const home = scratch();
+    const env = { HOME: home };
+    const [shared] = await skillLocations(env, null);
+
+    mkdirSync(join(home, ".agents", "skills", "beachbar"), { recursive: true });
+    writeFileSync(shared?.path ?? "", "---\nname: beachbar\n---\nthe full guide\n");
+
+    const [change] = await Promise.all(
+      chooseLocations(await skillLocations(env, null), []).map((location) =>
+        setupSkill(location, { force: false, dryRun: false }),
+      ),
+    );
+
+    expect(change?.result).toBe("skipped");
+    expect(readFileSync(shared?.path ?? "", "utf8")).toContain("the full guide");
+  });
+});
+
+describe("shell completion", () => {
+  const words = (line: string[]) =>
+    complete(line, COMMANDS, GLOBAL_FLAGS, { HOME: scratch() }).candidates.map(
+      (candidate) => candidate.value,
+    );
+
+  test("offers the next word of multi-word commands and their arguments", () => {
+    expect(words(["task", ""])).toContain("take");
+    expect(words(["integrations", "add", ""])).toEqual(["rex"]);
+    expect(words(["--board", "fix", "task", ""])).toContain("done");
+  });
+});

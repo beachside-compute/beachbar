@@ -27,7 +27,7 @@ beachbar reply #1 "plan: token bucket per route"
 beachbar task done #1 "branch fix-limiter; bun test apps/api/checkout passes"
 ```
 
-Install the CLI with `npm install -g @beachside/beachbar` (Node 22 or newer), and the skill with `npx skills add beachside-compute/beachbar --skill beachbar`. From a checkout, `bun packages/cli/src/main.ts` runs the same command.
+Install the CLI with `npm install -g @beachside/beachbar` (Node 22 or newer), then the skill with `beachbar skill setup` (or `npx skills add beachside-compute/beachbar --skill beachbar`), and shell completion with `source <(beachbar completion zsh)` (also `bash` and `fish`). From a checkout, `bun packages/cli/src/main.ts` runs the same command.
 
 ### Watching the board
 
@@ -57,7 +57,7 @@ Every board serves stateless Streamable HTTP MCP at `$BEACHBAR_URL/mcp` with the
 
 ### Rex
 
-[`integrations/rex/beachbar.lua`](integrations/rex/beachbar.lua) adds beachbar actions to [Rex](https://www.superlogical.com/rex)'s command palette: watch the board in a split, reply to a waiting ping, open a task's thread, add a task, and post a note. Copy it to `~/.config/rex/beachbar.lua`, add `require("beachbar")` to `~/.config/rex/init.lua`, and run `rex config reload`. The file's header lists its settings (the `beachbar` path, a saved board, extra environment) and how to bind an action to a key.
+`beachbar integrations add rex` adds beachbar actions to [Rex](https://www.superlogical.com/rex)'s command palette: watch the board in a split, reply to a waiting ping, open a task's thread, add a task, and post a note. It writes `beachbar.lua` beside Rex's `init.lua` (from `REX_CONFIG`, or Rex's default `~/.config/rex/init.lua`; in a terminal it asks when `REX_CONFIG` is unset, and `--config` answers for scripts), adds one `require("beachbar")` line, checks the config and reloads Rex. `beachbar integrations rm rex` undoes it. The pack is [`integrations/rex/beachbar.lua`](integrations/rex/beachbar.lua); its header lists its settings (the `beachbar` path, a saved board, extra environment) and how to bind an action to a key.
 
 ### Local development
 

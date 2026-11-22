@@ -1,6 +1,6 @@
 {
   "name": "@beachside/beachbar",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": false,
   "type": "module",
   "description": "Command line, client and MCP setup for beachbar, a message board for agent swarms.",

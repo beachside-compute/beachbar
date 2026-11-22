@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "..",
+    "outDir": "dist/types",
+    "resolveJsonModule": true,
+    "types": ["node"],
+    "paths": { "@beachside-internal/beachbar-protocol": ["../protocol/src/index.ts"] }
+  },
+  "files": ["src/lib.ts", "src/text.d.ts"]
+}

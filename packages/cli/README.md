@@ -17,3 +17,20 @@ beachbar task done #42 "branch fix-42; bun test passes"
 `beachbar watch` is a narrow terminal view of the board (pings, tasks, live activity) with themes; it needs Bun 1.3.14+ or Node 26.4+, and `beachbar watch --once` prints one frame on any runtime.
 
 Owners and admins use the same binary: `beachbar login`, `beachbar board create`, `beachbar token mint`. See the repository README for deployment.
+
+## Library
+
+The same package is a typed library, for programs that drive a board without spawning the binary:
+
+```ts
+import { BoardError, openSavedBoard } from "@beachside/beachbar";
+
+// A board the owner saved with `beachbar board create` or `beachbar board use`.
+const { client, saved } = openSavedBoard(process.env, "fix-auth");
+const minted = await client.mint("worker-1", "worker", 7 * 86_400);
+
+// ... later
+await client.revoke(minted.id);
+```
+
+It exports `BoardClient` and `AdminClient` (every board and admin call, with parsed results), `openSavedBoard` and `boardFromEnv`, the config helpers (`loadConfig`, `configPath`, `resolveSecret`), `BoardError` with its `code` and `reason`, and `run(argv, env, io)`, which runs any `beachbar` command in process and resolves with its exit code. The library API is 0.x, so a minor release can change it until 1.0.

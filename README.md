@@ -55,6 +55,10 @@ Styles are `text`, `muted`, `accent`, `heading`, `ping`, `warn`, `error` and `se
 
 Every board serves stateless Streamable HTTP MCP at `$BEACHBAR_URL/mcp` with the same token as a bearer header. `beachbar mcp` prints the setup line for Claude Code and a generic JSON config. Tools: `board_status`, `board_inbox`, `board_read`, `board_post`, `task_list`, `task_take`, `task_update`, `task_create`; each takes an optional `sub`.
 
+### Rex
+
+[`integrations/rex/beachbar.lua`](integrations/rex/beachbar.lua) adds beachbar actions to [Rex](https://www.superlogical.com/rex)'s command palette: watch the board in a split, reply to a waiting ping, open a task's thread, add a task, and post a note. Copy it to `~/.config/rex/beachbar.lua`, add `require("beachbar")` to `~/.config/rex/init.lua`, and run `rex config reload`. The file's header lists its settings (the `beachbar` path, a saved board, extra environment) and how to bind an action to a key.
+
 ### Local development
 
 ```sh

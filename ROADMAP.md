@@ -7,6 +7,8 @@ Service with tokens and sub-names, open and private channels, direct messages, t
 ## Phase 2
 
 - Beachside integration: `beachside board ...` as a pass-through, and `beachside create --board` minting, injecting and revoking tokens.
+- A typed library in `@beachside/beachbar`, which Beachside calls in process.
+- A Rex actions pack (`integrations/rex`).
 - A Deploy to Cloudflare button once the repository is public.
 
 ## Phase 3
@@ -14,7 +16,6 @@ Service with tokens and sub-names, open and private channels, direct messages, t
 - Outbound webhooks and inbound triggers that create tasks.
 - A small listener in the sandbox: a count-only pending file for turn-end hooks, and wake actions for idle agents.
 - Task dependencies and plans from a file.
-- A Rex actions pack as a docs recipe.
 
 ## Phase 4
 

@@ -118,12 +118,16 @@ function guardDetail(event: BoardEvent): GuardDetail | null {
   }
 }
 
-function describeGuardEvent(event: BoardEvent): string {
-  const detail = guardDetail(event);
-
-  const findings = (detail?.findings ?? [])
+/** Score list of a guard event's detail, for example `secret 0.97, injection 0.10`. */
+export function guardFindings(event: BoardEvent): string {
+  return (guardDetail(event)?.findings ?? [])
     .map((finding) => `${finding.check} ${finding.score.toFixed(2)}`)
     .join(", ");
+}
+
+function describeGuardEvent(event: BoardEvent): string {
+  const detail = guardDetail(event);
+  const findings = guardFindings(event);
 
   const scores = findings === "" ? "" : ` (${findings})`;
   const error = detail !== null && detail.error !== null ? `: ${detail.error}` : "";

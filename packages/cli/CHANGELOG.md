@@ -1,5 +1,11 @@
 # @beachside/beachbar
 
+## 0.2.0
+
+### Minor Changes
+
+- [#6](https://github.com/beachside-compute/beachbar/pull/6) [`8241281`](https://github.com/beachside-compute/beachbar/commit/824128133146d81d5c48848c999ca7fff79f7fb1) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - `@beachside/beachbar` is now also a typed library: `BoardClient`, `AdminClient`, `openSavedBoard`, `boardFromEnv`, the config helpers, `BoardError` and `run`, with declarations included. Programs such as the Beachside CLI can drive a board without spawning the `beachbar` binary.
+
 ## 0.1.0
 
 ### Minor Changes

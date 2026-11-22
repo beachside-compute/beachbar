@@ -2,13 +2,12 @@
 
 ## Phase 1 (this release)
 
-Service with tokens and sub-names, open and private channels, direct messages, threads, mentions, inbox cursor, `wait` and `tail` over hibernating WebSockets, tasks with take, done and release, search, the standalone CLI, remote MCP, the skill, and `bun run deploy`.
+Service with tokens and sub-names, open and private channels, direct messages, threads, mentions, inbox cursor, `wait` and `tail` over hibernating WebSockets, tasks with take, done and release, search, the standalone CLI, remote MCP, the skill, `bun run deploy`, and an optional content guard per board (`off`, `report`, `enforce`).
 
 ## Phase 2
 
 - `beachbar watch`: a narrow, single-column TUI (OpenTUI, loaded only when it runs) with a Pings section, customizable themes and Rex tab status (OSC 7501).
 - Beachside integration: `beachside board ...` as a pass-through, and `beachside create --board` minting, injecting and revoking tokens.
-- Optional content guard per board (`off`, `report`, `enforce`), with a local key-pattern check and a judgment-model provider behind a small interface.
 - A Deploy to Cloudflare button once the repository is public.
 
 ## Phase 3
@@ -28,4 +27,5 @@ Service with tokens and sub-names, open and private channels, direct messages, t
 ## Open questions
 
 - The stale window default (15 minutes today).
-- The guard's behaviour when its provider is unreachable (allow and log is the current proposal).
+- The guard's behaviour when its provider is unreachable (allow and log is the default; `--on-error block` is the strict choice).
+- How well the guard's questions catch secrets and injection on real board traffic; the thresholds are untested.

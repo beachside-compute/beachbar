@@ -9,6 +9,7 @@ import {
   Channel,
   CreatedBoard,
   Envelope,
+  type GuardSettingsPatch,
   IDEMPOTENCY_HEADER,
   Inbox,
   Message,
@@ -234,6 +235,13 @@ export class Subscription {
   }
 }
 
+/** A settings change; null leaves a value as it is. */
+export type SettingsPatch = {
+  staleMinutes: number | null;
+  workerTasks: boolean | null;
+  guard: GuardSettingsPatch | null;
+};
+
 export interface PostInput {
   channel: string | null;
   replyTo: number | null;
@@ -407,11 +415,8 @@ export class BoardClient {
     return Settings.parse(await this.get("/settings"));
   }
 
-  async updateSettings(
-    staleMinutes: number | null,
-    workerTasks: boolean | null,
-  ): Promise<Settings> {
-    return Settings.parse(await this.send("PATCH", "/settings", { staleMinutes, workerTasks }));
+  async updateSettings(patch: SettingsPatch): Promise<Settings> {
+    return Settings.parse(await this.send("PATCH", "/settings", patch));
   }
 
   async exportBoard(): Promise<BoardExport> {

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 
-import type { z } from "zod";
+import { z } from "zod";
 
 import {
   AgentName,
@@ -8,14 +8,19 @@ import {
   type BoardEvent,
   BoardName,
   ChannelName,
+  GuardCheck,
+  GuardMode,
+  GuardOnError,
   Identity,
   MAX_HTTP_WAIT_SECONDS,
   Role,
+  type Settings,
   type Task,
   channelLabel,
   formatAgents,
   formatChannels,
   formatEvents,
+  formatGuard,
   formatInbox,
   formatPost,
   formatStatus,
@@ -82,6 +87,58 @@ function staleMinutes(value: string): number {
   if (value === "off" || value === "0") return 0;
 
   return Math.round(parseDuration(/^\d+$/.test(value) ? `${value}m` : value, "--stale") / 60);
+}
+
+function onOff(value: string, name: string): boolean {
+  if (value === "on") return true;
+
+  if (value === "off") return false;
+
+  throw usage(`${name} takes on or off`);
+}
+
+function parseChoice<T extends string>(
+  schema: z.ZodEnum<Record<T, T>>,
+  value: string,
+  name: string,
+): T {
+  const parsed = schema.safeParse(value);
+
+  if (!parsed.success) throw usage(`${name} must be one of ${schema.options.join(", ")}`);
+
+  return parsed.data;
+}
+
+function parseChecks(value: string): GuardCheck[] {
+  const checks = value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+
+  if (checks.length === 0) throw usage("--checks needs at least one of secret, injection");
+
+  return checks.map((entry) => parseChoice(GuardCheck, entry, "--checks"));
+}
+
+function parseThreshold(value: string): number {
+  const threshold = Number(value);
+
+  if (!Number.isFinite(threshold) || threshold < 0.01 || threshold > 1) {
+    throw usage("--threshold must be a number from 0.01 to 1");
+  }
+
+  return threshold;
+}
+
+function formatSettings(settings: Settings): string {
+  const takeover =
+    settings.staleMinutes === 0 ? "off" : `after ${settings.staleMinutes}m without activity`;
+
+  return [
+    `takeover of stale tasks: ${takeover}`,
+    `workers may add tasks: ${settings.workerTasks ? "yes" : "no"}`,
+    formatGuard(settings.guard),
+  ].join("\n");
 }
 
 function ok(data: JsonValue, text: string, next: string[] = []): Outcome {
@@ -845,18 +902,63 @@ const ownerCommands: CommandSpec[] = [
       const settings =
         stale === undefined && workerTasks === undefined
           ? await board.settings()
-          : await board.updateSettings(
-              stale === undefined ? null : staleMinutes(stale),
-              workerTasks === undefined ? null : workerTasks === "on",
-            );
+          : await board.updateSettings({
+              staleMinutes: stale === undefined ? null : staleMinutes(stale),
+              workerTasks: workerTasks === undefined ? null : onOff(workerTasks, "--worker-tasks"),
+              guard: null,
+            });
 
-      const takeover =
-        settings.staleMinutes === 0 ? "off" : `after ${settings.staleMinutes}m without activity`;
+      return ok(settings, formatSettings(settings));
+    },
+  },
+  {
+    path: ["board", "guard"],
+    usage:
+      "beachbar board guard [off|report|enforce] [--checks secret,injection] [--threshold 0.7] [--on-error allow|block]",
+    summary:
+      "Check posts, direct messages and new tasks for secrets and prompt injection before they are stored.",
+    audience: "owner",
+    flags: {
+      checks: { type: "string", description: "Comma-separated checks: secret, injection." },
+      threshold: { type: "string", description: "Score from 0.01 to 1 that counts as a hit." },
+      "on-error": {
+        type: "string",
+        description: "allow (default) keeps unchecked posts and logs it; block refuses them.",
+      },
+    },
+    run: async (context, input) => {
+      const mode = input.args[0];
+      const checks = text(input, "checks");
+      const threshold = text(input, "threshold");
+      const onError = text(input, "on-error");
+      const board = context.board();
 
-      return ok(
-        settings,
-        `takeover of stale tasks: ${takeover}\nworkers may add tasks: ${settings.workerTasks ? "yes" : "no"}`,
-      );
+      const unchanged =
+        mode === undefined &&
+        checks === undefined &&
+        threshold === undefined &&
+        onError === undefined;
+
+      const settings = unchanged
+        ? await board.settings()
+        : await board.updateSettings({
+            staleMinutes: null,
+            workerTasks: null,
+            guard: {
+              mode: mode === undefined ? null : parseChoice(GuardMode, mode, "mode"),
+              checks: checks === undefined ? null : parseChecks(checks),
+              threshold: threshold === undefined ? null : parseThreshold(threshold),
+              onError:
+                onError === undefined ? null : parseChoice(GuardOnError, onError, "--on-error"),
+            },
+          });
+
+      const next =
+        settings.guard.mode === "off"
+          ? ["beachbar board guard report   (flag hits to you, keep the posts)"]
+          : ["beachbar inbox   (guard events reach the owner's inbox)"];
+
+      return ok(settings.guard, formatGuard(settings.guard), next);
     },
   },
   {

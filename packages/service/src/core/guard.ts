@@ -1,9 +1,14 @@
 import {
   BoardError,
+  GuardCheck,
   type GuardDetail,
-  type GuardFinding,
+  GuardFinding,
   type GuardSettings,
+  type GUARDED_OPS,
 } from "@beachside-internal/beachbar-protocol";
+import { z } from "zod";
+
+export type GuardedOp = (typeof GUARDED_OPS)[number];
 
 export const DEFAULT_GUARD: GuardSettings = {
   mode: "off",
@@ -12,14 +17,21 @@ export const DEFAULT_GUARD: GuardSettings = {
   onError: "allow",
 };
 
-/** What the Worker's guard found in one text. The board decides what to do with it. */
-export interface GuardVerdict {
-  findings: GuardFinding[];
+/**
+ * What the Worker's guard found in one text. The board decides what to do with it. It crosses
+ * from the Worker to the board object, so the board parses it rather than trusting the type.
+ */
+export const GuardVerdict = z.object({
+  /** The checks the guard was asked, so the board can tell when its settings moved meanwhile. */
+  checks: z.array(GuardCheck),
+  findings: z.array(GuardFinding),
   /** The model that answered, when a model was asked. */
-  model: string | null;
+  model: z.string().max(200).nullable(),
   /** Why the guard could not answer every check, or null when it did. */
-  error: string | null;
-}
+  error: z.string().max(500).nullable(),
+});
+
+export type GuardVerdict = z.infer<typeof GuardVerdict>;
 
 /** What the board asks the Worker for before it runs a guarded command. */
 export interface GuardRequest {
@@ -47,12 +59,13 @@ export type GuardDecision =
   | { action: "allow"; note: GuardNote | null }
   | { action: "reject"; note: GuardNote; error: BoardError };
 
+/** Check names only: exact scores go to the owner, so a poster cannot tune text against them. */
 function describe(findings: GuardFinding[]): string {
-  return findings.map((finding) => `${finding.check} (${finding.score.toFixed(2)})`).join(", ");
+  return [...new Set(findings.map((finding) => finding.check))].join(", ");
 }
 
 /** Applies a board's guard settings to a verdict. */
-export function decide(guard: GuardSettings, op: string, verdict: GuardVerdict): GuardDecision {
+export function decide(guard: GuardSettings, op: GuardedOp, verdict: GuardVerdict): GuardDecision {
   if (guard.mode === "off") return { action: "allow", note: null };
 
   const hits = verdict.findings.flatMap((finding) =>

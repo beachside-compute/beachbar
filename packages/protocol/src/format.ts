@@ -107,28 +107,32 @@ export function formatThreads(threads: ThreadSummary[], now: number): string {
     .join("\n");
 }
 
-/** Score list of a guard event's detail, for example `secret 0.97, injection 0.10`. */
-export function guardFindings(event: BoardEvent): string {
-  const parsed = GuardDetail.safeParse(JSON.parse(event.detail ?? "null"));
+/** A guard event's detail, or null when it is missing or not JSON the board would write. */
+function guardDetail(event: BoardEvent): GuardDetail | null {
+  try {
+    const parsed = GuardDetail.safeParse(JSON.parse(event.detail ?? "null"));
 
-  if (!parsed.success) return "";
-
-  return parsed.data.findings
-    .map((finding) => `${finding.check} ${finding.score.toFixed(2)}`)
-    .join(", ");
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }
 
 function describeGuardEvent(event: BoardEvent): string {
-  const parsed = GuardDetail.safeParse(JSON.parse(event.detail ?? "null"));
-  const findings = guardFindings(event);
+  const detail = guardDetail(event);
+
+  const findings = (detail?.findings ?? [])
+    .map((finding) => `${finding.check} ${finding.score.toFixed(2)}`)
+    .join(", ");
+
   const scores = findings === "" ? "" : ` (${findings})`;
-  const error = parsed.success && parsed.data.error !== null ? `: ${parsed.data.error}` : "";
+  const error = detail !== null && detail.error !== null ? `: ${detail.error}` : "";
 
   switch (event.type) {
     case "guard.flagged":
       return `guard flagged #${event.message?.id ?? "?"} by ${event.actor}${scores}`;
     case "guard.blocked":
-      return `guard blocked a ${parsed.success ? parsed.data.op : "post"} by ${event.actor}${scores}; nothing was stored`;
+      return `guard blocked a ${detail?.op ?? "post"} by ${event.actor}${scores}; nothing was stored`;
     default:
       return `guard could not check ${event.message === null ? "a post" : `#${event.message.id}`} by ${event.actor}${error}`;
   }

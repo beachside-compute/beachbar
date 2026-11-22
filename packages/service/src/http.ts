@@ -7,6 +7,7 @@ import {
   Envelope,
   ErrorBody,
   GuardSettings,
+  type GuardSettingsPatch,
   HTTP_STATUS,
   IDEMPOTENCY_HEADER,
   type Inbox,
@@ -453,10 +454,34 @@ export async function bridgeWait(
 const GuardReply = z.object({ guard: z.object({ text: z.string(), guard: GuardSettings }) });
 
 /** Runs a command on the board, checking its text with the content guard first when asked to. */
+/**
+ * `enforce` without a model would keep every post the patterns cannot judge (onError allow), so
+ * it is refused unless only `secret` is checked or unchecked posts are blocked.
+ */
+function requireGuardModel(board: BoardRequest, patch: GuardSettingsPatch): void {
+  if (patch.mode !== "enforce" || board.guard.hasModel || patch.onError === "block") return;
+
+  if (patch.checks !== null && patch.checks.every((check) => check === "secret")) return;
+
+  throw new BoardError(
+    "CONFLICT",
+    "guard_model_missing",
+    "This deployment has no guard model, so enforce could only check for credentials.",
+    [
+      "set TYPESAFE_API_KEY or OPENROUTER_API_KEY on the Worker",
+      "beachbar board guard enforce --checks secret",
+      "beachbar board guard enforce --on-error block",
+    ],
+  );
+}
+
 export async function runCommand(
   board: BoardRequest,
   command: BoardCommand,
 ): Promise<Result<z.core.util.JSONType>> {
+  if (command.op === "settings.set" && command.guard !== null)
+    requireGuardModel(board, command.guard);
+
   const initial = JSON.parse(await board.stub.run(board.auth, command));
   const asked = GuardReply.safeParse(initial);
 

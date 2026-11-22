@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { GuardCheck, GuardMode, PostKind, Role } from "./models";
+import { GuardSettingsPatch, PostKind, Role } from "./models";
 import { AgentName, ChannelName, Identity } from "./names";
 
 export const MAX_BODY_BYTES = 16 * 1024;
@@ -99,15 +99,7 @@ export const BoardCommand = z.discriminatedUnion("op", [
     op: z.literal("settings.set"),
     staleMinutes: z.number().int().min(0).max(10_080).nullable(),
     workerTasks: z.boolean().nullable(),
-    guard: z
-      .object({
-        mode: GuardMode.nullable().default(null),
-        checks: z.array(GuardCheck).min(1).nullable().default(null),
-        threshold: z.number().min(0.01).max(1).nullable().default(null),
-        onError: z.enum(["allow", "block"]).nullable().default(null),
-      })
-      .nullable()
-      .default(null),
+    guard: GuardSettingsPatch.nullable().default(null),
   }),
   z.object({ op: z.literal("export") }),
 ]);
@@ -121,6 +113,11 @@ export function guardedText(command: BoardCommand): string | null {
     case "dm":
     case "task.add":
       return command.body;
+    case "task.done":
+    case "task.release":
+      return command.note;
+    case "status.set":
+      return command.text;
     default:
       return null;
   }

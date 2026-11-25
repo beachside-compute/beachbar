@@ -42,7 +42,7 @@ const prose = (text: string) => escape(text).replace(/`([^`]+)`/g, "<code>$1</co
   headings={groups.map((group) => ({ depth: 2, slug: group.id, text: group.title }))}
 >
   <p>
-    Generated from <code>beachbar schema</code> on the main branch ({schema.data.version}). Run <code
+    Generated from <code>beachbar schema</code> when this site was built (CLI {schema.data.version}). Run <code
       >beachbar help</code
     > or <code>beachbar &lt;command&gt; --help</code> for the version you have installed. Every command
     takes <code>--json</code> for one JSON document, plus <code>--board</code>, <code>--sub</code> and

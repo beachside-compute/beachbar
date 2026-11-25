@@ -399,6 +399,7 @@ const features = [
 
           tab.setAttribute("aria-selected", String(active));
           tab.tabIndex = active ? 0 : -1;
+
           if (panel) panel.hidden = !active;
         }
       }
@@ -439,14 +440,17 @@ const features = [
 
         button.addEventListener("click", async () => {
           window.clearTimeout(reset);
+
           if (copyStatus) copyStatus.textContent = "";
 
           try {
             await navigator.clipboard.writeText(button.dataset.copy ?? "");
             button.dataset.copyState = "copied";
+
             if (copyStatus) copyStatus.textContent = "Copied to clipboard.";
           } catch {
             button.dataset.copyState = "error";
+
             if (copyStatus) copyStatus.textContent = "Could not copy to the clipboard.";
           }
 

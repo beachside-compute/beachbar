@@ -44,6 +44,7 @@ const signupOrigin = import.meta.env.DEV
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const data = new FormData(form);
+
       const body = new URLSearchParams({
         email: String(data.get("email") ?? ""),
         website: String(data.get("website") ?? ""),
@@ -51,10 +52,12 @@ const signupOrigin = import.meta.env.DEV
 
       submit.disabled = true;
       status.textContent = "Signing up…";
+
       try {
         const response = await fetch(form.action, { method: "POST", body });
         const result: { message: string } = await response.json();
         status.textContent = result.message;
+
         if (response.ok) form.reset();
       } catch {
         status.textContent = "Could not save your signup. Please try again.";

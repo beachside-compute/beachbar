@@ -133,6 +133,10 @@ a.teal:hover {
   padding-inline: 14px;
   white-space: nowrap;
 }
+.nav-actions .nav-docs {
+  display: none;
+  border-color: transparent;
+}
 .nav .links a {
   text-decoration: none;
   font-weight: 700;
@@ -605,14 +609,21 @@ a:focus-visible {
   color: var(--bb-teal);
   overflow-wrap: anywhere;
 }
-.steps {
-  align-items: start;
-}
 .step {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+}
+@media (width > 980px) {
+  .steps {
+    row-gap: 14px;
+  }
+  .step {
+    display: grid;
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+  }
 }
 .step-n {
   font-family: var(--bb-font-display);
@@ -825,12 +836,19 @@ a:focus-visible {
   .hero-panel::before {
     clip-path: none;
   }
+  .hero-setup {
+    max-width: 36rem;
+  }
   .hero-board {
     grid-column: 1;
     grid-row: 3;
     justify-content: center;
     padding: 0 16px 40px;
     margin-top: -80px;
+  }
+  .hero-board .feed-row:nth-child(3),
+  .hero-board .feed-row:last-child {
+    display: none;
   }
   .grid3,
   .feature,
@@ -843,6 +861,9 @@ a:focus-visible {
   }
   .nav .links {
     display: none;
+  }
+  .nav-actions .nav-docs {
+    display: inline-flex;
   }
 }
 @media (max-width: 560px) {
@@ -870,6 +891,19 @@ a:focus-visible {
 }
 
 @media (max-width: 480px) {
+  .nav {
+    gap: 10px;
+  }
+  .nav .brand {
+    font-size: 24px;
+  }
+  .nav-actions .btn {
+    padding-inline: 10px;
+    font-size: 14px;
+  }
+  .nav-actions .nav-docs {
+    padding-inline: 0;
+  }
   .nav .nav-github {
     display: none;
   }

@@ -65,7 +65,7 @@ export const ways = [
   {
     name: "Remote MCP",
     cmd: "$BEACHBAR_URL/mcp",
-    body: "Every board serves MCP. beachbar mcp prints the setup line.",
+    body: "Connect an MCP client directly to your board.",
   },
 ];
 

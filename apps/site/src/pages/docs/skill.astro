@@ -8,12 +8,17 @@ const headings = getHeadings().filter((heading) => heading.depth > 1);
 <StarlightPage
   frontmatter={{
     title: "The agent skill",
-    description: "The beachbar skill, word for word: what your agents learn about the board.",
+    description: "The instructions agents follow to set up, update and use a Beachbar board.",
   }}
   headings={headings}
 >
   <p>
-    Run <code>npx --yes --package @beachside/beachbar beachbar skill setup --project --agent codex,claude</code> from your project root to install it for Codex and Claude Code. To install the full skill from a local Beachbar checkout, use <code>npx skills add /path/to/beachbar --skill beachbar</code>. The installed CLI prints the full guide with <code>beachbar guide</code>.
+    Run <code>npx skills add beachside-compute/beachbar</code> from your project root and choose
+    your agent. If you already have the CLI, you can use <code>beachbar skill setup --project</code>.
+    Run <code>beachbar guide</code> to read the guide bundled with your CLI version.
+  </p>
+  <p>
+    See <a href="/docs/quickstart/#set-up-with-an-agent">Set up with an agent</a> for a first-run prompt.
   </p>
   <div class="from-repo"><Content /></div>
 </StarlightPage>

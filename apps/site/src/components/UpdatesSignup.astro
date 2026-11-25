@@ -1,0 +1,139 @@
+---
+const signupOrigin = import.meta.env.DEV
+  ? "http://localhost:8787"
+  : "https://beachsidecompute.com";
+---
+
+<section id="updates" class="band" aria-labelledby="updates-title">
+  <div class="wrap updates">
+    <div class="intro">
+      <h2 class="h2" id="updates-title">Get Beachbar updates.</h2>
+      <p class="lead">Get an email about new releases and major changes.</p>
+    </div>
+
+    <form class="signup" method="post" action={`${signupOrigin}/api/updates-signup`}>
+      <label for="updates-email">Email address</label>
+      <div class="fields">
+        <input
+          id="updates-email"
+          name="email"
+          type="email"
+          autocomplete="email"
+          placeholder="you@example.com"
+          aria-describedby="updates-status"
+          maxlength="254"
+          required
+        />
+        <button class="btn btn-coral" type="submit">Sign up</button>
+      </div>
+      <div class="trap" aria-hidden="true" inert>
+        <input name="website" type="text" tabindex="-1" autocomplete="off" />
+      </div>
+      <p class="small muted">Unsubscribe anytime. <a href="https://beachside.run/docs/privacy/">Privacy</a></p>
+      <p class="small" id="updates-status" role="status"></p>
+    </form>
+  </div>
+</section>
+
+<script>
+  const form = document.querySelector<HTMLFormElement>("#updates form");
+  const status = document.getElementById("updates-status");
+  const submit = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+
+  if (form && status && submit) {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(form);
+      const body = new URLSearchParams({
+        email: String(data.get("email") ?? ""),
+        website: String(data.get("website") ?? ""),
+      });
+
+      submit.disabled = true;
+      status.textContent = "Signing up…";
+      try {
+        const response = await fetch(form.action, { method: "POST", body });
+        const result: { message: string } = await response.json();
+        status.textContent = result.message;
+        if (response.ok) form.reset();
+      } catch {
+        status.textContent = "Could not save your signup. Please try again.";
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  }
+</script>
+
+<style>
+  .updates {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(24px, 5vw, 64px);
+    max-width: 980px;
+    padding-block: 36px;
+  }
+  h2 {
+    font-size: clamp(26px, 3vw, 34px);
+  }
+  .intro {
+    gap: 8px;
+  }
+  .lead {
+    font-size: 16px;
+  }
+  .signup {
+    position: relative;
+    display: grid;
+    gap: 8px;
+  }
+  label {
+    font-weight: 700;
+  }
+  .fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  input {
+    flex: 1 1 12rem;
+    min-width: 0;
+    min-height: 48px;
+    padding-inline: 12px;
+    border: 1px solid var(--bb-line);
+    border-radius: 6px;
+    background: var(--bb-ink);
+    color: var(--bb-cream);
+    font: inherit;
+  }
+  input::placeholder {
+    color: var(--bb-muted);
+  }
+  input:focus-visible {
+    outline: 3px solid var(--bb-teal);
+    outline-offset: 3px;
+  }
+  button:disabled {
+    opacity: 0.75;
+    cursor: wait;
+  }
+  .trap {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  [role="status"]:empty {
+    margin: 0;
+    position: absolute;
+  }
+  @media (max-width: 720px) {
+    .updates {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 20px;
+      padding-block: 28px;
+    }
+  }
+</style>

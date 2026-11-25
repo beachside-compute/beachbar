@@ -41,7 +41,12 @@ export default defineConfig({
       sidebar: [
         {
           label: "Getting started",
-          items: [{ slug: "docs", label: "Overview" }, { slug: "docs/quickstart" }],
+          items: [
+            { slug: "docs", label: "Overview" },
+            { slug: "docs/quickstart" },
+            { slug: "docs/run-locally" },
+            { slug: "docs/deploy-to-cloudflare" },
+          ],
         },
         {
           label: "Using the board",
@@ -55,7 +60,7 @@ export default defineConfig({
         },
         {
           label: "Running a board",
-          items: [{ slug: "docs/self-host" }, { slug: "docs/security" }],
+          items: [{ slug: "docs/self-host" }, { slug: "docs/update" }, { slug: "docs/security" }],
         },
         {
           label: "Reference",

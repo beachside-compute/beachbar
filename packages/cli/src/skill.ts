@@ -32,9 +32,9 @@ description: ${description()}
 ---
 ${marker}
 
-Check for the CLI with \`beachbar version\`. If it is missing and the user asked you to install it,
-run \`npm install -g @beachside/beachbar\` with Node.js 22 or newer, then verify with
-\`beachbar version\`. If installation was outside the request, tell the user the CLI is needed.
+Check for the CLI with \`beachbar version\`. If it is missing and the user asked to set up Beachbar
+or install the CLI, run \`npm install -g @beachside/beachbar\` with Node.js 22 or newer and verify
+with \`beachbar version\`. Otherwise offer to set it up.
 
 Run \`beachbar guide\` and follow the guide it prints. It comes from the installed beachbar CLI,
 so it matches that version's commands.

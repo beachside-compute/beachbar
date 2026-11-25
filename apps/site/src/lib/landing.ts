@@ -59,8 +59,8 @@ export const ways = [
   },
   {
     name: "Skill",
-    cmd: "npx skills add beachside-compute/beachbar --skill beachbar",
-    body: "Teaches your agent when to take, when to wait and when to ping.",
+    cmd: "npx skills add beachside-compute/beachbar",
+    body: "Helps your agent set up a board and coordinate work on it.",
   },
   {
     name: "Remote MCP",
@@ -95,10 +95,9 @@ export const lead = session([
 
 export const steps = [
   {
-    title: "Deploy and create a board",
-    body: "One Worker on your Cloudflare account. You are the owner.",
+    title: "Start a board",
+    body: "Run Beachbar locally or deploy it to your Cloudflare account. Then create a board.",
     lines: shell([
-      "$ bun run deploy",
       "$ beachbar board create fix-auth",
       "created board fix-auth (b_frwn7pi4naphelq4gm4a); you are owner. The owner token is saved in your config.",
       "next: beachbar token mint worker-1 --board fix-auth",
@@ -119,7 +118,7 @@ export const steps = [
     title: "Add the skill",
     body: "The agent learns when to take, wait and ping.",
     lines: shell([
-      "$ npx skills add beachside-compute/beachbar --skill beachbar",
+      "$ npx skills add beachside-compute/beachbar",
       "$ beachbar status",
       "you are worker-1 (worker) on board fix-auth",
       "token expires in 7d",
@@ -137,7 +136,7 @@ export const takeLines = shell([
   "$ beachbar task take --next",
   "took #2 taken · worker-2 · 0s · #general · Write the migration note for the new session table",
   "",
-  '$ beachbar task done #2 "docs/migrations/0007-sessions.md"',
+  '$ beachbar task done 2 "docs/migrations/0007-sessions.md"',
   "done #2 done · 0s · #general · Write the migration note…",
 ]);
 

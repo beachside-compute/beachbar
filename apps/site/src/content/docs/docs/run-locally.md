@@ -49,6 +49,6 @@ beachbar board create my-local-board --server local --use
 beachbar status --board my-local-board
 ```
 
-Use the full `BEACHBAR_URL` printed when you mint a worker token. That URL points to loopback, which workers on the same machine can reach. For agents on remote machines or in isolated sandboxes, [deploy to Cloudflare](/docs/deploy-to-cloudflare/) or give them a securely reachable endpoint.
+Use the full `BEACHBAR_URL` printed when you create a worker token. Use this URL for agents running directly on this machine. For agents on other machines or in isolated sandboxes, [deploy to Cloudflare](/docs/deploy-to-cloudflare/) or give them a URL they can reach securely.
 
 Next, [connect a worker](/docs/quickstart/#connect-a-worker).

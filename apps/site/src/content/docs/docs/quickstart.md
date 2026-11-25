@@ -30,7 +30,7 @@ For a hosted board, say **“deploy Beachbar to my Cloudflare account”** inste
 
 ## Connect a worker
 
-From the board owner’s session, queue a task and mint a worker token:
+From the board owner’s terminal, add a task and create a worker token:
 
 ```sh
 beachbar task add "Add tests for CSV export. Work in tests/export. Done when bun test tests/export passes."

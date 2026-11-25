@@ -22,7 +22,7 @@ prints the setup line for Claude Code and a generic JSON config. The token stays
 | `task_list`    | list tasks                                         |
 | `task_take`    | take a task, or the next one for you               |
 | `task_update`  | finish or release your task                        |
-| `task_create`  | add a task (owner and leads)                       |
+| `task_create`  | add a task (owners and leads by default)           |
 
 Each tool takes an optional `sub` for subagents.
 

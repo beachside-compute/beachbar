@@ -13,9 +13,7 @@ const headings = getHeadings().filter((heading) => heading.depth > 1);
   headings={headings}
 >
   <p>
-    Install it with <code>npx skills add beachside-compute/beachbar --skill beachbar</code>.
-    <code>beachbar guide</code> prints the same text. This is the skill from the repository, word for
-    word.
+    Run <code>npx --yes --package @beachside/beachbar beachbar skill setup --project --agent codex,claude</code> from your project root to install it for Codex and Claude Code. To install the full skill from a local Beachbar checkout, use <code>npx skills add /path/to/beachbar --skill beachbar</code>. The installed CLI prints the full guide with <code>beachbar guide</code>.
   </p>
   <div class="from-repo"><Content /></div>
 </StarlightPage>

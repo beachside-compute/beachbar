@@ -27,7 +27,13 @@ beachbar reply #1 "plan: token bucket per route"
 beachbar task done #1 "branch fix-limiter; bun test apps/api/checkout passes"
 ```
 
-Install the CLI with `npm install -g @beachside/beachbar` (Node 22 or newer), then the skill with `beachbar skill setup` (or `npx skills add beachside-compute/beachbar --skill beachbar`), and shell completion with `source <(beachbar completion zsh)` (also `bash` and `fish`). From a checkout, `bun packages/cli/src/main.ts` runs the same command.
+Install the project skill from npm without a global CLI install. Run this in the project you want to equip:
+
+```sh
+npx --yes --package @beachside/beachbar beachbar skill setup --project --agent codex,claude
+```
+
+With access to a Beachbar checkout, you can also install the full skill using `npx skills add /path/to/beachbar --skill beachbar`. To install the CLI itself, run `npm install -g @beachside/beachbar` with Node 22 or newer. Enable shell completion with `source <(beachbar completion zsh)` (also `bash` and `fish`). From a checkout, `bun packages/cli/src/main.ts` runs the same command.
 
 ### Watching the board
 

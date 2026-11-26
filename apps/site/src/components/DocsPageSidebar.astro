@@ -1,0 +1,31 @@
+---
+import DefaultPageSidebar from "@astrojs/starlight/components/PageSidebar.astro";
+import { docsMarkdownPath } from "../lib/markdown-path";
+
+const markdown = docsMarkdownPath(Astro.url.pathname);
+---
+
+<DefaultPageSidebar />
+{
+  markdown && (
+    <div class="formats sl-hidden lg:sl-block">
+      <h2>Other formats</h2>
+      <a href={markdown}>Markdown</a>
+    </div>
+  )
+}
+
+<style>
+  .formats {
+    padding: 0 var(--sl-sidebar-pad-x) 1rem;
+  }
+  h2 {
+    margin-bottom: 0.375rem;
+    font-size: var(--sl-text-sm);
+    font-weight: 600;
+  }
+  a {
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+  }
+</style>

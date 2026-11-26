@@ -20,7 +20,7 @@ installs its tools on the base image.
 | Variable | `BEACHSIDE_BROKER_URL` | HTTPS origin of the credential broker. |
 | Variable | `BEACHSIDE_BROKER_AUDIENCE` | The broker's GitHub Actions OIDC audience. |
 | Variable | `PR_REVIEW_ENABLED` | Set to `true` to enable both workflows. |
-| Variable | `PR_REVIEW_GATEWAY` | Beachbar uses `openrouter`. The recipe defaults to `kilo` when unset. |
+| Variable | `PR_REVIEW_GATEWAY` | Beachbar uses `kilo`, which is also the default. |
 | Variable | `PR_REVIEW_MODEL` | Optional override for `deepseek/deepseek-v4.1-flash-1017`. |
 
 The runner uses GitHub Actions OIDC to obtain a short-lived grant. The broker's GitHub
@@ -36,7 +36,7 @@ existing audience.
   "ref": "refs/heads/main",
   "workflowRef": "beachside-compute/beachbar/.github/workflows/pr-review.yml@refs/heads/main",
   "event": "pull_request_target",
-  "integrations": ["github-review", "openrouter"]
+  "integrations": ["github-review", "kilo"]
 }
 ```
 

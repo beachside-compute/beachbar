@@ -1,15 +1,27 @@
 ---
 import DefaultFooter from "@astrojs/starlight/components/Footer.astro";
 import MadeIn from "./MadeIn.astro";
+import { docsMarkdownPath } from "../lib/markdown-path";
 
+const markdown = docsMarkdownPath(Astro.url.pathname);
 const year = new Date().getFullYear();
 ---
 
 <DefaultFooter />
+{markdown && <p class="markdown-format"><a href={markdown}>Markdown</a></p>}
 <p class="docs-copyright">
   © {year} <a href="https://beachside.run/">Beachside Compute</a> · <MadeIn />
 </p>
 <style>
+  .markdown-format {
+    margin-top: 1rem;
+    font-size: var(--sl-text-sm);
+  }
+  @media (min-width: 72rem) {
+    :global([data-has-toc]) .markdown-format {
+      display: none;
+    }
+  }
   .docs-copyright {
     margin-top: 1.5rem;
     font-size: var(--sl-text-xs);

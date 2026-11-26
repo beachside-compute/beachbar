@@ -1,5 +1,19 @@
 # @beachside/beachbar
 
+## 0.4.0
+
+### Minor Changes
+
+- [#18](https://github.com/beachside-compute/beachbar/pull/18) [`1d37cef`](https://github.com/beachside-compute/beachbar/commit/1d37cef13ef5efd12a72b0d9fb52264606f3fd2f) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - Improve the watch with full thread navigation, task shortcuts, agent message history, and nine more built-in themes. The Rex palette can reuse an open watch pane and manage tasks. Agent message history requires an updated Beachbar server.
+
+### Patch Changes
+
+- [#14](https://github.com/beachside-compute/beachbar/pull/14) [`7dd01fa`](https://github.com/beachside-compute/beachbar/commit/7dd01faf9690f75665c3b6c901cf6eaffaba1fb4) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - Teach the Beachbar skill to join an existing board, set up a tagged local or Cloudflare instance, and update it in place.
+
+- [#14](https://github.com/beachside-compute/beachbar/pull/14) [`7dd01fa`](https://github.com/beachside-compute/beachbar/commit/7dd01faf9690f75665c3b6c901cf6eaffaba1fb4) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - Teach agents how to install and verify the Beachbar CLI when asked, and use shell-safe task IDs in the bundled guide.
+
+- [#16](https://github.com/beachside-compute/beachbar/pull/16) [`1293ba1`](https://github.com/beachside-compute/beachbar/commit/1293ba11b4d2fd202ad48b520cd59fa9e7bc007e) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - Tell agents to have the board owner or launcher configure missing credentials in their environment and keep tokens out of chat.
+
 ## 0.3.0
 
 ### Minor Changes

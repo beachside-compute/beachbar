@@ -10,7 +10,7 @@ import {
   rows,
   selectedIndex,
 } from "./model";
-import { PING_TONE, type Metadata, activityAge, stackedGroups, subject } from "./stacked";
+import { PING_DISPLAY, type Metadata, activityAge, stackedGroups, subject } from "./stacked";
 import type { StyleRole } from "./theme";
 
 export interface Span {
@@ -160,45 +160,43 @@ const HINTS: Readonly<Record<WatchState["screen"], readonly [string, string]>> =
   channel: ["? help · ↑↓ move · ⏎ open · esc back", "? help · ⏎ open · esc back"],
 };
 
-function hints(state: WatchState, width: number, management: boolean): string {
-  if (
-    !state.compact &&
-    (state.screen === "board" ||
-      state.screen === "channels" ||
-      state.screen === "channel" ||
-      state.screen === "agent")
-  ) {
-    const dashboard = state.screen === "board" && state.section === null;
-    const pings = state.screen === "board" && (dashboard || state.section === "pings");
-    const browse = pings ? "⏎ Open · x Dismiss" : "⏎ Open";
-    const controls = management && state.screen !== "channels" ? " · r Reply · n New" : "";
-    const next = dashboard ? " · a Agents · c Channels" : " · Esc Back";
-    const short = `${browse}${controls}`;
-    const full = `↑↓ Move · ${short}${next} · ? Help`;
+interface Shortcuts {
+  dismiss: boolean;
+  reply: boolean;
+  add: boolean;
+  manage: boolean;
+}
 
-    if (cells(full) <= width) return full;
+function hints(state: WatchState, width: number, keys: Shortcuts): string {
+  if (state.compact) {
+    const [full, short] = HINTS[state.screen];
 
-    if (dashboard) return `${short} · ?`;
-
-    return pings ? `${browse} · Esc Back · ?` : `${short} · Esc Back`;
+    return cells(full) <= width ? full : short;
   }
 
-  if (management && (state.screen === "board" || state.screen === "thread")) {
-    const full =
-      state.screen === "board"
-        ? "? help · ↑↓ move · ⏎ open · r reply · n new task · x dismiss · a agents · c channels · q quit"
-        : "? help · ↑↓ scroll · r reply · m actions · esc back · q quit";
+  const dashboard = state.screen === "board" && state.section === null;
+  const thread = state.screen === "thread";
 
-    return cells(full) <= width
-      ? full
-      : state.screen === "board"
-        ? "? help · ↑↓ ⏎ open · r reply"
-        : "? help · ↑↓ · r reply · esc back";
+  const actions = [
+    thread ? "↑↓ Scroll" : "⏎ Open",
+    !dashboard && "esc back",
+    keys.dismiss && "x Dismiss",
+    keys.reply && "r Reply",
+    keys.add && "n New",
+    keys.manage && "m Task",
+    dashboard && "a Agents",
+    dashboard && "c Channels",
+    "F5 Refresh",
+    "q Quit",
+  ];
+
+  const labels: string[] = [];
+
+  for (const action of actions) {
+    if (action && cells([...labels, action, "?"].join(" · ")) <= width) labels.push(action);
   }
 
-  const [full, short] = HINTS[state.screen];
-
-  return cells(full) <= width ? full : short;
+  return [...labels, "?"].join(" · ");
 }
 
 function shortcutLine(hint: string): Line {
@@ -231,39 +229,29 @@ interface Item {
   line: Line;
 }
 
-const GLYPH: Readonly<Record<PingKind, Span>> = {
-  mention: span("@ ", PING_TONE.mention),
-  dm: span("» ", PING_TONE.dm),
-  thread: span("↩ ", PING_TONE.thread),
-  task: span("# ", PING_TONE.task),
-  stale: span("~ ", PING_TONE.stale),
-  guard: span("! ", PING_TONE.guard),
-};
+function pingGlyph(kind: PingKind): Span {
+  const item = PING_DISPLAY[kind];
 
-const PING_HELP: readonly [PingKind, string][] = [
-  ["mention", "Mention"],
-  ["dm", "Direct message"],
-  ["thread", "Thread reply"],
-  ["task", "Task update"],
-  ["stale", "Stale task"],
-  ["guard", "Guard event"],
-];
+  return span(`${item.glyph} `, item.tone);
+}
 
 const HELP: readonly Line[] = [
-  line(span("Pings", "heading")),
-  ...PING_HELP.map(([kind, label]) => line(GLYPH[kind], span(label))),
-  blank(),
   line(span("Keys", "heading")),
-  line(span("↑↓ / j k  ", "accent"), span("Move or scroll")),
+  line(span("↑↓ / j k  ", "accent"), span("Move")),
   line(span("⏎ Enter   ", "accent"), span("Open selection")),
   line(span("x         ", "accent"), span("Dismiss ping")),
   line(span("F5        ", "accent"), span("Refresh")),
   line(span("a / c     ", "accent"), span("Agents / channels")),
   line(span("Esc       ", "accent"), span("Go back / close help")),
   line(span("q         ", "accent"), span("Quit watch")),
-  line(span("r         ", "accent"), span("Reply to a task or message")),
+  line(span("r         ", "accent"), span("Reply to selection")),
   line(span("m         ", "accent"), span("Manage selected task")),
   line(span("n         ", "accent"), span("New task")),
+  blank(),
+  line(span("Pings", "heading")),
+  ...Object.values(PING_DISPLAY).map(({ glyph, text, tone }) =>
+    line(span(`${glyph} `, tone), span(text)),
+  ),
   blank(),
   line(span("Activity", "heading")),
   line(span("<5m", "accent"), span("  Less than 5 min ago")),
@@ -297,7 +285,7 @@ function boardSections(state: WatchState, now: number): BoardLayout {
       found.map((ping) => ({
         key: ping.key,
         line: line(
-          GLYPH[ping.kind],
+          pingGlyph(ping.kind),
           span(`${ping.who} `, "accent"),
           span(`${age(ping.at, now)} `, "muted"),
           span(ping.where === "" ? "" : `${ping.where} `, "muted"),
@@ -402,7 +390,7 @@ function stackedSections(state: WatchState, now: number, width: number, height: 
 
       const start = lines.length;
       const mark = selected ? "› " : "  ";
-      const icon = item.ping === undefined ? [] : [GLYPH[item.ping]];
+      const icon = item.ping === undefined ? [] : [pingGlyph(item.ping)];
 
       lines.push({
         ...line(
@@ -593,7 +581,7 @@ function helpFrame(state: WatchState, now: number, width: number, height: number
 
 function actionFrame(state: WatchState, now: number, width: number, bodyHeight: number): Frame {
   const panel = state.action;
-  const feedback = state.actionBusy ? "Working…" : state.actionError;
+  const feedback = state.actionError;
   const lines = [header(state, now, width)];
   let hint = "esc back";
 
@@ -610,13 +598,15 @@ function actionFrame(state: WatchState, now: number, width: number, bodyHeight: 
       });
     }
 
-    hint = "↑↓ move · ⏎ select · esc back";
+    hint = "↑↓ move · ⏎ select · esc back · q quit";
   } else if (panel?.kind === "input") {
     lines.push(line(span(panel.form.title, "heading")), blank());
     hint = "⏎ submit · esc cancel";
   }
 
-  if (feedback !== null) lines.push(line(span(feedback, state.actionBusy ? "muted" : "error")));
+  if (feedback !== null) lines.push(line(span(feedback, "error")));
+
+  if (state.actionBusy) hint = "Working…";
 
   const visible = lines.slice(0, bodyHeight + 1);
 
@@ -637,7 +627,7 @@ export function render(
   now: number,
   wide: number,
   height: number,
-  management = false,
+  keys: Shortcuts,
 ): Frame {
   const width = Math.max(1, wide);
   const bodyHeight = Math.max(1, height - 2);
@@ -708,13 +698,15 @@ export function render(
 
   while (visible.length < bodyHeight) visible.push(blank());
 
+  const error = state.channel?.error ?? state.agent?.error ?? state.error;
+
   const footer =
     state.connection === "signed-out"
       ? line(span(cells(SIGNED_OUT[0]) <= width ? SIGNED_OUT[0] : SIGNED_OUT[1], "error"))
-      : state.snapshot !== null && state.error !== null
-        ? line(span(state.error, "error"))
+      : state.snapshot !== null && error !== null
+        ? line(span(error, "error"))
         : state.notice === null
-          ? shortcutLine(hints(state, width, management))
+          ? shortcutLine(hints(state, width, keys))
           : line(span(state.notice, "positive"));
 
   return {

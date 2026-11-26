@@ -11,22 +11,13 @@ import {
 } from "./model";
 import type { StyleRole } from "./theme";
 
-export const PING_LABEL: Record<PingKind, string> = {
-  mention: "Mention",
-  dm: "Direct message",
-  thread: "Reply",
-  task: "Task update",
-  stale: "Stale task",
-  guard: "Guard event",
-};
-
-export const PING_TONE: Record<PingKind, StyleRole> = {
-  mention: "ping",
-  dm: "accent",
-  thread: "info",
-  task: "positive",
-  stale: "warn",
-  guard: "error",
+export const PING_DISPLAY: Record<PingKind, { glyph: string; text: string; tone: StyleRole }> = {
+  mention: { glyph: "@", text: "Mention", tone: "ping" },
+  dm: { glyph: "»", text: "Direct message", tone: "accent" },
+  thread: { glyph: "↩", text: "Thread reply", tone: "info" },
+  task: { glyph: "#", text: "Task update", tone: "positive" },
+  stale: { glyph: "~", text: "Stale task", tone: "warn" },
+  guard: { glyph: "!", text: "Guard event", tone: "error" },
 };
 
 export type Metadata = string | [text: string, tone: StyleRole];
@@ -35,16 +26,19 @@ function metadata(...parts: Metadata[]): Metadata[] {
   return parts.filter(Boolean);
 }
 
-export interface StackedRow {
+export interface SelectableRow {
   key: string;
-  title: string;
-  meta?: string | Metadata[];
   target?: number;
   more?: BoardSection;
   channel?: string;
   agent?: string;
   older?: number;
   ping?: PingKind;
+}
+
+interface StackedRow extends SelectableRow {
+  title: string;
+  meta?: string | Metadata[];
 }
 
 interface Group {
@@ -147,7 +141,11 @@ export function stackedGroups(state: WatchState, now: number): Group[] {
     }));
 
     if (agent.next !== null) {
-      rows.push({ key: "agent-older", title: "↓  Older messages…", older: agent.next });
+      rows.push({
+        key: "agent-older",
+        title: agent.loading ? "Loading older messages…" : "↓  Older messages…",
+        older: agent.next,
+      });
     }
 
     return [
@@ -155,7 +153,7 @@ export function stackedGroups(state: WatchState, now: number): Group[] {
         title: agent.name,
         summary: "Messages",
         empty: agent.loading || agent.error !== null ? undefined : "No visible messages",
-        notice: agent.error ?? (agent.loading ? "Loading messages…" : undefined),
+        notice: agent.loading && agent.messages.length === 0 ? "Loading agent history…" : undefined,
         rows,
       },
     ];
@@ -186,7 +184,12 @@ export function stackedGroups(state: WatchState, now: number): Group[] {
     return [
       {
         title: channelLabel(channel.name),
-        empty: channel.error ?? (channel.threads === null ? "Loading threads…" : "No threads"),
+        empty:
+          channel.error === null
+            ? channel.threads === null
+              ? "Loading threads…"
+              : "No threads"
+            : undefined,
         rows: (channel.threads ?? []).map(({ root, task, replies, lastAt }) => {
           const body = root.deleted ? "(deleted)" : root.body;
           const status = task === null ? "" : ` · ${task.state}`;
@@ -222,7 +225,7 @@ export function stackedGroups(state: WatchState, now: number): Group[] {
           target === undefined ? null : (briefs.get(target) ?? state.subjects.get(target));
 
         const meta = metadata(
-          [PING_LABEL[ping.kind], PING_TONE[ping.kind]],
+          [PING_DISPLAY[ping.kind].text, PING_DISPLAY[ping.kind].tone],
           ping.who,
           ping.where,
           target === undefined ? "" : `#${target}`,

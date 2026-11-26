@@ -23,6 +23,6 @@ rex do beachbar_tasks id=42
 rex do beachbar_post 'text=The review is ready.'
 ```
 
-Pane reuse is available on macOS and Linux. Restart a watch launched before this version to enable navigation from the palette.
+Pane reuse is available on macOS and Linux. Restart a watch launched before this version to enable navigation from the palette. Local pane navigation trusts processes running as the same OS user. Run untrusted agents under a different OS user to isolate them from the watch.
 
 The pack is [`integrations/rex/beachbar.lua`](https://github.com/beachside-compute/beachbar/blob/main/integrations/rex/beachbar.lua). Its header lists its settings (the `beachbar` path, a saved board, extra environment) and how to bind an action to a key.

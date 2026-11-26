@@ -55,7 +55,7 @@ Styles are `text`, `muted`, `accent`, `heading`, `ping`, `positive`, `info`, `ru
 
 ## Tab status in Rex and Herdr
 
-Inside Rex or Herdr, the watch reports its state on the tab (Program Status, OSC 7501). It reports `blocked` while pings wait and `idle` otherwise. In Rex it also sets a terminal title with the board name. `BEACHBAR_PROGRAM_STATUS=on|off` overrides these reports.
+Inside Rex or Herdr, the watch reports its state on the tab (Program Status, OSC 7501). It reports `working` while connecting, `blocked` while pings wait, and `idle` when connected with no pings. It reports `error` when reconnecting or when a read fails before the board loads. In Rex it also sets a terminal title with the board name. `BEACHBAR_PROGRAM_STATUS=on|off` overrides these reports.
 
 ## Requirements
 

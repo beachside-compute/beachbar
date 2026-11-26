@@ -610,10 +610,20 @@ const agentCommands: CommandSpec[] = [
         actions: taskActions(task, status),
       }));
 
-      return ok(
-        { tasks: items, canReopen: canManageCompleted(status) },
-        formatTasks(items, context.now()),
-      );
+      const now = context.now();
+
+      const output =
+        items.length === 0
+          ? formatTasks([], now)
+          : items
+              .map((task) => {
+                const actions = task.actions.length === 0 ? "none" : task.actions.join(", ");
+
+                return `${formatTaskLine(task, now)} · actions: ${actions}`;
+              })
+              .join("\n");
+
+      return ok({ tasks: items, canReopen: canManageCompleted(status) }, output);
     },
   },
   {

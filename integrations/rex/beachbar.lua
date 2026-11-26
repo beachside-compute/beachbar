@@ -333,6 +333,17 @@ rex.action{
       if note == nil or note:match("^%s*$") then return end
 
       table.insert(args, "-")
+    else
+      local label = TASK_ACTIONS[action].title
+      local confirm = prompt(rex.ui.pick{
+        title = label .. " #" .. id .. "?",
+        items = {
+          { id = "cancel", title = "Cancel" },
+          { id = "confirm", title = label, subtitle = line(task.brief, 70) },
+        },
+      })
+
+      if confirm ~= "confirm" then return end
     end
 
     local result = call(args, note)

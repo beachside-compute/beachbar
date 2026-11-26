@@ -41,6 +41,21 @@ describe("beachbar integrations add rex", () => {
     expect((await rexStatus(paths)).pack.state).toBe("missing");
   });
 
+  test("moves an old installer-managed require ahead of a Lua return", async () => {
+    const paths = rexPaths({ REX_CONFIG: join(scratch(), "init.lua") }, undefined);
+    const mine = 'rex.bind("cmd+k", "palette")\nreturn';
+    const managed = '-- Added by `beachbar integrations add rex`.\nrequire("beachbar")\n';
+
+    writeFileSync(paths.init, `${mine}\n\n${managed}`);
+    writeFileSync(paths.pack, installedPack);
+
+    const changes = await addRex(paths, { force: false, dryRun: false });
+
+    expect(changes[1]?.result).toBe("updated");
+    expect(readFileSync(paths.init, "utf8")).toBe(`${managed}${mine}\n\n`);
+    expect((await addRex(paths, { force: false, dryRun: false }))[1]?.result).toBe("unchanged");
+  });
+
   test("refuses to overwrite a beachbar.lua it did not write unless forced", async () => {
     const dir = scratch();
     const paths = rexPaths({ REX_CONFIG: join(dir, "init.lua") }, undefined);

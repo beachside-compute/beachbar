@@ -82,6 +82,23 @@ function requires(init: string | null): boolean {
   return (init ?? "").split("\n").some((line) => line.trim() === requireLine);
 }
 
+/** Move the installer-managed block from the old appended layout to the top. */
+function installRequire(init: string | null): string {
+  const source = init ?? "";
+  const bom = source.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const code = source.slice(bom.length);
+
+  if (code.startsWith(requireBlock)) return source;
+
+  if (code.includes(requireBlock)) {
+    const rest = code.replace(requireBlock, "");
+
+    return `${bom}${requireBlock}${rest}`;
+  }
+
+  return requires(code) ? source : `${bom}${requireBlock}${code}`;
+}
+
 export interface RexStatus {
   integration: "rex";
   config: string;
@@ -127,7 +144,8 @@ export async function addRex(
 
   const init = await readOrNull(paths.init);
   const writePack = state !== "current";
-  const writeInit = !requires(init);
+  const updatedInit = installRequire(init);
+  const writeInit = updatedInit !== init;
   const changes: RexChange[] = [];
 
   const packResult = (
@@ -152,7 +170,7 @@ export async function addRex(
 
     if (writeInit) {
       touchedInit = true;
-      await writeFile(paths.init, `${requireBlock}${init ?? ""}`);
+      await writeFile(paths.init, updatedInit);
     }
 
     await options.validate?.(paths.init);

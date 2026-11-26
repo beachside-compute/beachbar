@@ -164,16 +164,20 @@ export async function watch(
     quit = resolve;
   });
 
-  /** Stops every timer and the socket; after this nothing redraws. */
-  const halt = (): void => {
+  /** Stop background reads, keeping the navigation socket until the pane closes. */
+  const halt = (closeControl = true): void => {
     if (refresh !== null) clearInterval(refresh);
 
     if (retry !== null) clearTimeout(retry);
 
     refresh = null;
     retry = null;
-    control?.close();
-    control = null;
+
+    if (closeControl) {
+      control?.close();
+      control = null;
+    }
+
     controller.stop();
     subscription?.close();
     wake();
@@ -189,14 +193,14 @@ export async function watch(
     const redraw = (): void => {
       if (stopped) return;
 
-      if (controller.signedOut) halt();
+      if (controller.signedOut) halt(false);
 
       view.redraw();
     };
 
     controller.onChange = redraw;
     control = await listenForNavigation(board.watchScope(), env.REX_BLOCK, (target) => {
-      if (stopped || controller.signedOut) return false;
+      if (stopped) return false;
 
       initialThread = null;
 

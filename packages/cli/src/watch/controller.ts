@@ -4,6 +4,7 @@ import {
   BoardError,
   type Channel,
   type Inbox,
+  MAX_BODY_BYTES,
   type Message,
   type Status,
   type Task,
@@ -31,7 +32,7 @@ import {
   selectedIndex,
 } from "./model";
 import type { ProgramState } from "./program-status";
-import { stackedGroups } from "./stacked";
+import { type SelectableRow, stackedGroups } from "./stacked";
 import { type Frame, render } from "./view";
 
 /** The reads the watch needs. `BoardClient` has them all. */
@@ -98,6 +99,8 @@ export class WatchController {
   private readonly trail: Location[] = [];
 
   private threadRequest = 0;
+
+  private channelRequest = 0;
 
   private readonly writer: WatchWriter | undefined;
 
@@ -225,24 +228,34 @@ export class WatchController {
 
     if (this.state.screen === "thread" && shown !== null) {
       const id = shown.root.id;
+      const generation = this.threadRequest;
 
       try {
         const fresh = await this.source.thread(id);
 
         // The viewer may have left or opened another thread while this one loaded.
-        if (this.state.screen === "thread" && this.state.thread?.root.id === id) {
+        if (
+          this.threadRequest === generation &&
+          this.state.screen === "thread" &&
+          this.state.thread?.root.id === id
+        ) {
           this.state.thread = fresh;
         }
       } catch (cause) {
         if (refused(cause)) this.signOut(message(cause));
-        else this.state.error = message(cause);
+        else if (this.threadRequest === generation && this.state.thread?.root.id === id) {
+          this.state.error = message(cause);
+        }
       }
     }
   }
 
   /** The token was refused: the watch stops reading and says how to recover. */
   signOut(reason: string): void {
+    this.state.helpScroll = null;
     this.state.action = null;
+    this.state.actionError = null;
+    this.state.notice = null;
     this.state.connection = "signed-out";
     this.state.error = reason;
     this.stop();
@@ -289,9 +302,9 @@ export class WatchController {
 
     if (this.state.actionBusy) return "none";
 
-    if (this.state.action !== null) return this.actionKey(name);
+    if (name === "q" && this.state.action?.kind !== "input") return "quit";
 
-    if (name === "q") return "quit";
+    if (this.state.action !== null) return this.actionKey(name);
 
     if (this.state.notice !== null) {
       this.state.notice = null;
@@ -459,16 +472,12 @@ export class WatchController {
     return "none";
   }
 
-  private selectableRows() {
+  private selectableRows(): SelectableRow[] {
     if (this.state.compact) {
-      return rows(this.state, this.now()).map((row) => ({
-        key: row.key,
-        target: row.target ?? undefined,
-        ping: row.section === "pings",
-        channel: undefined,
-        agent: undefined,
-        older: undefined,
-        more: undefined,
+      return rows(this.state, this.now()).map(({ key, target, ping }) => ({
+        key,
+        target: target ?? undefined,
+        ping,
       }));
     }
 
@@ -481,6 +490,8 @@ export class WatchController {
     agent.loading = true;
 
     try {
+      this.onChange();
+
       const messages = await this.source.agentMessages(agent.name, before, AGENT_PAGE_SIZE + 1);
       const page = messages.slice(0, AGENT_PAGE_SIZE);
 
@@ -496,13 +507,26 @@ export class WatchController {
   }
 
   private async readChannel(channel: ChannelView): Promise<void> {
+    const request = ++this.channelRequest;
+    const current = () => this.channelRequest === request && this.state.channel === channel;
+
     try {
-      channel.threads = await this.source.threads(channel.name, 100);
+      const threads = await this.source.threads(channel.name, 100);
+
+      if (!current()) return;
+
+      channel.threads = threads;
       channel.error = null;
     } catch (cause) {
       if (refused(cause)) this.signOut(message(cause));
-      else channel.error = message(cause);
+      else if (current()) channel.error = message(cause);
     }
+  }
+
+  private selectedRow(): SelectableRow | undefined {
+    const list = this.selectableRows();
+
+    return list[selectedIndex(this.state, list)];
   }
 
   private selectedTarget(): number | undefined {
@@ -512,16 +536,14 @@ export class WatchController {
 
     if (screen !== "board" && screen !== "channel" && screen !== "agent") return undefined;
 
-    const list = this.selectableRows();
-
-    return list[selectedIndex(this.state, list)]?.target;
+    return this.selectedRow()?.target;
   }
 
-  private taskMenu(): KeyResult {
+  private taskManagement(): { title: string; choices: Choice[] } | null {
     const snapshot = this.state.snapshot;
     const id = this.selectedTarget();
 
-    if (snapshot === null || id === undefined) return "none";
+    if (snapshot === null || id === undefined) return null;
 
     const task =
       this.state.screen === "thread"
@@ -529,21 +551,24 @@ export class WatchController {
         : (snapshot.tasks.find((entry) => entry.id === id) ??
           this.state.channel?.threads?.find((entry) => entry.root.id === id)?.task);
 
-    if (task === null || task === undefined) return "none";
+    if (task === null || task === undefined) return null;
 
     const choices = taskActions(task, snapshot.status).flatMap((action) =>
       action === "take" || action === "reply" ? [] : [{ action, id, label: TASK_LABELS[action] }],
     );
 
-    if (choices.length === 0) return "none";
+    if (choices.length === 0) return null;
+
+    return { title: `#${id} · ${task.brief}`, choices };
+  }
+
+  private taskMenu(): KeyResult {
+    const menu = this.taskManagement();
+
+    if (menu === null) return "none";
 
     this.state.actionError = null;
-    this.state.action = {
-      kind: "menu",
-      title: `#${id} · ${task.brief}`,
-      choices,
-      index: 0,
-    };
+    this.state.action = { kind: "menu", ...menu, index: 0 };
 
     return "redraw";
   }
@@ -620,6 +645,16 @@ export class WatchController {
 
     const { form } = panel;
 
+    if (form.action === "new" || form.action === "reply") {
+      const bytesOver = new TextEncoder().encode(body).length - MAX_BODY_BYTES;
+
+      if (bytesOver > 0) {
+        this.state.actionError = `Text is ${bytesOver} UTF-8 bytes over the ${MAX_BODY_BYTES}-byte limit.`;
+
+        return Promise.resolve("redraw");
+      }
+    }
+
     return this.writeAction(async () => {
       switch (form.action) {
         case "new": {
@@ -655,9 +690,9 @@ export class WatchController {
   private async withAction(action: () => Promise<void>): Promise<KeyResult> {
     this.state.actionBusy = true;
     this.state.actionError = null;
-    this.onChange();
 
     try {
+      this.onChange();
       await action();
     } catch (cause) {
       if (refused(cause)) this.signOut(message(cause));
@@ -709,11 +744,13 @@ export class WatchController {
 
   /** Navigate directly, independently of the highlighted board row. */
   navigate(thread: number | null): KeyResult {
-    const overlay = this.state.helpScroll !== null || this.state.action?.kind === "menu";
+    if (this.state.actionBusy || this.signedOut) return "none";
+
+    const overlay = this.state.helpScroll !== null || this.state.action !== null;
 
     this.state.helpScroll = null;
-
-    if (this.state.action?.kind === "menu" && !this.state.actionBusy) this.state.action = null;
+    this.state.action = null;
+    this.state.actionError = null;
 
     if (thread !== null) {
       if (this.state.thread?.root.id === thread || this.state.opening === thread) {
@@ -787,15 +824,17 @@ export class WatchController {
   }
 
   frame(width: number, height: number): Frame {
-    this.state.previewLimit = Math.max(1, Math.min(7, Math.floor((height - 7) / 8)));
+    this.state.previewLimit = Math.max(1, Math.floor((height - 7) / 8));
 
-    const frame = render(
-      this.state,
-      this.now(),
-      width,
-      height,
-      this.writer !== undefined && !this.signedOut,
-    );
+    const status = this.state.snapshot?.status;
+    const writable = this.writer !== undefined && status !== undefined && !this.signedOut;
+
+    const frame = render(this.state, this.now(), width, height, {
+      dismiss: this.state.screen === "board" && this.selectedRow()?.ping !== undefined,
+      reply: writable && canReply(status) && this.selectedTarget() !== undefined,
+      add: writable && canAddTask(status),
+      manage: writable && this.taskManagement() !== null,
+    });
 
     if (this.state.action !== null) return frame;
 

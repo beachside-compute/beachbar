@@ -83,6 +83,15 @@ describe("beachbar against a local Worker", () => {
 
     expect(status.out).toContain("you are worker-1 (worker)");
 
+    const actions = await cli(["task", "actions"], agentEnv);
+    const actionsJson = await cli(["--json", "task", "actions"], agentEnv);
+
+    expect(actions.code).toBe(0);
+    expect(actions.out).toContain("actions: reply, take");
+    expect(JSON.parse(actionsJson.out)).toMatchObject({
+      data: { tasks: [{ id: 1, actions: ["reply", "take"] }], canReopen: false },
+    });
+
     const taken = await cli(["task", "take", "--next"], agentEnv);
 
     expect(taken.out).toContain("took #1 taken · worker-1");
@@ -133,6 +142,39 @@ describe("beachbar against a local Worker", () => {
 
     expect(ownerHistory.map((entry) => entry.body)).toContain("budget notes");
     expect(workerHistory?.map((entry) => entry.body)).not.toContain("budget notes");
+  }, 30_000);
+
+  test("agent history validates the author and paginates with decimal IDs", async () => {
+    const request = (query: string) =>
+      fetch(`${agentEnv.BEACHBAR_URL}/agent-messages?${query}`, {
+        headers: { Authorization: `Bearer ${agentEnv.BEACHBAR_TOKEN}` },
+      });
+
+    const page = await request("author=owner&limit=1");
+    const body = z.object({ data: z.array(z.object({ id: z.number() })) });
+
+    expect(page.status).toBe(200);
+
+    const {
+      data: [last],
+    } = body.parse(await page.json());
+
+    expect(last?.id).toBeGreaterThan(1);
+
+    const older = await request(`author=owner&limit=1&before=${last?.id}`);
+
+    expect(older.status).toBe(200);
+    expect(body.parse(await older.json()).data[0]?.id).toBeLessThan(last?.id ?? 0);
+
+    const missing = await request("limit=1");
+    const invalid = await request("author=owner&before=1e3");
+
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ error: { message: "author is required" } });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({
+      error: { message: "before must be a positive integer" },
+    });
   }, 30_000);
 
   test("the remote MCP endpoint works with the official client", async () => {

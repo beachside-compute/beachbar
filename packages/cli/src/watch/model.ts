@@ -46,7 +46,7 @@ export type PingKind = "mention" | "dm" | "thread" | "task" | "stale" | "guard";
 export interface Ping {
   key: string;
   kind: PingKind;
-  /** The thread Enter opens; null when there is nothing to open, and Enter dismisses it. */
+  /** The thread Enter opens, if the ping has one. */
   target: number | null;
   at: number;
   who: string;
@@ -334,6 +334,7 @@ export function addActivity(current: Activity[], events: BoardEvent[]): Activity
 /** Pings, tasks and activity as one list; this is what the cursor moves over. */
 export interface Row {
   section: BoardSection;
+  ping?: PingKind;
   key: string;
   target: number | null;
 }
@@ -346,6 +347,7 @@ export function rows(state: WatchState, now: number): Row[] {
   return [
     ...pings(snapshot, state.cleared, now).map((ping) => ({
       section: "pings" as const,
+      ping: ping.kind,
       key: ping.key,
       target: ping.target,
     })),

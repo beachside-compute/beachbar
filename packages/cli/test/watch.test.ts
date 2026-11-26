@@ -224,13 +224,19 @@ describe("beachbar watch", () => {
     const help = frameText(controller.frame(24, 9));
 
     expect(help).toContain("Watch help");
-    expect(help).toContain("@ Mention");
-    expect(help).toContain("» Direct message");
-    expect(help).toContain("↩ Thread reply");
+    expect(help).toContain("Keys");
+    expect(help).toContain("↑↓ / j k  Move");
 
+    await controller.key("pagedown");
+    await controller.key("down");
     await controller.key("down");
 
-    expect(frameText(controller.frame(24, 9))).toContain("# Task update");
+    const legend = frameText(controller.frame(40, 16));
+
+    expect(legend).toContain("@ Mention");
+    expect(legend).toContain("» Direct message");
+    expect(legend).toContain("↩ Thread reply");
+    expect(legend).toContain("# Task update");
     expect(await controller.key("x")).toBe("none");
 
     await controller.key("escape");
@@ -1010,6 +1016,45 @@ describe("stacked watch", () => {
     expect(controller.state.selected).toBe("agent:worker-2");
   });
 
+  test("loads older agent messages once and shows progress", async () => {
+    const source = new FakeSource();
+    const reads: Array<number | null> = [];
+    let deliver!: (messages: Message[]) => void;
+
+    const older = new Promise<Message[]>((resolve) => {
+      deliver = resolve;
+    });
+
+    source.agentMessages = async (_author, before) => {
+      reads.push(before);
+
+      return before === null
+        ? Array.from({ length: 51 }, (_, index) => message(60 - index, "worker-1", "Recent"))
+        : older;
+    };
+
+    const { controller } = await loaded(source, false);
+
+    await controller.key("a");
+    await controller.key("return");
+
+    for (let page = 0; page < 10; page += 1) await controller.key("pagedown");
+
+    expect(frameText(controller.frame(60, 20))).toContain("Older messages…");
+
+    const request = controller.key("return");
+
+    await controller.key("return");
+    expect(frameText(controller.frame(60, 20))).toContain("Loading older messages…");
+    expect(reads).toEqual([null, 11]);
+
+    deliver([message(10, "worker-1", "Older")]);
+    await request;
+    expect(controller.state.agent?.messages).toHaveLength(51);
+    expect(controller.state.selected).toBe("agent-message:10");
+    expect(frameText(controller.frame(60, 20))).not.toContain("Older messages…");
+  });
+
   test("browses private channels using the board's scoped thread read", async () => {
     const source = new FakeSource();
     const reads: string[] = [];
@@ -1143,11 +1188,21 @@ describe("on OpenTUI", () => {
     };
 
     setup.mockInput.pressKey("?");
-    await until((frame) => frame.includes("Watch help") && frame.includes("» Direct message"));
+    await until((frame) => frame.includes("Watch help") && frame.includes("↑↓ / j k  Move"));
 
     setup.mockInput.pressEscape();
     await until((frame) => frame.includes("Pings  1 waiting"));
 
+    setup.mockInput.pressKey("r");
+    await until((frame) => frame.includes("Reply to #4"));
+    expect(await controller.submit("界".repeat(6_000))).toBe("redraw");
+    expect(frameText(controller.frame(80, 16))).toContain("1616 UTF-8 bytes over");
+    expect(controller.navigate(5)).toBe("redraw");
+    expect(await controller.submit("This was meant for #4")).toBe("none");
+    expect(replies).toEqual([]);
+    await controller.opened();
+
+    expect(controller.navigate(null)).toBe("redraw");
     setup.mockInput.pressKey("r");
     await until((frame) => frame.includes("Reply to #4"));
     await setup.mockInput.typeText("Use per-route limits");

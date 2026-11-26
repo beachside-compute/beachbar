@@ -208,6 +208,18 @@ function nullableParam(url: URL, name: string): string | null {
   return value === null || value === "" ? null : value;
 }
 
+function positiveIntegerParam(url: URL, name: string): number | null {
+  const value = url.searchParams.get(name);
+
+  if (value === null) return null;
+
+  if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw invalid(`${name} must be a positive integer`);
+  }
+
+  return Number(value);
+}
+
 function field(fields: Fields, name: string): z.core.util.JSONType | null {
   return fields[name] ?? null;
 }
@@ -238,6 +250,19 @@ function commandFor(
         op: "read",
         channel: nullableParam(url, "channel"),
         thread: thread === null ? null : Number(thread),
+        limit,
+      };
+    }
+
+    case "GET agent-messages": {
+      const author = url.searchParams.get("author");
+
+      if (!author?.trim()) throw invalid("author is required");
+
+      return {
+        op: "agent.messages",
+        author,
+        before: positiveIntegerParam(url, "before"),
         limit,
       };
     }

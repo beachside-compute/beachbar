@@ -10,10 +10,16 @@ import type { Environment } from "../config";
 export type ProgramState = "idle" | "working" | "done" | "blocked" | "error";
 
 /** `board` is the board's id: each board gets its own Rex record. */
-export type StatusReporter = (state: ProgramState, message: string, board?: string) => void;
+export type StatusReporter = (
+  state: ProgramState,
+  message: string,
+  board?: string,
+  title?: string,
+) => void;
 
 /** The protocol allows 2048 decoded bytes; a tab shows one short line. */
 const MAX_MESSAGE_BYTES = 512;
+const MAX_TITLE_BYTES = 192;
 
 /**
  * Rex keys records by id, so a program in the same session reporting its root never replaces
@@ -38,37 +44,54 @@ export function programStatus(
   if (!wanted || !terminal) return null;
 
   let last = "";
+  let lastId: string | null = null;
+  let lastTitle = "";
 
-  return (state, message, board) => {
-    const report = sequence(state, message, rex ? rexRecord(board) : null);
+  return (state, message, board, title) => {
+    const id = rex ? rexRecord(board) : null;
+    const name = rex && title !== undefined ? oneLine(title, MAX_TITLE_BYTES) : "";
+    const report = sequence(state, message, id, name);
 
     if (report === last) return;
 
+    // Replace the startup record when the board's ID becomes available.
+    if (lastId !== null && id !== lastId) write(`\x1b]7501;state=clear:id=${lastId}\x1b\\`);
+
+    if (name !== "" && name !== lastTitle) write(`\x1b]2;${name}\x1b\\`);
+
+    lastId = id;
+    lastTitle = name;
     last = report;
     write(report);
   };
 }
 
-export function sequence(state: ProgramState, message: string, id: string | null): string {
+export function sequence(
+  state: ProgramState,
+  message: string,
+  id: string | null,
+  title = "",
+): string {
   const record = id === null ? "" : `:id=${id}`;
+  const label = title === "" ? "" : `:title=${encode(title, MAX_TITLE_BYTES)}`;
 
-  return `\x1b]7501;state=${state}${record}:app=beachbar:msg=${encode(message)}\x1b\\`;
+  return `\x1b]7501;state=${state}${record}:app=beachbar${label}:msg=${encode(message, MAX_MESSAGE_BYTES)}\x1b\\`;
 }
 
 function isControl(code: number): boolean {
   return code < 0x20 || (code >= 0x7f && code <= 0x9f);
 }
 
-/** Base64 of one line: a control character would make the terminal drop the report. */
-function encode(message: string): string {
+/** A control character would make the terminal drop the report. */
+function oneLine(message: string, limit: number): string {
   const text = Array.from(message, (char) => (isControl(char.codePointAt(0) ?? 0) ? " " : char))
     .join("")
     .trim();
 
   let bytes = Buffer.from(text, "utf8");
 
-  if (bytes.length > MAX_MESSAGE_BYTES) {
-    let end = MAX_MESSAGE_BYTES;
+  if (bytes.length > limit) {
+    let end = limit;
 
     // Cut on a code point boundary so the decoded text stays valid UTF-8.
     while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
@@ -76,5 +99,9 @@ function encode(message: string): string {
     bytes = bytes.subarray(0, end);
   }
 
-  return bytes.toString("base64");
+  return bytes.toString("utf8");
+}
+
+function encode(text: string, limit: number): string {
+  return Buffer.from(oneLine(text, limit), "utf8").toString("base64");
 }

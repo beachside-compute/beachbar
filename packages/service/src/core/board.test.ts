@@ -4,6 +4,7 @@ import {
   type BoardCommand,
   BoardError,
   Inbox,
+  Message,
   MintedToken,
   PostResult,
   type Role,
@@ -387,6 +388,52 @@ describe("private topics", () => {
         .array(z.json())
         .parse(harness.run(harness.owner, { op: "search", query: "rebase", limit: 10 })),
     ).toHaveLength(1);
+  });
+  test("agent history pages through messages, including visible DMs and subagent replies", () => {
+    const harness = setup();
+    const author = harness.mint("worker-1", "worker");
+    const recipient = harness.mint("worker-2", "worker");
+    const outsider = harness.mint("worker-3", "worker");
+    const root = addTask(harness, "Public task");
+
+    const secret = PostResult.parse(
+      harness.run(author, {
+        op: "dm",
+        to: "worker-2",
+        body: "Private handoff",
+        idempotencyKey: null,
+      }),
+    ).message;
+
+    const reply = PostResult.parse(
+      harness.run(
+        author,
+        {
+          op: "post",
+          channel: null,
+          replyTo: root,
+          kind: "note",
+          body: "Public reply",
+          idempotencyKey: null,
+        },
+        "reviewer",
+      ),
+    ).message;
+
+    const history = (token: string, name: string, before: number | null = null, limit = 50) =>
+      z
+        .array(Message)
+        .parse(harness.run(token, { op: "agent.messages", author: name, before, limit }));
+
+    expect(history(harness.owner, "worker-1", null, 1)).toEqual([reply]);
+    expect(history(harness.owner, "worker-1", reply.id)).toEqual([secret]);
+    expect(history(recipient, "worker-1")).toEqual([reply, secret]);
+    expect(history(outsider, "worker-1")).toEqual([reply]);
+    expect(history(harness.owner, "worker-1/reviewer")).toEqual([reply]);
+    expect(history(harness.owner, "worker-1/other")).toEqual([]);
+
+    harness.run(author, { op: "message.delete", id: secret.id });
+    expect(history(harness.owner, "worker-1")).toEqual([reply]);
   });
 });
 

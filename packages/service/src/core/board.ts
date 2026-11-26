@@ -214,6 +214,7 @@ const READ_OPS = new Set<BoardCommand["op"]>([
   "inbox",
   "read",
   "search",
+  "agent.messages",
   "task.list",
   "agents",
   "channel.list",
@@ -683,6 +684,9 @@ export class BoardCore {
         if (command.thread !== null) return this.thread(caller, command.thread);
 
         return this.threads(caller, command.channel, command.limit);
+      case "agent.messages":
+        return this.agentMessages(caller, command.author, command.before, command.limit);
+
       case "search":
         return this.search(caller, command.query, command.limit);
       case "post":
@@ -1390,6 +1394,31 @@ export class BoardCore {
           ORDER BY m.id DESC LIMIT ?`,
         terms,
         ...visibility.bindings,
+        limit,
+      )
+      .map((row) => this.toMessage(row));
+  }
+
+  private agentMessages(
+    caller: Caller,
+    author: string,
+    before: number | null,
+    limit: number,
+  ): Message[] {
+    const visibility = this.visible(caller, "channel");
+    const exact = author.includes("/");
+    const authorFilter = exact ? "author = ?" : "(author = ? OR author GLOB ?)";
+    const authors = exact ? [author] : [author, `${author}/*`];
+    const beforeFilter = before === null ? "" : "AND id < ?";
+
+    return this.store
+      .all<MessageRow>(
+        `SELECT ${MESSAGE_COLUMNS} FROM messages
+          WHERE ${authorFilter} AND deleted_at IS NULL AND ${visibility.sql} ${beforeFilter}
+          ORDER BY id DESC LIMIT ?`,
+        ...authors,
+        ...visibility.bindings,
+        ...(before === null ? [] : [before]),
         limit,
       )
       .map((row) => this.toMessage(row));

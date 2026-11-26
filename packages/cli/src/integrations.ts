@@ -82,6 +82,23 @@ function requires(init: string | null): boolean {
   return (init ?? "").split("\n").some((line) => line.trim() === requireLine);
 }
 
+/** Move the installer-managed block from the old appended layout to the top. */
+function installRequire(init: string | null): string {
+  const source = init ?? "";
+  const bom = source.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const code = source.slice(bom.length);
+
+  if (code.startsWith(requireBlock)) return source;
+
+  if (code.includes(requireBlock)) {
+    const rest = code.replace(requireBlock, "");
+
+    return `${bom}${requireBlock}${rest}`;
+  }
+
+  return requires(code) ? source : `${bom}${requireBlock}${code}`;
+}
+
 export interface RexStatus {
   integration: "rex";
   config: string;
@@ -111,9 +128,10 @@ export interface RexChange {
 
 export async function addRex(
   paths: RexPaths,
-  options: { force: boolean; dryRun: boolean },
+  options: { force: boolean; dryRun: boolean; validate?: (path: string) => Promise<void> },
 ): Promise<RexChange[]> {
-  const state = packState(await readOrNull(paths.pack));
+  const pack = await readOrNull(paths.pack);
+  const state = packState(pack);
 
   if (state === "foreign" && !options.force) {
     throw new BoardError(
@@ -125,6 +143,9 @@ export async function addRex(
   }
 
   const init = await readOrNull(paths.init);
+  const writePack = state !== "current";
+  const updatedInit = installRequire(init);
+  const writeInit = updatedInit !== init;
   const changes: RexChange[] = [];
 
   const packResult = (
@@ -132,21 +153,45 @@ export async function addRex(
   )[state];
 
   changes.push({ path: paths.pack, result: packResult });
-  changes.push({ path: paths.init, result: requires(init) ? "unchanged" : "updated" });
+  changes.push({ path: paths.init, result: writeInit ? "updated" : "unchanged" });
 
   if (options.dryRun) return changes;
 
   await mkdir(dirname(paths.pack), { recursive: true });
 
-  if (state !== "current") await writeFile(paths.pack, installedPack);
+  let touchedPack = false;
+  let touchedInit = false;
 
-  if (!requires(init)) {
-    const base = init === null || init === "" || init.endsWith("\n") ? (init ?? "") : `${init}\n`;
+  try {
+    if (writePack) {
+      touchedPack = true;
+      await writeFile(paths.pack, installedPack);
+    }
 
-    await writeFile(paths.init, `${base}${base === "" ? "" : "\n"}${requireBlock}`);
+    if (writeInit) {
+      touchedInit = true;
+      await writeFile(paths.init, updatedInit);
+    }
+
+    await options.validate?.(paths.init);
+  } catch (cause) {
+    const rollback = [];
+
+    if (touchedInit) rollback.push(restore(paths.init, init));
+
+    if (touchedPack) rollback.push(restore(paths.pack, pack));
+
+    await Promise.all(rollback);
+
+    throw cause;
   }
 
   return changes;
+}
+
+async function restore(path: string, previous: string | null): Promise<void> {
+  if (previous === null) await rm(path, { force: true });
+  else await writeFile(path, previous);
 }
 
 /** Removes the pack and the line `add` wrote. A line someone added by hand is left alone. */

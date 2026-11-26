@@ -5,6 +5,7 @@ import { BoardError } from "@beachside-internal/beachbar-protocol";
 import type { BoardClient } from "../client";
 import type { Environment } from "../config";
 import { type OpenTui, mount } from "./app";
+import { listenForNavigation } from "./control";
 import { WatchController, type WatchSource } from "./controller";
 import { programStatus } from "./program-status";
 import type { Theme } from "./theme";
@@ -76,7 +77,7 @@ export async function watchOnce(
   width = ONCE_WIDTH,
   height = 500,
 ): Promise<string> {
-  const controller = new WatchController(board);
+  const controller = new WatchController(board, { compact: true });
 
   await controller.load();
 
@@ -121,7 +122,12 @@ function bunTooOld(version: string): boolean {
 }
 
 /** The full-screen watch. Resolves when the viewer quits. */
-export async function watch(board: BoardClient, theme: Theme, env: Environment): Promise<void> {
+export async function watch(
+  board: BoardClient,
+  theme: Theme,
+  env: Environment,
+  thread: number | null = null,
+): Promise<void> {
   const bun = process.versions.bun;
 
   if (bun !== undefined && bunTooOld(bun)) {
@@ -135,7 +141,7 @@ export async function watch(board: BoardClient, theme: Theme, env: Environment):
 
   // A dynamic import keeps OpenTUI, and its native library, out of every other command.
   const tui: OpenTui = await import("@opentui/core");
-  const controller = new WatchController(board);
+  const controller = new WatchController(board, { writer: board });
 
   const renderer = await tui.createCliRenderer({
     exitOnCtrlC: false,
@@ -151,19 +157,27 @@ export async function watch(board: BoardClient, theme: Theme, env: Environment):
   let subscription: ReturnType<BoardClient["subscription"]> | null = null;
   let wake: () => void = () => {};
   let quit: () => void = () => {};
+  let initialThread = thread;
+  let control: Awaited<ReturnType<typeof listenForNavigation>> = null;
 
   const done = new Promise<void>((resolve) => {
     quit = resolve;
   });
 
-  /** Stops every timer and the socket; after this nothing redraws. */
-  const halt = (): void => {
+  /** Stop background reads, keeping the navigation socket until the pane closes. */
+  const halt = (closeControl = true): void => {
     if (refresh !== null) clearInterval(refresh);
 
     if (retry !== null) clearTimeout(retry);
 
     refresh = null;
     retry = null;
+
+    if (closeControl) {
+      control?.close();
+      control = null;
+    }
+
     controller.stop();
     subscription?.close();
     wake();
@@ -179,14 +193,36 @@ export async function watch(board: BoardClient, theme: Theme, env: Environment):
     const redraw = (): void => {
       if (stopped) return;
 
-      if (controller.signedOut) halt();
+      if (controller.signedOut) halt(false);
 
       view.redraw();
     };
 
     controller.onChange = redraw;
+    control = await listenForNavigation(board.watchScope(), env.REX_BLOCK, (target) => {
+      if (stopped) return false;
+
+      initialThread = null;
+
+      if (controller.navigate(target) === "redraw") redraw();
+
+      return true;
+    });
+
+    if (stopped) return;
+
     refresh = setInterval(() => void controller.load().then(redraw), REFRESH_MS);
-    void controller.load().then(redraw);
+    void controller.load().then(() => {
+      if (
+        initialThread !== null &&
+        !stopped &&
+        !controller.signedOut &&
+        controller.state.screen === "board"
+      )
+        controller.openThread(initialThread);
+
+      redraw();
+    });
 
     void (async () => {
       let failures = 0;
@@ -238,7 +274,9 @@ export async function watch(board: BoardClient, theme: Theme, env: Environment):
   } finally {
     stopped = true;
     halt();
-    status?.("idle", "beachbar watch closed", controller.tabStatus().board);
+    const tab = controller.tabStatus();
+
+    status?.("idle", "beachbar watch closed", tab.board, tab.title);
     renderer.destroy();
     await renderer.closed;
   }

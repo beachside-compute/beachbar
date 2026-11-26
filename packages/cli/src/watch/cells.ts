@@ -125,7 +125,7 @@ export function cells(text: string): number {
 }
 
 /** The longest start of `text` that fits in `width` cells, never splitting a grapheme. */
-export function take(text: string, width: number): [string, string] {
+export function take(text: string, width: number, measure = cells): [string, string] {
   let used = 0;
   let head = "";
   const parts = graphemes(text);
@@ -133,7 +133,7 @@ export function take(text: string, width: number): [string, string] {
 
   for (; index < parts.length; index += 1) {
     const part = parts[index] ?? "";
-    const size = cells(part);
+    const size = measure(part);
 
     if (used + size > width) break;
 
@@ -145,10 +145,12 @@ export function take(text: string, width: number): [string, string] {
 }
 
 /** Cuts text to `width` cells, ending with `…` when it was cut. */
-export function clip(text: string, width: number): string {
-  if (cells(text) <= width) return text;
+export function clip(text: string, width: number, measure = cells): string {
+  if (measure(text) <= width) return text;
 
-  if (width <= 1) return take(text, width)[0];
+  const ellipsis = measure("…");
 
-  return `${take(text, width - 1)[0]}…`;
+  if (width <= ellipsis) return take(text, width, measure)[0];
+
+  return `${take(text, width - ellipsis, measure)[0]}…`;
 }

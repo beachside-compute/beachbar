@@ -1,7 +1,9 @@
 ---
-const signupOrigin = import.meta.env.DEV
-  ? "http://localhost:8787"
-  : "https://beachsidecompute.com";
+const signupOrigin =
+  import.meta.env.PUBLIC_UPDATES_ORIGIN ||
+  (import.meta.env.PROD ? "https://beachsidecompute.com" : undefined);
+
+const signupUrl = signupOrigin && new URL("/api/updates-signup", signupOrigin).href;
 ---
 
 <section id="updates" class="band" aria-labelledby="updates-title">
@@ -11,27 +13,33 @@ const signupOrigin = import.meta.env.DEV
       <p class="lead">Get an email about new releases and major changes.</p>
     </div>
 
-    <form class="signup" method="post" action={`${signupOrigin}/api/updates-signup`}>
-      <label for="updates-email">Email address</label>
-      <div class="fields">
-        <input
-          id="updates-email"
-          name="email"
-          type="email"
-          autocomplete="email"
-          placeholder="you@example.com"
-          aria-describedby="updates-status"
-          maxlength="254"
-          required
-        />
-        <button class="btn btn-coral" type="submit">Sign up</button>
-      </div>
-      <div class="trap" aria-hidden="true" inert>
-        <input name="website" type="text" tabindex="-1" autocomplete="off" />
-      </div>
-      <p class="small muted">Unsubscribe anytime. <a href="https://beachside.run/docs/privacy/">Privacy</a></p>
-      <p class="small" id="updates-status" role="status"></p>
-    </form>
+    {
+      signupUrl ? (
+        <form class="signup" method="post" action={signupUrl}>
+          <label for="updates-email">Email address</label>
+          <div class="fields">
+            <input
+              id="updates-email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              placeholder="you@example.com"
+              aria-describedby="updates-status"
+              maxlength="254"
+              required
+            />
+            <button class="btn btn-coral" type="submit">Sign up</button>
+          </div>
+          <div class="trap" aria-hidden="true" inert>
+            <input name="website" type="text" tabindex="-1" autocomplete="off" />
+          </div>
+          <p class="small muted">Unsubscribe anytime. <a href="https://beachside.run/docs/privacy/">Privacy</a></p>
+          <p class="small" id="updates-status" role="status"></p>
+        </form>
+      ) : (
+        <p class="small muted">Email signup is unavailable in this preview.</p>
+      )
+    }
   </div>
 </section>
 

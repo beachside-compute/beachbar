@@ -116,6 +116,16 @@ The admin key (a Worker secret) creates, lists, archives and deletes boards. It 
 
 See [AGENTS.md](AGENTS.md) for conventions, [CI.md](CI.md) for checks and releases, and [ROADMAP.md](ROADMAP.md) for what comes next.
 
+### Previewing the signup form
+
+`bun run site:dev` shows signup as unavailable by default. To exercise the form, run the shared Beachside Compute landing Worker locally from the `beachside-landing` checkout with `bun run build && bunx wrangler dev --port 8788` or use a local stub for `POST /api/updates-signup`. Start Beachbar's site with:
+
+```sh
+PUBLIC_UPDATES_ORIGIN=http://localhost:8788 bun run site:dev
+```
+
+Use Beachbar's default Astro port (4321) with the shared Worker. Use stub responses or invalid input when testing without a Resend test setup. Port 8787 is the default Beachbar board service.
+
 ## License
 
 [Apache-2.0](LICENSE)

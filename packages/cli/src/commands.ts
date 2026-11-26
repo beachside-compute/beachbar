@@ -67,7 +67,9 @@ import {
   skillLocations,
   skillState,
 } from "./skill";
+import { canManageCompleted, taskActions } from "./task-actions";
 import { VERSION } from "./version";
+import { RexBlockId, navigateWatch } from "./watch/control";
 import { ONCE_WIDTH, relaunchForFfi, watch, watchOnce } from "./watch/run";
 import { BUILT_IN_THEMES, loadTheme } from "./watch/theme";
 
@@ -583,6 +585,38 @@ const agentCommands: CommandSpec[] = [
     },
   },
   {
+    path: ["task", "actions"],
+    usage: "beachbar task actions [--completed]",
+    summary: "List visible tasks with the actions available to your identity.",
+    audience: "agent",
+    flags: { completed: { type: "boolean", description: "List completed tasks." } },
+    run: async (context, input) => {
+      const board = context.board();
+      const states = flag(input, "completed") ? ["done"] : ["taken", "open"];
+
+      const [status, ...lists] = await Promise.all([
+        board.status(),
+        ...states.map((state) => board.tasks(state, null)),
+      ]);
+
+      const tasks = new Map<number, Task>();
+
+      for (const task of lists.flat()) {
+        if (!tasks.has(task.id)) tasks.set(task.id, task);
+      }
+
+      const items = [...tasks.values()].map((task) => ({
+        ...task,
+        actions: taskActions(task, status),
+      }));
+
+      return ok(
+        { tasks: items, canReopen: canManageCompleted(status) },
+        formatTasks(items, context.now()),
+      );
+    },
+  },
+  {
     path: ["task", "take"],
     usage: "beachbar task take <#id | --next> [--channel <name>] [--wait <duration>]",
     summary: "Take a task so nobody else works on it. --next takes the next one for you.",
@@ -899,13 +933,32 @@ const agentCommands: CommandSpec[] = [
   },
 ];
 
+const watchThreadFlag = {
+  type: "string",
+  description: "Open this thread. Esc returns to the board.",
+} satisfies FlagSpec;
+
+function watchTarget(input: Input): number | null {
+  const target = text(input, "thread");
+
+  if (target === undefined) return null;
+
+  const thread = parseId(target, "a thread number");
+
+  if (!Number.isSafeInteger(thread) || thread < 1)
+    throw usage("--thread needs a positive thread number");
+
+  return thread;
+}
+
 const watchCommand: CommandSpec = {
   path: ["watch"],
-  usage: "beachbar watch [--theme <name|path>] [--once]",
+  usage: "beachbar watch [--thread <#id>] [--theme <name|path>] [--once]",
   summary:
     "Watch the board in a narrow pane: pings, tasks and live activity. Enter opens a thread, Esc goes back.",
   audience: "agent",
   flags: {
+    thread: watchThreadFlag,
     theme: {
       type: "string",
       description: `A built-in theme (${BUILT_IN_THEMES.join(", ")}), a name in the config's themes folder, or a JSON file.`,
@@ -917,9 +970,13 @@ const watchCommand: CommandSpec = {
   },
   run: async (context, input) => {
     const board = context.board();
+    const thread = watchTarget(input);
 
     // A dumb terminal cannot draw the full-screen view; it gets the plain frame instead.
     if (flag(input, "once") || context.env.TERM === "dumb") {
+      if (thread !== null)
+        throw usage("--thread needs an interactive watch", ["beachbar read #<id>"]);
+
       const frame = await watchOnce(board);
 
       return ok({ frame, width: ONCE_WIDTH }, frame, [
@@ -940,9 +997,33 @@ const watchCommand: CommandSpec = {
 
     if (relaunched !== null) return { data: null, text: "", next: [], exitCode: relaunched };
 
-    await watch(board, theme, context.env);
+    await watch(board, theme, context.env, thread);
 
     return { data: null, text: "", next: [], exitCode: 0 };
+  },
+};
+
+const watchNavigateCommand: CommandSpec = {
+  path: ["watch", "navigate"],
+  usage: "beachbar watch navigate <rex-block-id>... [--thread <#id>]",
+  summary: "Navigate the first running watch for this board in the specified Rex panes.",
+  audience: "local",
+  flags: { thread: watchThreadFlag },
+  run: async (context, input) => {
+    const blocks = RexBlockId.array().min(1).safeParse(input.args);
+
+    if (!blocks.success) throw usage("pass one or more Rex block IDs");
+
+    const blockId = await navigateWatch(
+      context.board().watchScope(),
+      blocks.data,
+      watchTarget(input),
+    );
+
+    return ok(
+      { blockId },
+      blockId === null ? "No matching Beachbar watch is running." : `Navigated ${blockId}`,
+    );
   },
 };
 
@@ -1503,26 +1584,33 @@ const localCommands: CommandSpec[] = [
       if (paths.source === "default" && interactive(context.env, context.options.json))
         paths = rexPaths(context.env, await askRexInit(context.env));
 
-      const changes = await addRex(paths, { force: flag(input, "force"), dryRun });
+      const binary = dryRun ? null : await findRex(context.env);
+
+      const changes = await addRex(paths, {
+        force: flag(input, "force"),
+        dryRun,
+        validate: async (path) => {
+          if (binary === null) return;
+
+          const check = await runRex(binary, ["config", "check", path], context.env);
+
+          if (!check.ok)
+            throw new BoardError(
+              "INVALID",
+              "rex_config_invalid",
+              `rex config check failed:\n${check.output}`,
+              ["fix the config error and retry"],
+            );
+        },
+      });
+
       const lines = changeLines(changes, dryRun);
       const next: string[] = [];
-      const binary = dryRun ? null : await findRex(context.env);
       let reloaded = false;
 
       if (!dryRun && binary === null) next.push("install Rex, then run: rex config reload");
 
       if (binary !== null) {
-        const check = await runRex(binary, ["config", "check", paths.init], context.env);
-
-        if (!check.ok) {
-          throw new BoardError(
-            "INVALID",
-            "rex_config_invalid",
-            `rex config check failed:\n${check.output}`,
-            ["beachbar integrations rm rex   (undoes this)"],
-          );
-        }
-
         const reload = await runRex(binary, ["config", "reload"], context.env);
 
         reloaded = reload.ok;
@@ -1700,6 +1788,7 @@ const localCommands: CommandSpec[] = [
 export const COMMANDS: CommandSpec[] = [
   ...agentCommands,
   watchCommand,
+  watchNavigateCommand,
   ...ownerCommands,
   ...adminCommands,
   ...localCommands,

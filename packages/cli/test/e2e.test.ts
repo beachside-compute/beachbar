@@ -8,6 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 
 import type { Environment } from "../src/config";
+import { boardFromEnv, openSavedBoard } from "../src/lib";
 import { run } from "../src/run";
 import { ADMIN_KEY, type LocalWorker, startLocalWorker } from "./local-worker";
 
@@ -125,6 +126,13 @@ describe("beachbar against a local Worker", () => {
     const read = await cli(["read", "owners"], agentEnv);
 
     expect(read.code).toBe(3);
+
+    const owner = openSavedBoard(ownerEnv).client;
+    const ownerHistory = await owner.agentMessages("owner", null, 50);
+    const workerHistory = await boardFromEnv(agentEnv)?.agentMessages("owner", null, 50);
+
+    expect(ownerHistory.map((entry) => entry.body)).toContain("budget notes");
+    expect(workerHistory?.map((entry) => entry.body)).not.toContain("budget notes");
   }, 30_000);
 
   test("the remote MCP endpoint works with the official client", async () => {

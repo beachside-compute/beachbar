@@ -29,9 +29,11 @@ local function call(args, stdin)
 
   for _, arg in ipairs(args) do table.insert(argv, arg) end
 
-  local result, err = rex.exec(argv, { env = M.env, stdin = stdin, timeout = 25 })
+  -- A Rex action has 30 seconds, and the task picker can run three commands.
+  local result, err = rex.exec(argv, { env = M.env, stdin = stdin, timeout = 8 })
 
   if result == nil then error("cannot run " .. M.bin .. ": " .. tostring(err), 0) end
+  if result.timed_out then error("beachbar " .. args[1] .. " timed out", 0) end
 
   local answer = rex.json.decode(result.stdout)
 
@@ -71,23 +73,104 @@ local function command(args)
   return words
 end
 
--- Opens beachbar in a split next to the focused block.
-local function split(args, keep)
+-- Keep the invoking pane first, then the other panes in its tab, then the rest of the session.
+local function watch_blocks(ctx)
+  if ctx.block_id == nil then return {} end
+
+  local view = rex.session.list_blocks{}
+
+  if view == nil then return { ctx.block_id } end
+
+  local window
+
+  for _, block in ipairs(view.blocks) do
+    if block.block_id == ctx.block_id then window = block.window_id end
+  end
+
+  local nearby = { ctx.block_id }
+  local other = {}
+
+  for _, block in ipairs(view.blocks) do
+    if block.block_id ~= ctx.block_id and block.placement == "placed"
+      and block.creator_name == "com.superlogical.terminal" then
+      local candidates = block.window_id == window and nearby or other
+
+      table.insert(candidates, block.block_id)
+    end
+  end
+
+  for _, block_id in ipairs(other) do table.insert(nearby, block_id) end
+
+  return nearby
+end
+
+-- Navigate a running watch for this board or open it beside the invoking pane.
+local function watch(ctx, id)
+  local args = { "watch" }
+  local navigation = { "watch", "navigate" }
+
+  if id ~= nil then
+    if id < 1 then error("Thread ID must be positive", 0) end
+
+    local target = string.format("#%.0f", id)
+
+    table.insert(args, "--thread")
+    table.insert(args, target)
+    table.insert(navigation, "--thread")
+    table.insert(navigation, target)
+  end
+
+  local blocks = watch_blocks(ctx)
+
+  if #blocks > 0 then
+    for _, block_id in ipairs(blocks) do table.insert(navigation, block_id) end
+
+    local existing = call(navigation).blockId
+
+    if existing ~= nil then
+      local focused = rex.session.focus_block{ block_id = existing }
+
+      if focused ~= nil then return { block_ids = { existing }, reused = true } end
+    end
+  end
+
   local opened, err = rex.session.new_split{
+    anchor_id = ctx.block_id,
     direction = "horizontal",
     side = "after",
     focus = true,
     layout = rex.layout.block{
       flavor = "com.superlogical.terminal.shell",
+      label = "Beachbar Watch",
       options = {
         command = command(args),
         shell = "none",
-        exit = { on_completion = not keep },
+        exit = { on_completion = true },
       },
     },
   }
 
   if opened == nil then error(err, 0) end
+
+  return opened
+end
+
+local function prompt(answer, reason, detail)
+  if answer == nil and reason ~= "cancelled" then
+    error("Rex prompt failed: " .. (detail or reason or "unknown error"), 0)
+  end
+
+  return answer
+end
+
+local function reply(id)
+  local text = prompt(rex.ui.input{ title = "Reply to #" .. id, placeholder = "Your reply", confirm = "Send reply" })
+
+  if text == nil or text:match("^%s*$") then return end
+
+  local result = call({ "reply", "#" .. id, "-" }, text)
+
+  return { message = result.message.id }
 end
 
 -- One line of a message or task, for a picker row.
@@ -110,11 +193,12 @@ end
 rex.action{
   name = "beachbar_watch",
   title = "beachbar: watch the board",
-  description = "Open beachbar watch, the narrow board view, in a split.",
+  description = "Focus the interactive Beachbar watch, or open it in a split.",
   category = CATEGORY,
   keywords = "board agents pings",
-  run = function()
-    split({ "watch" }, false)
+  args = { id = "integer?" },
+  run = function(ctx, args)
+    return watch(ctx, args.id)
   end,
 }
 
@@ -147,55 +231,113 @@ rex.action{
     end
 
     if #items == 0 then
-      rex.ui.pick{ title = "No pings are waiting", items = { { id = "ok", title = "OK" } } }
+      local title = "No replyable pings are waiting"
+
+      if inbox.more then title = "No replyable pings on this page · more inbox events" end
+
+      prompt(rex.ui.pick{ title = title, items = { { id = "ok", title = "OK" } } })
       return
     end
 
-    local chosen = rex.ui.pick{ title = "Reply to a ping", placeholder = "Filter pings", items = items }
+    local title = inbox.more and "Reply to a ping · more inbox events" or "Reply to a ping"
+    local chosen = prompt(rex.ui.pick{ title = title, placeholder = "Filter pings", items = items })
 
     if chosen == nil then return end
 
-    local text = rex.ui.input{ title = "Reply to #" .. chosen, placeholder = "Your reply" }
-
-    if text == nil or text == "" then return end
-
-    call({ "reply", "#" .. chosen, "-" }, text)
+    return reply(chosen)
   end,
 }
+
+local TASK_ACTIONS = {
+  reply = { id = "reply", title = "Reply to task", icon = "link" },
+  take = { id = "take", title = "Take task", icon = "person" },
+  done = { id = "done", title = "Mark done", icon = "star" },
+  release = { id = "release", title = "Release task", icon = "link" },
+  reopen = { id = "reopen", title = "Reopen task", icon = "clock" },
+}
+
+local function pick_task(dashboard, completed)
+  local items = {}
+  local by_id = {}
+
+  for _, task in ipairs(dashboard.tasks) do
+    local id = tostring(task.id)
+    local state = task.state == "done" and "done" or (task.holder and ("taken by " .. task.holder) or "open")
+
+    by_id[id] = task
+    table.insert(items, {
+      id = id,
+      title = "#" .. id .. " " .. line(task.brief, 70),
+      subtitle = state .. " · #" .. task.channel,
+      icon = task.holder and "person" or "star",
+    })
+  end
+
+  if dashboard.canReopen and not completed then
+    table.insert(items, { id = "completed", title = "Completed tasks…", icon = "clock" })
+  end
+
+  if #items == 0 then
+    local title = completed and "No completed tasks" or "No open or taken tasks"
+
+    prompt(rex.ui.pick{ title = title, items = { { id = "ok", title = "OK" } } })
+    return nil
+  end
+
+  local title = completed and "Completed tasks" or "Open a task"
+  local chosen = prompt(rex.ui.pick{ title = title, placeholder = "Filter tasks", items = items })
+
+  if chosen == "completed" then return chosen end
+
+  return by_id[chosen]
+end
 
 rex.action{
   name = "beachbar_tasks",
   title = "beachbar: open a task",
-  description = "Pick an open or taken task and open its thread in a split.",
+  description = "Pick a task to view, reply, take, finish, release, or reopen.",
   category = CATEGORY,
   keywords = "task thread",
-  run = function()
-    local tasks = call({ "task", "ls", "--state", "all" })
-    local items = {}
-
-    for _, task in ipairs(tasks) do
-      if task.state ~= "done" then
-        local who = task.holder and ("taken by " .. task.holder) or "open"
-
-        table.insert(items, {
-          id = tostring(task.id),
-          title = "#" .. task.id .. " " .. line(task.brief, 70),
-          subtitle = who .. " · #" .. task.channel,
-          icon = task.holder and "person" or "star",
-        })
-      end
+  args = { id = "integer?" },
+  run = function(ctx, args)
+    if args.id ~= nil then
+      return watch(ctx, args.id)
     end
 
-    if #items == 0 then
-      rex.ui.pick{ title = "No open tasks", items = { { id = "ok", title = "OK" } } }
-      return
+    local dashboard = call({ "task", "actions" })
+    local task = pick_task(dashboard, false)
+
+    if task == "completed" then task = pick_task(call({ "task", "actions", "--completed" }), true) end
+    if task == nil then return end
+
+    local actions = {
+      { id = "watch", title = "Open live thread", subtitle = line(task.brief, 70), icon = "terminal" },
+    }
+
+    for _, id in ipairs(task.actions) do table.insert(actions, TASK_ACTIONS[id]) end
+
+    local id = tostring(task.id)
+    local action = prompt(rex.ui.pick{ title = "Task #" .. id, items = actions })
+
+    if action == nil then return end
+    if action == "watch" then return watch(ctx, task.id) end
+    if action == "reply" then return reply(id) end
+
+    local args = { "task", action, "#" .. id }
+    local note
+
+    if action == "done" or action == "release" then
+      local label = action == "done" and "Result" or "Handoff note"
+
+      note = prompt(rex.ui.input{ title = label .. " for #" .. id, confirm = TASK_ACTIONS[action].title })
+      if note == nil or note:match("^%s*$") then return end
+
+      table.insert(args, "-")
     end
 
-    local chosen = rex.ui.pick{ title = "Open a task", placeholder = "Filter tasks", items = items }
+    local result = call(args, note)
 
-    if chosen == nil then return end
-
-    split({ "read", "#" .. chosen }, true)
+    return { task = result.id }
   end,
 }
 
@@ -206,7 +348,7 @@ rex.action{
   category = CATEGORY,
   keywords = "task new",
   run = function()
-    local brief = rex.ui.input{ title = "New task", placeholder = "What should be done, and how we know it is done" }
+    local brief = prompt(rex.ui.input{ title = "New task", placeholder = "What should be done, and how we know it is done" })
 
     if brief == nil or brief == "" then return end
 
@@ -222,10 +364,20 @@ rex.action{
   description = "Post a note to the board's general channel.",
   category = CATEGORY,
   keywords = "post message",
-  run = function()
-    local text = rex.ui.input{ title = "Post to the board", placeholder = "A note for every agent" }
+  args = { text = "string?" },
+  run = function(_, args)
+    local text = args.text
 
-    if text == nil or text == "" then return end
+    if text == nil then
+      text = prompt(rex.ui.input{ title = "Post to the board", placeholder = "A note for every agent" })
+    end
+
+    if text == nil then return end
+    if text:match("^%s*$") then
+      if args.text ~= nil then error("Post text is empty", 0) end
+
+      return
+    end
 
     call({ "post", "-" }, text)
   end,

@@ -51,6 +51,7 @@ CREATE TABLE messages (
 CREATE UNIQUE INDEX messages_idem ON messages(author, idem_key) WHERE idem_key IS NOT NULL;
 CREATE INDEX messages_thread ON messages(root, id);
 CREATE INDEX messages_channel ON messages(channel, id);
+CREATE INDEX messages_author ON messages(author, id);
 CREATE TABLE mentions (target TEXT NOT NULL, msg INTEGER NOT NULL, PRIMARY KEY (target, msg));
 CREATE TABLE tasks (
   id INTEGER PRIMARY KEY,
@@ -103,5 +104,8 @@ export function migrate(store: Store): void {
   }
 
   // Indexes added after a board was created; each is safe to run again.
-  store.script("CREATE INDEX IF NOT EXISTS channel_members_member ON channel_members(member);");
+  store.script(`
+    CREATE INDEX IF NOT EXISTS channel_members_member ON channel_members(member);
+    CREATE INDEX IF NOT EXISTS messages_author ON messages(author, id);
+  `);
 }

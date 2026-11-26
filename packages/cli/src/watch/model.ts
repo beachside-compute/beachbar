@@ -2,6 +2,7 @@ import {
   type Agent,
   type BoardEvent,
   type Channel,
+  type Message,
   type Status,
   type Task,
   type Thread,
@@ -12,6 +13,7 @@ import {
 } from "@beachside-internal/beachbar-protocol";
 
 import { flat } from "./cells";
+import type { ActionPanel } from "./management";
 
 /** How long a holder can be silent before the watch marks its task stale when takeover is off. */
 const STALE_HINT_MS = 15 * 60_000;
@@ -51,6 +53,7 @@ export interface Ping {
   /** Where it happened, such as `#general` or `dm lead + worker-1`. */
   where: string;
   text: string;
+  subject: string | null;
 }
 
 export interface Activity {
@@ -58,17 +61,49 @@ export interface Activity {
   at: number;
   target: number | null;
   text: string;
+  context?: string;
+  headline?: string;
 }
 
-export type Screen = "board" | "thread" | "agents" | "channels";
+export type BoardSection = "pings" | "tasks" | "activity";
+
+export type Screen = "board" | "thread" | "agents" | "agent" | "channels" | "channel";
+
+export interface ChannelView {
+  name: string;
+  threads: ThreadSummary[] | null;
+  error: string | null;
+}
+
+export interface AgentView {
+  name: string;
+  messages: Message[];
+  next: number | null;
+  loading: boolean;
+  error: string | null;
+}
+
+export const AGENT_PAGE_SIZE = 50;
 
 /** `signed-out` is final: the token was refused, and the watch stops reading the board. */
 export type Connection = "connecting" | "live" | "reconnecting" | "signed-out";
 
 export interface WatchState {
   screen: Screen;
+  compact: boolean;
+  section: BoardSection | null;
+  channel: ChannelView | null;
+  agent: AgentView | null;
+  previewLimit: number;
+  subjects: Map<number, string>;
+  /** The help overlay's scroll offset, or null when it is closed. */
+  helpScroll: number | null;
+  action: ActionPanel | null;
+  actionBusy: boolean;
+  actionError: string | null;
+  notice: string | null;
   snapshot: Snapshot | null;
-  /** Pings the viewer opened or dismissed; they stay hidden. */
+  /** Pings the viewer dismissed in this watch. */
   cleared: Set<string>;
   activity: Activity[];
   /** The selected board row, by key, so the cursor stays on it when rows come and go. */
@@ -85,9 +120,20 @@ export interface WatchState {
   error: string | null;
 }
 
-export function initialState(): WatchState {
+export function initialState(compact: boolean): WatchState {
   return {
     screen: "board",
+    compact,
+    section: null,
+    channel: null,
+    agent: null,
+    previewLimit: 2,
+    subjects: new Map(),
+    helpScroll: null,
+    action: null,
+    actionBusy: false,
+    actionError: null,
+    notice: null,
     snapshot: null,
     cleared: new Set(),
     activity: [],
@@ -167,6 +213,7 @@ export function pings(snapshot: Snapshot, cleared: ReadonlySet<string>, now: num
       who: flat(event.actor),
       where: event.channel === null ? "" : flat(channelLabel(event.channel)),
       text: pingText(event, kind),
+      subject: event.task?.brief ?? null,
     });
   }
 
@@ -190,6 +237,7 @@ export function pings(snapshot: Snapshot, cleared: ReadonlySet<string>, now: num
         who: flat(task.holder),
         where: flat(channelLabel(task.channel)),
         text: `task #${task.id} has had no activity: ${flat(task.brief)}`,
+        subject: task.brief,
       });
     }
   }
@@ -249,6 +297,8 @@ export function seedActivity(threads: ThreadSummary[]): Activity[] {
     key: `activity:t${thread.root.id}`,
     at: thread.root.createdAt,
     target: thread.root.id,
+    headline: thread.root.deleted ? "(deleted)" : thread.root.body,
+    context: `${thread.root.author} · ${channelLabel(thread.root.channel)}`,
     text: `${flat(thread.root.author)} ${flat(channelLabel(thread.root.channel))}: ${thread.root.deleted ? "(deleted)" : flat(thread.root.body)}`,
   }));
 }
@@ -266,6 +316,11 @@ export function addActivity(current: Activity[], events: BoardEvent[]): Activity
             at: event.ts,
             target: threadOf(event),
             text: describe(event),
+            headline: event.type === "message.posted" ? body(event.message) : undefined,
+            context:
+              event.channel === null
+                ? event.actor
+                : `${event.actor} · ${channelLabel(event.channel)}`,
           },
         ],
   );
@@ -278,7 +333,7 @@ export function addActivity(current: Activity[], events: BoardEvent[]): Activity
 
 /** Pings, tasks and activity as one list; this is what the cursor moves over. */
 export interface Row {
-  section: "pings" | "tasks" | "activity";
+  section: BoardSection;
   key: string;
   target: number | null;
 }
@@ -311,7 +366,7 @@ export function rows(state: WatchState, now: number): Row[] {
  * The selected row's index: the row with the selected key, or, when that row went away, the row
  * now where it was. -1 when there are no rows.
  */
-export function selectedIndex(state: WatchState, list: readonly Row[]): number {
+export function selectedIndex(state: WatchState, list: readonly { key: string }[]): number {
   if (list.length === 0) return -1;
 
   const found = state.selected === null ? -1 : list.findIndex((row) => row.key === state.selected);

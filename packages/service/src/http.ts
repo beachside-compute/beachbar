@@ -242,6 +242,17 @@ function commandFor(
       };
     }
 
+    case "GET agent-messages": {
+      const before = nullableParam(url, "before");
+
+      return {
+        op: "agent.messages",
+        author: nullableParam(url, "author"),
+        before: before === null ? null : Number(before),
+        limit,
+      };
+    }
+
     case "GET search":
       return { op: "search", query: url.searchParams.get("q") ?? "", limit };
     case "POST messages":

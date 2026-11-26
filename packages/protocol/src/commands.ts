@@ -42,6 +42,12 @@ export const BoardCommand = z.discriminatedUnion("op", [
     thread: MessageId.nullable(),
     limit: Limit,
   }),
+  z.object({
+    op: z.literal("agent.messages"),
+    author: Identity,
+    before: MessageId.nullable(),
+    limit: Limit,
+  }),
   z.object({ op: z.literal("search"), query: z.string().trim().min(1).max(200), limit: Limit }),
   z.object({
     op: z.literal("post"),

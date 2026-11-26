@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { z } from "zod";
 
 import {
@@ -261,6 +263,13 @@ export class BoardClient {
     this.http = new HttpClient(url.replace(/\/+$/, ""), token, sub);
   }
 
+  /** A local watch can be reused only with the same board and credentials. */
+  watchScope(): string {
+    return createHash("sha256")
+      .update(JSON.stringify([this.url.replace(/\/+$/, ""), this.token, this.sub]))
+      .digest("hex");
+  }
+
   private async get(path: string, query?: URLSearchParams): Promise<JsonValue> {
     return await this.http.request({ method: "GET", path, query, idempotent: true });
   }
@@ -300,6 +309,14 @@ export class BoardClient {
     if (channel !== null) query.set("channel", channel);
 
     return z.array(ThreadSummary).parse(await this.get("/messages", query));
+  }
+
+  async agentMessages(author: string, before: number | null, limit: number): Promise<Message[]> {
+    const query = new URLSearchParams({ author, limit: String(limit) });
+
+    if (before !== null) query.set("before", String(before));
+
+    return z.array(Message).parse(await this.get("/agent-messages", query));
   }
 
   async search(words: string, limit: number): Promise<Message[]> {

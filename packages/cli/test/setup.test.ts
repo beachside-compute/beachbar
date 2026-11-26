@@ -18,7 +18,7 @@ describe("beachbar integrations add rex", () => {
   test("adds the pack beside the user's init.lua once, and rm restores the file", async () => {
     const home = scratch();
     const init = join(home, ".config", "rex", "init.lua");
-    const mine = 'rex.bind("cmd+k", "palette")';
+    const mine = 'rex.bind("cmd+k", "palette")\nreturn';
 
     mkdirSync(join(home, ".config", "rex"), { recursive: true });
     writeFileSync(init, mine);
@@ -29,12 +29,15 @@ describe("beachbar integrations add rex", () => {
     await addRex(paths, { force: false, dryRun: false });
 
     expect(readFileSync(paths.pack, "utf8")).toBe(installedPack);
-    expect(readFileSync(init, "utf8").match(/require\("beachbar"\)/g)).toHaveLength(1);
+    const installedInit = readFileSync(init, "utf8");
+
+    expect(installedInit.match(/require\("beachbar"\)/g)).toHaveLength(1);
+    expect(installedInit).toContain(`require("beachbar")\n${mine}`);
     expect((await rexStatus(paths)).installed).toBe(true);
 
     await removeRex(paths, false);
 
-    expect(readFileSync(init, "utf8")).toBe(`${mine}\n`);
+    expect(readFileSync(init, "utf8")).toBe(mine);
     expect((await rexStatus(paths)).pack.state).toBe("missing");
   });
 
@@ -52,6 +55,31 @@ describe("beachbar integrations add rex", () => {
     await addRex(paths, { force: true, dryRun: false });
 
     expect(readFileSync(paths.pack, "utf8")).toBe(installedPack);
+  });
+
+  test("restores the init and pack when Rex rejects the install", async () => {
+    const paths = rexPaths({ REX_CONFIG: join(scratch(), "init.lua") }, undefined);
+    const init = "-- my Rex configuration\n";
+    const pack = "-- my previous pack\n";
+
+    writeFileSync(paths.init, init);
+    writeFileSync(paths.pack, pack);
+
+    const validationError = new Error("invalid Rex config");
+
+    const install = addRex(paths, {
+      force: true,
+      dryRun: false,
+      validate: async (path) => {
+        expect(readFileSync(path, "utf8")).toContain('require("beachbar")');
+        expect(readFileSync(paths.pack, "utf8")).toBe(installedPack);
+        throw validationError;
+      },
+    });
+
+    await expect(install).rejects.toBe(validationError);
+    expect(readFileSync(paths.init, "utf8")).toBe(init);
+    expect(readFileSync(paths.pack, "utf8")).toBe(pack);
   });
 });
 

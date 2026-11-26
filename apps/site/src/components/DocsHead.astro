@@ -1,0 +1,10 @@
+---
+import DefaultHead from "@astrojs/starlight/components/Head.astro";
+import { docsMarkdownPath } from "../lib/markdown-path";
+
+const markdown = docsMarkdownPath(Astro.url.pathname);
+---
+
+<DefaultHead />
+{markdown && <link rel="alternate" type="text/markdown" href={markdown} />}
+{markdown && <link rel="describedby" href="/llms.txt" />}

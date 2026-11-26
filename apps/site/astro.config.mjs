@@ -9,7 +9,14 @@ export default defineConfig({
   site: "https://beachbar.ai",
   output: "static",
   // The HTTP reference and the skill page render specs/ and skills/ from the repository root.
-  vite: { server: { fs: { allow: [fileURLToPath(new URL("../..", import.meta.url))] } } },
+  vite: {
+    server: { fs: { allow: [fileURLToPath(new URL("../..", import.meta.url))] } },
+    define: {
+      __BEACHBAR_CLI_ENTRY__: JSON.stringify(
+        fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url)),
+      ),
+    },
+  },
   integrations: [
     starlight({
       title: "beachbar",
@@ -36,6 +43,8 @@ export default defineConfig({
       customCss: ["./src/styles/tokens.css", "./src/styles/docs.css"],
       components: {
         Footer: "./src/components/DocsFooter.astro",
+        Head: "./src/components/DocsHead.astro",
+        PageSidebar: "./src/components/DocsPageSidebar.astro",
         SiteTitle: "./src/components/SiteTitle.astro",
       },
       sidebar: [

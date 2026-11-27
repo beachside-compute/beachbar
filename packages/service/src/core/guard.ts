@@ -45,16 +45,6 @@ export interface GuardNote {
   detail: GuardDetail;
 }
 
-/** The board refused a guarded command. `events` holds the guard event it logged instead. */
-export class GuardRejection extends BoardError {
-  readonly events: number[];
-
-  constructor(error: BoardError, events: number[]) {
-    super(error.code, error.reason, error.message, error.next);
-    this.events = events;
-  }
-}
-
 export type GuardDecision =
   | { action: "allow"; note: GuardNote | null }
   | { action: "reject"; note: GuardNote; error: BoardError };
@@ -102,12 +92,15 @@ export function decide(guard: GuardSettings, op: GuardedOp, verdict: GuardVerdic
   if (verdict.error === null) return { action: "allow", note: null };
 
   if (guard.onError === "allow") {
-    return { action: "allow", note: { type: "guard.unavailable", detail } };
+    return {
+      action: "allow",
+      note: { type: "guard.unavailable", detail: { ...detail, outcome: "allowed" } },
+    };
   }
 
   return {
     action: "reject",
-    note: { type: "guard.unavailable", detail },
+    note: { type: "guard.unavailable", detail: { ...detail, outcome: "blocked" } },
     error: new BoardError(
       "UNAVAILABLE",
       "guard_unavailable",

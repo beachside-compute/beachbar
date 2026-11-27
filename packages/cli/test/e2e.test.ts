@@ -7,6 +7,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
 
+import type { BoardEvent } from "@beachside-internal/beachbar-protocol";
+
+import type { BoardClient } from "../src/client";
 import type { Environment } from "../src/config";
 import { boardFromEnv, openSavedBoard } from "../src/lib";
 import { run } from "../src/run";
@@ -37,6 +40,47 @@ async function cli(argv: string[], env: Environment, stdin = ""): Promise<Captur
   });
 
   return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+function liveEvents(client: BoardClient, marker: string, taskRefusals: boolean) {
+  const events: BoardEvent[] = [];
+
+  const subscription = client.subscription({
+    mode: "all",
+    thread: null,
+    once: false,
+    peek: true,
+    timeoutMs: 10_000,
+    taskRefusals,
+  });
+
+  let ready: () => void = () => {};
+
+  const connected = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+
+  const finished = subscription.run(10_000, (frame) => {
+    ready();
+
+    if (frame.type !== "events") return false;
+
+    events.push(...frame.events);
+
+    return frame.events.some((event) => event.message?.body === marker);
+  });
+
+  return {
+    connected: Promise.race([
+      connected,
+      finished.then(() => {
+        throw new Error("The live subscription closed before it was ready.");
+      }),
+    ]),
+    finished,
+    events,
+    close: () => subscription.close(),
+  };
 }
 
 const Minted = z.object({ data: z.object({ url: z.string(), token: z.string() }) });
@@ -319,6 +363,76 @@ describe("beachbar against a local Worker", () => {
       expect(roots?.map(({ root }) => root.body)).toContain("Starting a separate DM in Watch.");
     } finally {
       controller.stop();
+    }
+  }, 30_000);
+
+  test("live guard and refused-take events respect viewer roles and stream opt-in", async () => {
+    const owner = openSavedBoard(ownerEnv).client;
+    const agent = boardFromEnv(agentEnv);
+
+    if (agent === null) throw new Error("Expected the test worker token.");
+
+    const { message } = await owner.addTask(
+      "general",
+      "Keep this task held for the live test.",
+      null,
+    );
+
+    const taskId = message.id;
+
+    await owner.take(taskId, null);
+    expect((await cli(["board", "guard", "enforce", "--checks", "secret"], ownerEnv)).code).toBe(0);
+
+    const marker = "End of the Watch activity privacy test.";
+    const current = liveEvents(owner, marker, true);
+    const legacy = liveEvents(owner, marker, false);
+    const workerEvents = liveEvents(agent, marker, true);
+    const streams = [current, legacy, workerEvents];
+
+    try {
+      await Promise.all(streams.map((stream) => stream.connected));
+      await expect(agent.take(taskId, null)).rejects.toMatchObject({ reason: "task_taken" });
+      await expect(
+        agent.post({
+          channel: "general",
+          replyTo: null,
+          kind: "note",
+          body: `deploy key ${["AKIA", "IOSFODNN7", "EXAMPLE"].join("")}`,
+        }),
+      ).rejects.toMatchObject({ reason: "guard_blocked" });
+      await owner.post({ channel: "general", replyTo: null, kind: "note", body: marker });
+
+      expect(await Promise.all(streams.map((stream) => stream.finished))).toEqual([
+        true,
+        true,
+        true,
+      ]);
+      expect(current.events).toContainEqual(
+        expect.objectContaining({
+          type: "task.take_refused",
+          channel: "general",
+          actor: "worker-1",
+          task: expect.objectContaining({ id: taskId }),
+        }),
+      );
+      expect(current.events).toContainEqual(
+        expect.objectContaining({
+          type: "guard.blocked",
+          channel: "general",
+          actor: "worker-1",
+          message: null,
+          task: null,
+        }),
+      );
+      expect(legacy.events.map((event) => event.type)).not.toContain("task.take_refused");
+      expect(legacy.events.map((event) => event.type)).toContain("guard.blocked");
+      expect(workerEvents.events.map((event) => event.type)).not.toContain("task.take_refused");
+      expect(workerEvents.events.map((event) => event.type)).not.toContain("guard.blocked");
+      expect((await owner.thread(taskId)).task?.holder).toBe((await owner.status()).me.name);
+    } finally {
+      for (const stream of streams) stream.close();
+
+      await cli(["board", "guard", "off"], ownerEnv);
     }
   }, 30_000);
 

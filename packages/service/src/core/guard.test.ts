@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   type BoardCommand,
   BoardError,
+  BoardExport,
   GuardDetail,
   type GuardSettings,
   Inbox,
@@ -22,9 +23,9 @@ import {
   matchesSecretPattern,
 } from "../content-guard";
 import { ManualClock, SqliteStore } from "../testing/sqlite-store";
-import { BoardCore, type Json } from "./board";
+import { BoardCore, type Caller, EventRejection, type Json, type Subscription } from "./board";
 import { hashSecret } from "./crypto";
-import { GuardRejection, type GuardVerdict } from "./guard";
+import type { GuardVerdict } from "./guard";
 
 const WEEK = 7 * 86_400;
 
@@ -103,6 +104,29 @@ function rejection(work: () => Json): BoardError {
   }
 
   throw new Error("expected a BoardError");
+}
+
+function eventRejection(work: () => Json): EventRejection {
+  const refused = rejection(work);
+
+  if (!(refused instanceof EventRejection)) throw refused;
+
+  return refused;
+}
+
+function subscription(
+  caller: Caller,
+  mode: Subscription["mode"],
+  thread: number | null = null,
+): Subscription {
+  return {
+    mode,
+    thread,
+    identity: caller.name,
+    role: caller.role,
+    tokenId: caller.tokenId,
+    advance: false,
+  };
 }
 
 describe("content guard on the board", () => {
@@ -291,19 +315,13 @@ describe("content guard on the board", () => {
 
     h.guard({ mode: "enforce" });
 
-    let blocked: BoardError | null = null;
+    const blocked = eventRejection(() => h.run(h.worker, h.post(AWS_KEY), leaky));
 
-    try {
-      h.run(h.worker, h.post(AWS_KEY), leaky);
-    } catch (cause) {
-      if (cause instanceof GuardRejection) blocked = cause;
-    }
-
-    expect(blocked?.code).toBe("FORBIDDEN");
-    expect(blocked?.reason).toBe("guard_blocked");
+    expect(blocked.code).toBe("FORBIDDEN");
+    expect(blocked.reason).toBe("guard_blocked");
     // The poster learns which check, never the score it could tune against.
-    expect(blocked?.message).toContain("secret");
-    expect(blocked?.message).not.toContain("0.97");
+    expect(blocked.message).toContain("secret");
+    expect(blocked.message).not.toContain("0.97");
 
     const threads = h.run(h.owner, { op: "read", channel: "general", thread: null, limit: 50 });
 
@@ -312,8 +330,177 @@ describe("content guard on the board", () => {
     const event = h.ownerInbox().events.find((entry) => entry.type === "guard.blocked");
 
     expect(event?.actor).toBe("worker-1");
+    expect(event?.channel).toBe("general");
     expect(event?.message).toBeNull();
     expect(event?.detail ?? "").not.toContain("AKIA");
+  });
+
+  test("blocked guard events carry validated destinations and stay private to the owner", () => {
+    const h = setup();
+    const owner = h.caller(h.owner);
+    const worker = h.caller(h.worker);
+
+    const lead = MintedToken.parse(
+      h.run(h.owner, { op: "token.mint", agent: "lead", role: "lead", ttlSeconds: WEEK }),
+    ).token;
+
+    const channel = "secret-design";
+
+    h.run(h.owner, {
+      op: "channel.create",
+      name: channel,
+      private: true,
+      members: ["worker-1", "lead"],
+    });
+
+    const root = PostResult.parse(
+      h.run(h.owner, {
+        op: "post",
+        channel,
+        replyTo: null,
+        kind: "note",
+        body: "root",
+        idempotencyKey: null,
+      }),
+    ).message.id;
+
+    const task = PostResult.parse(
+      h.run(h.owner, {
+        op: "task.add",
+        channel,
+        body: "task",
+        assignee: null,
+        idempotencyKey: null,
+      }),
+    ).message.id;
+
+    h.run(h.worker, { op: "task.take", id: task, channel: null });
+    h.guard({ mode: "enforce" });
+
+    const cases: [string, BoardCommand, string | null][] = [
+      [
+        h.worker,
+        { op: "post", channel, replyTo: null, kind: "note", body: AWS_KEY, idempotencyKey: null },
+        channel,
+      ],
+      [
+        h.worker,
+        {
+          op: "post",
+          channel: "ignored",
+          replyTo: root,
+          kind: "note",
+          body: AWS_KEY,
+          idempotencyKey: null,
+        },
+        channel,
+      ],
+      [
+        h.worker,
+        { op: "dm", to: "owner", body: AWS_KEY, idempotencyKey: null },
+        "dm:owner:worker-1",
+      ],
+      [
+        lead,
+        {
+          op: "task.add",
+          channel: "new-channel",
+          body: AWS_KEY,
+          assignee: null,
+          idempotencyKey: null,
+        },
+        "new-channel",
+      ],
+      [h.worker, { op: "task.done", id: task, note: AWS_KEY }, channel],
+      [h.worker, { op: "task.release", id: task, note: AWS_KEY }, channel],
+      [h.worker, { op: "status.set", text: AWS_KEY }, null],
+    ];
+
+    for (const [token, command, destination] of cases) {
+      const refused = eventRejection(() => h.run(token, command, leaky));
+
+      expect(refused.reason).toBe("guard_blocked");
+      expect(h.board.deliver(subscription(owner, "all"), refused.events)).toEqual([
+        expect.objectContaining({
+          type: "guard.blocked",
+          channel: destination,
+          message: null,
+          task: null,
+        }),
+      ]);
+
+      for (const caller of [worker, h.caller(lead)]) {
+        expect(h.board.deliver(subscription(caller, "all"), refused.events)).toEqual([]);
+        expect(h.board.deliver(subscription(caller, "inbox"), refused.events)).toEqual([]);
+        expect(h.board.deliver(subscription(caller, "thread", root), refused.events)).toEqual([]);
+      }
+    }
+
+    const blocked = h.ownerInbox().events.filter((event) => event.type === "guard.blocked");
+
+    expect(blocked).toHaveLength(cases.length);
+    expect(JSON.stringify(blocked)).not.toContain(AWS_KEY);
+
+    const exported = BoardExport.parse(h.run(h.owner, { op: "export" }));
+
+    expect(exported.channels.map(({ name }) => name)).toEqual(["general", channel]);
+    expect(exported.messages.map(({ body }) => body)).toEqual(["root", "task"]);
+    expect(exported.tasks).toEqual([
+      expect.objectContaining({ id: task, holder: "worker-1", state: "taken" }),
+    ]);
+    expect(rejection(() => h.run(lead, { op: "export" })).code).toBe("FORBIDDEN");
+  });
+
+  test("guard rejections cannot reveal a destination the caller no longer has access to", () => {
+    const h = setup();
+    const channel = "private-plan";
+
+    h.run(h.owner, { op: "channel.create", name: channel, private: true, members: ["worker-1"] });
+
+    const root = PostResult.parse(
+      h.run(h.owner, {
+        op: "post",
+        channel,
+        replyTo: null,
+        kind: "note",
+        body: "root",
+        idempotencyKey: null,
+      }),
+    ).message.id;
+
+    const reply: BoardCommand = {
+      op: "post",
+      channel: null,
+      replyTo: root,
+      kind: "note",
+      body: AWS_KEY,
+      idempotencyKey: null,
+    };
+
+    h.guard({ mode: "enforce" });
+    expect(h.board.guardFor(h.caller(h.worker), reply)?.text).toBe(AWS_KEY);
+    h.run(h.owner, { op: "channel.revoke", name: channel, agent: "worker-1" });
+
+    const before = h.board.head();
+    const checked = rejection(() => h.run(h.worker, reply, leaky));
+
+    const unknown = rejection(() =>
+      h.run(
+        h.worker,
+        {
+          op: "dm",
+          to: "unknown",
+          body: AWS_KEY,
+          idempotencyKey: null,
+        },
+        leaky,
+      ),
+    );
+
+    expect(checked.reason).toBe("message_not_found");
+    expect(unknown.reason).toBe("unknown_agent");
+    expect(h.board.head()).toBe(before);
+    expect(h.ownerInbox().events.some(({ type }) => type === "guard.blocked")).toBe(false);
   });
 
   test("enforce blocks direct messages and new tasks too", () => {
@@ -358,7 +545,10 @@ describe("content guard on the board", () => {
 
     const logged = h.ownerInbox().events.find((event) => event.type === "guard.unavailable");
 
-    expect(GuardDetail.parse(JSON.parse(logged?.detail ?? "null")).error).toContain("529");
+    const allowed = GuardDetail.parse(JSON.parse(logged?.detail ?? "null"));
+
+    expect(allowed.error).toContain("529");
+    expect(allowed.outcome).toBe("allowed");
 
     h.guard({ onError: "block" });
 
@@ -366,6 +556,13 @@ describe("content guard on the board", () => {
 
     expect(refused.code).toBe("UNAVAILABLE");
     expect(refused.reason).toBe("guard_unavailable");
+
+    const blocked = h
+      .ownerInbox()
+      .events.find((event) => event.type === "guard.unavailable" && event.message === null);
+
+    expect(blocked?.channel).toBe("general");
+    expect(GuardDetail.parse(JSON.parse(blocked?.detail ?? "null")).outcome).toBe("blocked");
   });
 });
 

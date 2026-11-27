@@ -39,7 +39,6 @@ import {
   type GuardNote,
   type GuardRequest,
   type GuardedOp,
-  GuardRejection,
   type GuardVerdict,
   decide,
 } from "./guard";
@@ -74,6 +73,8 @@ export interface Subscription {
   thread: number | null;
   /** Whether delivery advances the reader's inbox cursor. */
   advance: boolean;
+  /** Whether a board-wide stream opted in to the task refusal event. */
+  taskRefusals?: boolean;
 }
 
 export interface BoardSummary {
@@ -97,6 +98,16 @@ export interface Outcome {
   data: Json;
   /** Sequence numbers of events this command appended, for fan-out. */
   events: number[];
+}
+
+/** A failed command with committed events for fan-out. Its public error is unchanged. */
+export class EventRejection extends BoardError {
+  readonly events: number[];
+
+  constructor(error: BoardError, events: number[]) {
+    super(error.code, error.reason, error.message, error.next);
+    this.events = events;
+  }
 }
 
 interface MessageRow {
@@ -124,6 +135,17 @@ interface TaskRow {
   brief: string;
   replies: number;
   holder_seen: number | null;
+}
+
+class HeldTaskConflict extends BoardError {
+  readonly task: TaskRow;
+
+  constructor(task: TaskRow) {
+    super("CONFLICT", "task_taken", `#${task.id} is held by ${task.holder ?? "someone"}.`, [
+      "beachbar task take --next",
+    ]);
+    this.task = task;
+  }
 }
 
 interface EventRow {
@@ -447,18 +469,23 @@ export class BoardCore {
     return this.existingIdempotent(caller, command.idempotencyKey) !== null;
   }
 
-  /** The refusals a guarded command would hit in dispatch, checked before its text leaves. */
-  private preflight(caller: Caller, command: BoardCommand): void {
+  /** Checks write access without mutating the destination and returns its channel, when any. */
+  private preflight(caller: Caller, command: BoardCommand): string | null {
     switch (command.op) {
-      case "post":
-        if (command.replyTo !== null) this.visibleMessage(caller, command.replyTo);
-        else this.requirePostable(caller, command.channel ?? DEFAULT_CHANNEL);
+      case "post": {
+        if (command.replyTo !== null) return this.visibleMessage(caller, command.replyTo).channel;
 
-        return;
+        const channel = command.channel ?? DEFAULT_CHANNEL;
+
+        this.requirePostable(caller, channel);
+
+        return channel;
+      }
+
       case "dm":
         this.requireRecipient(caller, command.to);
 
-        return;
+        return directChannel(caller.base, command.to);
       case "task.add": {
         const channel = command.channel ?? DEFAULT_CHANNEL;
 
@@ -467,16 +494,14 @@ export class BoardCore {
 
         if (command.assignee !== null) this.requireAssignable(command.assignee, channel);
 
-        return;
+        return channel;
       }
 
       case "task.done":
       case "task.release":
-        this.requireHolder(caller, command.id);
-
-        return;
+        return this.requireHolder(caller, command.id).channel;
       default:
-        return;
+        return null;
     }
   }
 
@@ -504,16 +529,42 @@ export class BoardCore {
 
     const note = this.judge(caller, command, verdict);
 
-    return this.store.transaction(() => {
+    const result = this.store.transaction(() => {
       const events: number[] = [];
-      const data = this.dispatch(caller, command, events);
 
-      if (note !== null) events.push(this.appendGuardNote(caller, note, data));
+      try {
+        const data = this.dispatch(caller, command, events);
 
-      if (events.length > 0 && events[events.length - 1] % 200 === 0) this.trim();
+        if (note !== null) events.push(this.appendGuardNote(caller, note, data));
 
-      return { data, events };
+        if (events.length > 0 && events[events.length - 1] % 200 === 0) this.trim();
+
+        return { data, events };
+      } catch (cause) {
+        if (!(cause instanceof HeldTaskConflict)) throw cause;
+
+        // The failed conditional update left the task unchanged. Commit only the refusal event.
+        const { task } = cause;
+
+        const seq = this.append(
+          "task.take_refused",
+          caller.name,
+          task.channel,
+          null,
+          task.id,
+          [],
+          task.holder ?? "someone",
+        );
+
+        if (seq % 200 === 0) this.trim();
+
+        return new EventRejection(cause, [seq]);
+      }
     });
+
+    if (result instanceof EventRejection) throw result;
+
+    return result;
   }
 
   /** Role and archive checks shared by execute and guardFor. Returns whether the op is a read. */
@@ -562,11 +613,14 @@ export class BoardCore {
 
     if (decision.action === "allow") return decision.note;
 
+    // A channel membership, recipient or task holder may have changed while the guard ran.
+    const channel = this.preflight(caller, command);
+
     const seq = this.store.transaction(() => {
       const appended = this.append(
         decision.note.type,
         caller.name,
-        null,
+        channel,
         null,
         null,
         ["guard:@owner"],
@@ -579,7 +633,7 @@ export class BoardCore {
       return appended;
     });
 
-    throw new GuardRejection(decision.error, [seq]);
+    throw new EventRejection(decision.error, [seq]);
   }
 
   private appendGuardNote(caller: Caller, note: GuardNote, data: Json): number {
@@ -1054,6 +1108,13 @@ export class BoardCore {
 
   private reasonFor(subscription: Subscription, caller: Caller, row: EventRow): string | null {
     if (
+      row.type === "task.take_refused" &&
+      (caller.role !== "owner" || subscription.mode !== "all" || !subscription.taskRefusals)
+    ) {
+      return null;
+    }
+
+    if (
       caller.role !== "owner" &&
       OWNER_EVENT_PREFIXES.some((prefix) => row.type.startsWith(prefix))
     ) {
@@ -1206,7 +1267,7 @@ export class BoardCore {
     const start = this.cursor(caller.name);
 
     const rows = this.store.all<EventRow>(
-      "SELECT * FROM events WHERE seq > ? ORDER BY seq LIMIT ?",
+      "SELECT * FROM events WHERE seq > ? AND type <> 'task.take_refused' ORDER BY seq LIMIT ?",
       start,
       SCAN_LIMIT,
     );
@@ -2045,12 +2106,7 @@ export class BoardCore {
           );
         }
 
-        throw new BoardError(
-          "CONFLICT",
-          "task_taken",
-          `#${id} is held by ${before.holder ?? "someone"}.`,
-          ["beachbar task take --next"],
-        );
+        throw new HeldTaskConflict(before);
       }
 
       return this.taken(caller, before, events);

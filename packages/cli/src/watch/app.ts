@@ -85,6 +85,7 @@ function toChunks(
         chunk(text + padding, {
           ...style,
           bg: backdrop.bg,
+          dim: span.dim ?? style.dim,
           reverse: style.reverse || backdrop.reverse,
           underline: span.underline ?? style.underline,
         }),

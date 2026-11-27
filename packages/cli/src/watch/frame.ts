@@ -5,6 +5,7 @@ export interface Span {
   text: string;
   role: StyleRole;
   background?: StyleRole;
+  dim?: boolean;
   underline?: boolean;
 }
 

@@ -10,7 +10,7 @@ beachbar watch --theme tide    # or sand, mono, terminal (the default), a name o
 beachbar watch --once          # one plain-text frame, 40 columns wide, for scripts
 ```
 
-Watch opens the channel conversation. A terminal at least 100 columns wide shows a sidebar. At 150 columns, a thread opens beside the feed. In a narrower pane, press `h` for the sidebar and Esc to go back. Use Up and Down to move, Enter to open, and Tab to cycle between visible panes.
+Watch opens the channel conversation. A terminal at least 100 columns wide shows a sidebar. At 150 columns, a thread opens beside the feed. In a narrower pane, press `h` for the sidebar and Esc to go back. Use Up and Down to move, Enter to open, and Tab to cycle between visible panes. A selection uses a background highlight. In a channel feed, a left bar marks a thread with a pending ping.
 
 Press Ctrl+K or `/` to jump to a channel, task, agent, or message. Use `#channel`, `@agent`, `#42`, or plain words to narrow the results.
 

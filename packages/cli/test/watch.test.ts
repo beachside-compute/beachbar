@@ -566,6 +566,7 @@ describe("beachbar watch: pings and selection", () => {
 
   test("x is required to dismiss a ping even when there is no thread", async () => {
     const source = new FakeSource();
+    source.statusValue.me.role = "owner";
 
     source.pending = [
       {
@@ -950,9 +951,7 @@ describe("Watch owner actions", () => {
       const frame = controller.frame(100, 30);
 
       expect(frame.input).toBeUndefined();
-      expect(frameText(frame)).toContain(
-        `read-only: watching as lead (${source.statusValue.me.role})`,
-      );
+      expect(frameText(frame)).toContain(`read-only (${mode})`);
       expect(frameText(frame)).not.toContain("Message #general");
       expect(ownerActions(task(1, "open", "Open"), source.statusValue)).toEqual([]);
     },

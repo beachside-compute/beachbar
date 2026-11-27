@@ -11,7 +11,7 @@ import {
 } from "../src/watch/content";
 import { cells } from "../src/watch/cells";
 import { type Line, fit } from "../src/watch/frame";
-import { type Snapshot, initialState } from "../src/watch/model";
+import { type Snapshot, addActivity, initialState } from "../src/watch/model";
 
 const NOW = new Date(2026, 10, 27, 14, 32).getTime();
 
@@ -127,13 +127,14 @@ describe("Watch conversation panes", () => {
 
     const second = message(4, "syn", "Rate limit `api/checkout`.\nDone when: bun test", "owner");
     const third = message(7, "worker-1/reviewer", "@syn. Reviewed the refill logic.");
+    const fourth = { ...message(8, "worker-2", "Follow-up"), createdAt: third.createdAt + 1 };
     const taken = task(4, "taken", "worker-1");
 
     board.pending = [{ ...event(1, "message.posted", "mention"), message: third }];
     state.snapshot = board;
     state.channel = {
       name: "general",
-      selected: 7,
+      selected: 8,
       scroll: 0,
       newCount: 0,
       error: null,
@@ -141,6 +142,7 @@ describe("Watch conversation panes", () => {
         { root: third, task: null, replies: 0, lastAt: NOW },
         { root: second, task: taken, replies: 2, lastAt: NOW - 2 * MINUTE },
         { root: first, task: null, replies: 0, lastAt: first.createdAt },
+        { root: fourth, task: null, replies: 0, lastAt: NOW },
       ],
     };
 
@@ -150,7 +152,7 @@ describe("Watch conversation panes", () => {
 
     expect(text).toContain("Yesterday");
     expect(text).toContain("Today");
-    expect(text).toContain("3 threads · 1 task");
+    expect(pane.header).toEqual([]);
     expect(text).toContain("state=taken");
     expect(text).toContain("holder=worker-1");
     expect(text).toContain("done when  bun test");
@@ -163,7 +165,26 @@ describe("Watch conversation panes", () => {
     expect(spans).toContainEqual({ text: "api/checkout", role: "code" });
     expect(spans).toContainEqual({ text: "@syn", role: "mention" });
     expect(spans).toContainEqual({ text: "2 replies", role: "heading", underline: true });
-    expect(pane.lines[pane.anchors.get("thread:7") ?? -1]?.bar).toBe("mention");
+
+    for (const [width, narrow] of [
+      [46, true],
+      [120, false],
+    ] as const) {
+      const feed = feedContent(state, NOW, width, narrow);
+      const pending = feed.anchors.get("thread:7") ?? -1;
+      const selected = feed.anchors.get("thread:8") ?? -1;
+
+      expect(feed.lines[pending]?.bar).toBe("mention");
+      expect(feed.lines[pending]?.selected).toBe(false);
+      expect(feed.lines[selected]?.bar).toBeUndefined();
+      expect(feed.lines[selected]?.selected).toBe(true);
+      expect(feed.lines[selected - 1]?.spans.map(({ text }) => text).join("")).toBe("");
+    }
+
+    const wide = feedContent(state, NOW, 120, false);
+    expect(wide.header).toHaveLength(1);
+    expect(paneText(wide, 120)).toContain("4 threads · 1 task");
+    expect(wide.lines[0]?.spans.map(({ text }) => text).join("")).toContain("Yesterday");
   });
 
   test("thread replies can be selected and archived boards omit write hints", () => {
@@ -181,14 +202,17 @@ describe("Watch conversation panes", () => {
       const pane = threadContent(state, NOW, width, width < 100);
       const text = paneText(pane, width);
 
-      expect(pane.lines[pane.anchors.get("message:2") ?? -1]?.bar).toBe("mention");
+      const selected = pane.lines[pane.anchors.get("message:2") ?? -1];
+
+      expect(selected?.selected).toBe(true);
+      expect(selected?.bar).toBeUndefined();
 
       for (const row of text.split("\n")) {
         expect(cells(row)).toBeLessThanOrEqual(width);
       }
     }
 
-    expect(paneText(threadContent(state, NOW, 56, false), 56)).toContain("d delete");
+    expect(paneText(threadContent(state, NOW, 56, false), 56)).toContain("\n as owner: d delete");
     board.status.board.archived = true;
     expect(paneText(threadContent(state, NOW, 56, false), 56)).not.toContain("d delete");
   });
@@ -196,8 +220,18 @@ describe("Watch conversation panes", () => {
   test("the feed shows live channel activity in timestamp order without guard scores", () => {
     const state = initialState(false);
     const root = message(2, "worker-1", "Initial note");
-    const took = { ...event(2, "task.taken", "all"), ts: root.createdAt + 1 };
-    const flagged = { ...event(3, "guard.flagged", "guard"), ts: root.createdAt + 2 };
+    const held = task(2, "taken", "worker-1");
+    const took = { ...event(2, "task.taken", "all"), ts: root.createdAt + 1, task: held };
+
+    const refused = {
+      ...event(3, "task.take_refused", "all"),
+      ts: root.createdAt + 2,
+      actor: "syn",
+      task: { ...held, holder: "current-holder" },
+      detail: "worker-1",
+    };
+
+    const flagged = { ...event(4, "guard.flagged", "guard"), ts: root.createdAt + 3 };
 
     const detail: GuardDetail = {
       op: "post",
@@ -216,48 +250,78 @@ describe("Watch conversation panes", () => {
       error: null,
       threads: [{ root, task: null, replies: 0, lastAt: NOW }],
     };
-    state.activity = [
-      {
-        key: "activity:e3",
-        at: flagged.ts,
-        target: 2,
-        text: "",
-        channel: "general",
-        event: { ...flagged, detail: JSON.stringify(detail) },
-      },
-      {
-        key: "activity:e2",
-        at: took.ts,
-        target: 2,
-        text: "worker-1 took #2",
-        channel: "general",
-        event: took,
-      },
-      {
-        key: "activity:refused:1",
-        at: took.ts,
-        target: 2,
-        text: "syn tried #2 → held by worker-1",
-        channel: "general",
-      },
-      {
-        key: "activity:e1",
-        at: took.ts,
-        target: 2,
-        text: "Wrong channel",
-        channel: "website",
-        event: took,
-      },
-    ];
+    state.activity = addActivity(
+      addActivity([], [took, refused, { ...flagged, detail: JSON.stringify(detail) }]),
+      [{ ...took, seq: 5, channel: "website", actor: "worker-2" }, refused],
+    );
 
     const text = paneText(feedContent(state, NOW, 100, false), 100);
 
-    expect(text).toContain("syn tried #2 → held by worker-1");
+    expect(text.match(/syn tried #2 → held by worker-1/g)).toHaveLength(1);
     expect(text.indexOf("Initial note")).toBeLessThan(text.indexOf("worker-1 took #2"));
     expect(text.indexOf("worker-1 took #2")).toBeLessThan(text.indexOf("guard flagged"));
     expect(text).toContain("worker-1 · secret");
     expect(text).not.toContain("0.95");
-    expect(text).not.toContain("Wrong channel");
+    expect(text).not.toContain("worker-2 took");
+  });
+
+  test("only the owner sees scoped guard rejections and take refusals", () => {
+    const board = snapshot();
+    const state = initialState(false);
+    state.snapshot = board;
+    state.channel = {
+      name: "general",
+      selected: null,
+      scroll: 0,
+      newCount: 0,
+      error: null,
+      threads: [],
+    };
+
+    const detail: GuardDetail = {
+      op: "post",
+      mode: "enforce",
+      findings: [{ check: "secret", score: 0.95, source: "test" }],
+      model: null,
+      error: null,
+    };
+
+    const blocked = { ...event(3, "guard.blocked", "all"), detail: JSON.stringify(detail) };
+
+    const unavailable = {
+      ...event(4, "guard.unavailable", "all"),
+      actor: "worker-2",
+      detail: JSON.stringify({ ...detail, findings: [], outcome: "blocked" }),
+    };
+
+    const unscoped = { ...blocked, seq: 5, channel: null, actor: "quiet-worker" };
+
+    const refused = {
+      ...event(6, "task.take_refused", "all"),
+      task: task(2, "taken", "worker-3"),
+      detail: "worker-3",
+    };
+
+    board.pending = [blocked, unavailable, unscoped];
+    state.activity = addActivity([], [blocked, refused]);
+
+    const feed = () => paneText(feedContent(state, NOW, 110, false), 110);
+    const pings = () => paneText(pingContent(state, NOW, 110, false), 110);
+
+    expect(
+      feed().match(/guard blocked a post by worker-1 · secret · nothing stored/g),
+    ).toHaveLength(1);
+    expect(feed()).toContain("guard unchecked a post by worker-2");
+    expect(feed()).toContain("worker-1 tried #2 → held by worker-3");
+    expect(feed()).not.toContain("0.95");
+    expect(feed()).not.toContain("quiet-worker");
+    expect(pings()).toContain("! guard blocked · secret 0.95");
+    expect(pings()).toContain("#general · Nothing was stored.");
+    expect(pings()).toContain("refused it (onError=block)");
+
+    board.status.me.role = "worker";
+    expect(feed()).toContain("This is the very beginning of #general.");
+    expect(pings()).toContain("Nothing needs you.");
   });
 
   test("all ping reasons show the actual message, task update, or guard outcome", () => {
@@ -310,14 +374,64 @@ describe("Watch conversation panes", () => {
     expect(text).toContain("# #4 done  task update");
     expect(text).toContain("→ docs/setup.md");
     expect(text).toContain("~ #5 is stale");
-    expect(text).toContain("! guard blocked a post by worker-1");
+    expect(text).toContain("! guard blocked · secret 0.95 · worker-1");
     expect(text).toContain("secret 0.95");
     expect(text).toContain("Nothing was stored.");
-    expect(text).toContain("! guard flagged worker-1's post");
-    expect(text).toContain("Report mode: it was posted.");
-    expect(text).toContain("! guard unchecked worker-1's post");
+    expect(text).toContain("! guard flagged · secret 0.95 · worker-1");
+    expect(text).toContain("#general · Report mode: it was posted.");
+    expect(text).toContain("! guard unchecked · worker-1");
     expect(text).toContain("refused it (onError=block)");
     expect(text).toContain("more waiting: read them with beachbar inbox");
+
+    for (const [width, narrow] of [
+      [46, true],
+      [100, false],
+    ] as const) {
+      const pane = pingContent(state, NOW, width, narrow);
+      const positions = [...pane.anchors.values()];
+
+      expect(pane.lines[positions[0] ?? -1]?.selected).toBe(true);
+      expect(pane.lines[positions[0] ?? -1]?.bar).toBeUndefined();
+
+      for (const index of positions.slice(1)) {
+        expect(pane.lines[index - 1]?.spans.map(({ text }) => text).join("")).toBe("");
+      }
+    }
+  });
+
+  test("task chips use short identities, cell limits and one space, with a separate result", () => {
+    const state = initialState(false);
+    state.snapshot = snapshot();
+
+    const held = {
+      ...task(1, "taken", "worker-1/reviewer"),
+      assignee: `worker-2/${"界".repeat(20)}`,
+    };
+
+    const done = { ...task(2, "done"), note: "docs/setup.md" };
+    const root = message(1, "worker-1", held.brief);
+    const finished = { ...message(2, "worker-2", done.brief), createdAt: root.createdAt + 1 };
+    state.channel = {
+      name: "general",
+      selected: null,
+      scroll: 0,
+      newCount: 0,
+      error: null,
+      threads: [
+        { root, task: held, replies: 0, lastAt: NOW },
+        { root: finished, task: done, replies: 1, lastAt: NOW },
+      ],
+    };
+
+    const pane = feedContent(state, NOW, 120, false);
+    const chips = pane.lines.flatMap((entry) => entry.spans.filter(({ role }) => role === "chip"));
+    const text = paneText(pane, 120);
+
+    expect(chips.map(({ text }) => text)).toContain("holder=reviewer");
+    expect(chips.every(({ text }) => cells(text) <= 24)).toBe(true);
+    expect(text).toContain("state=taken holder=reviewer for=界");
+    expect(text).toContain("result  docs/setup.md");
+    expect(chips.map(({ text }) => text)).not.toContain("result");
   });
 
   test("assigned and stale tasks appear first with a rendered Needs you group", () => {

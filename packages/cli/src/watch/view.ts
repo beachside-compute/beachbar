@@ -3,9 +3,18 @@ import { age, channelLabel, isDirectChannel } from "@beachside-internal/beachbar
 import { cells, clip, flat, safeText, take } from "./cells";
 import { renderCompact, SIGNED_OUT, windowStart } from "./compact";
 import { feedContent, pingContent, taskContent, threadContent, type PaneContent } from "./content";
-import { blank, fit, line, span, type Line, type Span } from "./frame";
+import { author } from "./content-format";
+import { blank, fit, line, span, wrap, type Line, type Span } from "./frame";
 import { draftKey, writable, type Form } from "./management";
-import { directRecipient, pingLabel, pings, sidebarRows, type WatchState } from "./model";
+import {
+  directRecipient,
+  pingLabel,
+  pings,
+  sidebarRows,
+  staleByTime,
+  type JumpResult,
+  type WatchState,
+} from "./model";
 import { PING_DISPLAY } from "./stacked";
 import type { StyleRole } from "./theme";
 
@@ -51,7 +60,7 @@ function sized(entry: Line, width: number, background?: StyleRole): Span[] {
   const source = fit({ ...entry, spans: [...marker, ...entry.spans] }, width);
   const used = source.spans.reduce((sum, part) => sum + cells(part.text), 0);
   const parts = [...source.spans, span(" ".repeat(width - used))];
-  const tone = entry.selected || bar !== undefined ? "selected" : background;
+  const tone = entry.selected ? "selected" : background;
 
   return parts.map((part) =>
     part.background !== undefined || tone === undefined ? part : { ...part, background: tone },
@@ -148,6 +157,8 @@ const CONNECTION: Record<
 
 function placeName(state: WatchState): string {
   switch (state.screen) {
+    case "sidebar":
+      return "Sidebar";
     case "pings":
       return "Pings";
     case "tasks":
@@ -169,19 +180,27 @@ function topBar(state: WatchState, now: number, width: number): Line {
   const snapshot = state.snapshot;
   const count = snapshot === null ? 0 : pings(snapshot, state.cleared, now).length;
   const connection = CONNECTION[state.connection];
+  const place = `  ${placeName(state)}${state.screen === "sidebar" ? "" : "▾"}`;
+  const archived = snapshot?.status.board.archived ? " archived " : "";
+  const board = snapshot?.status.board.name ?? "beachbar";
+
+  const right = [
+    ...(snapshot !== null && (count > 0 || snapshot.more)
+      ? [span(` ${pingLabel(snapshot, count)} pings `, "badge"), span(" ")]
+      : []),
+    span(connection.dot, connection.role),
+  ];
+
+  const room = width - cells(place + archived) - cells(right.map(({ text }) => text).join("")) - 1;
+  const title = state.screen === "sidebar" ? clip(board, Math.max(0, room)) : board;
 
   return splitLine(
     [
-      span(snapshot?.status.board.name ?? "beachbar", "heading"),
-      span(`  ${placeName(state)}▾`, "accent"),
-      ...(snapshot?.status.board.archived ? [span(" archived ", "chip")] : []),
+      span(title, "heading"),
+      span(place, "accent"),
+      ...(archived === "" ? [] : [span(archived, "chip")]),
     ],
-    [
-      ...(snapshot !== null && (count > 0 || snapshot.more)
-        ? [span(` ${pingLabel(snapshot, count)} pings `, "badge"), span(" ")]
-        : []),
-      span(connection.dot, connection.role),
-    ],
+    right,
     width,
   );
 }
@@ -201,18 +220,28 @@ function statusBar(
     return line(span(cells(SIGNED_OUT[0]) <= width ? SIGNED_OUT[0] : SIGNED_OUT[1], "error"));
   }
 
+  const readOnly = status !== undefined && !writable(status);
   const expiry = status?.me.tokenExpiresAt ?? null;
 
   const left = [
     span(wide ? `${connection.dot} ${connection.label}` : connection.dot, connection.role),
-    span(
-      status === undefined
-        ? ""
-        : wide
-          ? `   ${status.me.name} (${status.me.role}) on ${status.board.name}`
-          : ` ${status.me.name}`,
-      "muted",
-    ),
+    ...(status === undefined
+      ? []
+      : readOnly
+        ? [
+            span(
+              `${wide ? "   " : " "}read-only (${status.board.archived ? "archived" : status.me.role})`,
+              "warn",
+            ),
+          ]
+        : [
+            span(
+              wide
+                ? `   ${status.me.name} (${status.me.role}) on ${status.board.name}`
+                : ` ${status.me.name}`,
+              "muted",
+            ),
+          ]),
     ...(expiry !== null && expiry - now < 86_400_000
       ? [span(expiry <= now ? " · token expired" : ` · token ends in ${age(now, expiry)}`, "warn")]
       : []),
@@ -221,45 +250,35 @@ function statusBar(
   const feedback = state.actionError ?? state.error;
   const notice = state.confirmation?.label ?? state.notice;
 
-  const readOnly =
-    status !== undefined && !writable(status)
-      ? `read-only: watching as ${status.me.name} (${status.me.role})${status.board.archived ? " · archived" : " · use --board <name> to watch as yourself"}`
-      : null;
-
-  const special = feedback ?? notice ?? readOnly;
+  const special = feedback ?? notice;
 
   if (special !== null) {
     return line(
       span(`${connection.dot} `, connection.role),
       span(
         special,
-        feedback !== null
-          ? "error"
-          : state.confirmation !== null || readOnly !== null
-            ? "warn"
-            : "positive",
+        feedback !== null ? "error" : state.confirmation !== null ? "warn" : "positive",
       ),
     );
   }
 
+  if (height < 24 || state.jump !== null) return line(...left);
+
   const count = state.channel?.newCount ?? 0;
-  const input = state.action?.kind === "input";
 
   const hints =
-    state.jump !== null
-      ? ["↑↓ move", "tab group", "⏎ open", "esc"]
-      : input
-        ? ["⏎ send", "⇧⏎ newline", "esc cancel"]
-        : [
-            ...(count > 0 ? [`↓ ${count} new`] : []),
-            "↑↓ move",
-            "⏎ open",
-            ...(wide ? ["tab focus"] : ["h sidebar"]),
-            "p Pings",
-            "T Tasks",
-            ...(status !== undefined && writable(status) ? ["r reply", "n message", "m task"] : []),
-            "^K jump",
-          ];
+    state.action?.kind === "input"
+      ? ["⏎ send", "⇧⏎ newline", "esc cancel"]
+      : [
+          ...(count > 0 ? [`↓ ${count} new`] : []),
+          "↑↓ move",
+          "⏎ open",
+          ...(wide ? ["tab focus"] : state.screen === "sidebar" ? [] : ["h sidebar"]),
+          "p Pings",
+          "T Tasks",
+          ...(status !== undefined && !readOnly ? ["r reply", "n message", "m task"] : []),
+          "^K jump",
+        ];
 
   const available = Math.max(0, width - left.reduce((sum, part) => sum + cells(part.text), 0) - 1);
   const visible: string[] = [];
@@ -268,7 +287,7 @@ function statusBar(
     if (cells([...visible, hint, "?"].join(" · ")) <= available) visible.push(hint);
   }
 
-  return height < 24 || available === 0
+  return available === 0
     ? line(...left)
     : splitLine(left, [span([...visible, "?"].join(" · "), "muted")], width);
 }
@@ -279,6 +298,7 @@ function sidebar(
   width: number,
   height: number,
   filter?: "agents" | "channels",
+  back = false,
 ): Pane {
   const status = state.snapshot?.status;
   const all = sidebarRows(state);
@@ -303,7 +323,12 @@ function sidebar(
         : (status?.board.name ?? "beachbar");
 
   const heading = [
-    line(span(title, "heading"), ...(status?.board.archived ? [span(" archived ", "chip")] : [])),
+    back
+      ? line(span("← esc", "muted"))
+      : line(
+          span(title, "heading"),
+          ...(status?.board.archived ? [span(" archived ", "chip")] : []),
+        ),
     ...(filter === undefined && status !== undefined
       ? [
           line(
@@ -600,21 +625,80 @@ const HELP: readonly [string, string][] = [
   ["⇧⏎", "Insert a composer newline"],
 ];
 
-function highlighted(label: string, query: string): Span[] {
+function highlighted(label: string, query: string, role: StyleRole = "text"): Span[] {
   const text = flat(label);
   const needle = flat(query).replace(/^[#@]/, "").toLowerCase();
   const at = needle === "" ? -1 : text.toLowerCase().indexOf(needle);
 
-  if (at < 0) return [span(text)];
+  if (at < 0) return [span(text, role)];
 
   return [
-    span(text.slice(0, at)),
+    span(text.slice(0, at), role),
     { ...span(text.slice(at, at + needle.length), "heading"), underline: true },
-    span(text.slice(at + needle.length)),
+    span(text.slice(at + needle.length), role),
   ];
 }
 
-function popover(frame: Frame, state: WatchState, width: number, height: number): Frame {
+function jumpRow(
+  item: JumpResult,
+  state: WatchState,
+  query: string,
+  selected: boolean,
+  now: number,
+  width: number,
+): Line {
+  const { target } = item;
+  const snapshot = state.snapshot;
+  const lead = span(selected ? "› " : "  ", "accent");
+
+  if (target.kind === "agent") {
+    const label = author(target.name, snapshot?.status.me.name ?? "");
+
+    const name = label.flatMap((part, index) => [
+      ...(index === 0 ? [] : [span(" ")]),
+      ...highlighted(part.text, query, part.role),
+    ]);
+
+    return { ...line(lead, ...name), selected };
+  }
+
+  const label = highlighted(item.label, query);
+
+  if (target.kind !== "thread" || target.task === undefined)
+    return { ...line(lead, ...label), selected };
+
+  const task = target.task;
+  const stale = snapshot === null ? task.stale : staleByTime(task, snapshot, now);
+  const taskStatus = stale ? "stale" : task.state;
+
+  const tone = stale
+    ? "warn"
+    : ({ open: "ping", taken: "positive", done: "info" } as const)[task.state];
+
+  const keep = cells(`› ◆ #${task.id}`) + 4;
+  const room = Math.max(0, width - keep - cells(taskStatus));
+  const metadata = width - keep < cells(taskStatus) ? [] : [span(taskStatus, tone)];
+  const person = (task.holder ?? task.assignee)?.split("/").at(-1);
+  const relation = task.holder === null ? " · for " : " · ";
+  const personRoom = room - cells(relation);
+
+  if (metadata.length > 0 && person !== undefined && personRoom >= 2) {
+    metadata.push(span(relation + clip(person, personRoom), "muted"));
+  }
+
+  return {
+    ...splitLine([lead, span("◆ ", tone), ...label], metadata, width),
+    selected,
+  };
+}
+
+function popover(
+  frame: Frame,
+  state: WatchState,
+  now: number,
+  width: number,
+  height: number,
+): Frame {
   const jump = state.jump;
   const menu = state.action?.kind === "menu" ? state.action : null;
   const help = state.helpScroll;
@@ -626,6 +710,13 @@ function popover(frame: Frame, state: WatchState, width: number, height: number)
   delete result.input;
 
   if (width < 6 || height < 5) return result;
+
+  if (jump !== null) {
+    result.lines = frame.lines.map((entry) => ({
+      ...entry,
+      spans: entry.spans.map((part) => ({ ...part, dim: true })),
+    }));
+  }
 
   const size = Math.min(width, jump !== null ? 88 : 60);
   const left = Math.floor((width - size) / 2);
@@ -650,13 +741,7 @@ function popover(frame: Frame, state: WatchState, width: number, height: number)
       }
 
       if (index === jump.index) cursor = rows.length;
-      rows.push({
-        ...line(
-          span(index === jump.index ? "› " : "  ", "accent"),
-          ...highlighted(item.label, jump.query),
-        ),
-        selected: index === jump.index,
-      });
+      rows.push(jumpRow(item, state, jump.query, index === jump.index, now, inner));
     }
 
     if (rows.length === 0) rows.push(line(span("No matches", "muted")));
@@ -687,7 +772,18 @@ function popover(frame: Frame, state: WatchState, width: number, height: number)
     );
     cursor = menu.index;
   } else {
-    const writableHelp = writable(state.snapshot?.status);
+    const status = state.snapshot?.status;
+    const writableHelp = writable(status);
+
+    if (status !== undefined && status.me.role !== "owner") {
+      rows.push(
+        ...wrap("Use --board <name> to watch as yourself.", inner).map((text) =>
+          line(span(text, "warn")),
+        ),
+        blank(),
+      );
+    }
+
     rows.push(
       ...HELP.slice(0, writableHelp ? HELP.length : 12).map(([key, label]) =>
         line(span(key.padEnd(13), "accent"), span(label)),
@@ -714,7 +810,7 @@ function popover(frame: Frame, state: WatchState, width: number, height: number)
   ];
 
   overlay(
-    frame.lines,
+    result.lines,
     [boxEdge(size, title, false, "rule"), ...body, boxEdge(size, "", true, "rule")],
     top,
     left,
@@ -760,7 +856,6 @@ export function render(state: WatchState, now: number, wide: number, tall: numbe
 
   const blocked =
     state.helpScroll !== null ||
-    state.jump !== null ||
     state.assign !== null ||
     state.action?.kind === "menu" ||
     state.connection === "signed-out";
@@ -799,7 +894,14 @@ export function render(state: WatchState, now: number, wide: number, tall: numbe
   if (showingThread && thread !== undefined) {
     feed = thread;
   } else if (display === "sidebar" || display === "agents" || display === "channels") {
-    feed = sidebar(state, now, feedWidth, room, display === "sidebar" ? undefined : display);
+    feed = sidebar(
+      state,
+      now,
+      feedWidth,
+      room,
+      display === "sidebar" ? undefined : display,
+      display === "sidebar",
+    );
   } else if (display === "agent") {
     feed = agentPane(state, now, feedWidth, room);
   } else if (display === "pings" || display === "tasks") {
@@ -867,7 +969,7 @@ export function render(state: WatchState, now: number, wide: number, tall: numbe
     frame.input = { ...editor, top: editor.top + top, left: editor.left + editorOffset };
   }
 
-  return popover(frame, state, width, height);
+  return popover(frame, state, now, width, height);
 }
 
 /** Plain text of a frame, for tests and for `--once`. */

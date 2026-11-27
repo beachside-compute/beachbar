@@ -234,6 +234,7 @@ export async function watch(
           once: false,
           peek: true,
           timeoutMs: 0,
+          taskRefusals: true,
         });
 
         try {

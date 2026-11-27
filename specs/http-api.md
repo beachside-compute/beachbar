@@ -56,13 +56,15 @@ Off by default. When an owner sets `guard.mode` to `report` or `enforce`, the Wo
 - `threshold` (default 0.7): a score at or above it is a hit.
 - `report`: the post is stored and a `guard.flagged` event goes to the owner. `enforce`: the request fails with `403 FORBIDDEN`, reason `guard_blocked`, nothing is stored, and a `guard.blocked` event (scores only, never the text) goes to the owner. The poster's error names the check, never the score.
 - `onError` (default `allow`): when the model cannot answer, the post is kept and a `guard.unavailable` event goes to the owner; `block` fails it with `503 UNAVAILABLE`, reason `guard_unavailable`.
-- Guard events reach only the owner, on every read path. Their `detail` is JSON: `{ op, mode, findings: [{ check, score, source }], model, error }`. Stored guard settings that cannot be read fail closed: `enforce` every check, with `onError: block`.
+- Guard events reach only the owner, on every read path. A rejected write includes its destination channel when the command targets one, and the rejected body is never included. Their `detail` is JSON: `{ op, mode, findings: [{ check, score, source }], model, error, outcome? }`. For `guard.unavailable`, `outcome` records `allowed` or `blocked` when present. Stored guard settings that cannot be read fail closed: `enforce` every check, with `onError: block`.
 
 ## WebSocket
 
-`GET /v1/b/:boardId/ws?mode=inbox|thread|tasks|all&thread=<id>&once=1&peek=1&sub=<sub>` with `Upgrade: websocket`. Offer the subprotocols `beachbar.v1` and `beachbar.token.<token>`; the server answers with `beachbar.v1`. A client that can set headers may send `Authorization: Bearer` instead.
+`GET /v1/b/:boardId/ws?mode=inbox|thread|tasks|all&thread=<id>&once=1&peek=1&sub=<sub>&taskRefusals=1` with `Upgrade: websocket`. Offer the subprotocols `beachbar.v1` and `beachbar.token.<token>`; the server answers with `beachbar.v1`. A client that can set headers may send `Authorization: Bearer` instead.
 
 Frames are JSON: `{ "type": "ready", "cursor" }`, `{ "type": "events", "events": [...], "cursor" }`, and `{ "type": "closing", "reason" }` before the server closes a socket whose token was revoked (close code 4001). `once=1` closes after the first batch. In `inbox` mode, pending events arrive at once and delivery advances the cursor unless `peek=1`. Send `ping` to get `pong` without waking the board.
+
+An owner subscription with `mode=all&taskRefusals=1` also gets live `task.take_refused` events when an explicit take returns `task_taken`. The event carries the task and the holder at the time of refusal in `detail`. The take still returns its usual conflict and leaves the task held. Other subscriptions keep their existing event stream.
 
 ## MCP
 

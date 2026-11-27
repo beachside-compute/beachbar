@@ -159,8 +159,6 @@ export class WatchController {
 
   private searchRequest = 0;
 
-  private refusalCount = 0;
-
   private readonly writer: WatchWriter | undefined;
 
   private readonly now: () => number;
@@ -1002,25 +1000,7 @@ export class WatchController {
     if (writer === undefined) return Promise.resolve("none");
 
     return this.writeAction(async () => {
-      try {
-        await writer.take(task.id, null);
-      } catch (cause) {
-        if (cause instanceof BoardError && cause.reason === "task_taken") {
-          const who = this.state.snapshot?.status.me.name ?? "";
-          this.state.activity = [
-            {
-              key: `activity:refused:${++this.refusalCount}`,
-              at: this.now(),
-              target: task.id,
-              channel: task.channel,
-              text: `${who} tried #${task.id} → ${cause.message}`,
-            },
-            ...this.state.activity,
-          ].slice(0, 50);
-        }
-
-        throw cause;
-      }
+      await writer.take(task.id, null);
 
       return `Took #${task.id}`;
     });
@@ -1366,7 +1346,6 @@ export class WatchController {
       this.state.threadError = null;
       this.state.opening = null;
       this.state.threadIndex = this.threadIndex(thread, selected);
-      this.state.seenFeed.add(thread.root.id);
     } catch (cause) {
       if (refused(cause)) this.signOut(message(cause));
       else if (current()) {

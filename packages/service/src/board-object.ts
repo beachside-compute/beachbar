@@ -16,10 +16,11 @@ import {
   type AuthInput,
   BoardCore,
   type BoardSummary,
+  EventRejection,
   type Json,
   type Subscription,
 } from "./core/board";
-import { type GuardRequest, GuardRejection, GuardVerdict } from "./core/guard";
+import { type GuardRequest, GuardVerdict } from "./core/guard";
 import { systemClock } from "./core/store";
 import { DurableStore } from "./durable-store";
 import type { Env } from "./env";
@@ -59,6 +60,7 @@ const Attachment = z.object({
   tokenId: z.string(),
   thread: z.number().int().nullable(),
   advance: z.boolean(),
+  taskRefusals: z.boolean().optional(),
   once: z.boolean(),
 });
 
@@ -176,7 +178,7 @@ export class BoardObject extends DurableObject<Env> {
         reply = { guard: request };
       }
     } catch (cause) {
-      if (cause instanceof GuardRejection) this.fanOut(cause.events);
+      if (cause instanceof EventRejection) this.fanOut(cause.events);
 
       reply = failure(cause);
     }
@@ -225,6 +227,7 @@ export class BoardObject extends DurableObject<Env> {
         tokenId: caller.tokenId,
         thread: thread === null ? null : ThreadParam.parse(thread),
         advance: url.searchParams.get("peek") !== "1",
+        taskRefusals: url.searchParams.get("taskRefusals") === "1",
         once: url.searchParams.get("once") === "1",
       };
     } catch (cause) {

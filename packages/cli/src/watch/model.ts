@@ -162,8 +162,6 @@ export interface WatchState {
   snapshot: Snapshot | null;
   /** Pings the viewer dismissed in this watch. */
   cleared: Set<string>;
-  /** Feed threads the viewer opened during this watch. */
-  seenFeed: Set<number>;
   activity: Activity[];
   /** The selected board row, by key, so the cursor stays on it when rows come and go. */
   selected: string | null;
@@ -205,7 +203,6 @@ export function initialState(compact: boolean): WatchState {
     notice: null,
     snapshot: null,
     cleared: new Set(),
-    seenFeed: new Set(),
     activity: [],
     selected: null,
     selectedIndex: 0,
@@ -222,7 +219,15 @@ function threadOf(event: BoardEvent): number | null {
   return event.message?.root ?? event.message?.id ?? event.task?.id ?? null;
 }
 
+export function canShowWatchEvent(event: BoardEvent, role: Status["me"]["role"]): boolean {
+  return (
+    role === "owner" || (event.type !== "task.take_refused" && !event.type.startsWith("guard."))
+  );
+}
+
 function pingKind(event: BoardEvent): PingKind | null {
+  if (event.type === "task.take_refused") return null;
+
   if (event.type.startsWith("guard.")) return "guard";
 
   switch (event.reason) {
@@ -275,6 +280,8 @@ export function pings(
   const found: Ping[] = [];
 
   for (const event of snapshot.pending) {
+    if (!canShowWatchEvent(event, snapshot.status.me.role)) continue;
+
     const kind = pingKind(event);
     const key = `ping:e${event.seq}`;
 
@@ -429,13 +436,18 @@ export function sidebarRows(state: WatchState): SidebarRow[] {
     });
 
   const last = new Map<string, number>();
+  const role = snapshot.status.me.role;
 
   for (const entry of state.activity) {
+    if (entry.event !== undefined && !canShowWatchEvent(entry.event, role)) continue;
+
     if (entry.channel != null)
       last.set(entry.channel, Math.max(entry.at, last.get(entry.channel) ?? 0));
   }
 
   for (const entry of snapshot.pending) {
+    if (!canShowWatchEvent(entry, role)) continue;
+
     if (entry.channel !== null)
       last.set(entry.channel, Math.max(entry.ts, last.get(entry.channel) ?? 0));
   }
@@ -473,7 +485,7 @@ export function sidebarRows(state: WatchState): SidebarRow[] {
   ];
 }
 
-export function describe(event: BoardEvent): string {
+function describe(event: BoardEvent): string {
   const actor = flat(event.actor);
   const where = event.channel === null ? "" : ` ${flat(channelLabel(event.channel))}`;
   const id = event.task?.id ?? "?";
@@ -486,6 +498,8 @@ export function describe(event: BoardEvent): string {
       return `${actor} added #${id}: ${flat(event.task?.brief ?? "")}`;
     case "task.taken":
       return `${actor} took #${id}${detail === null ? "" : ` (${detail})`}`;
+    case "task.take_refused":
+      return `${actor} tried #${id} → held by ${detail || "someone"}`;
     case "task.done":
       return `${actor} finished #${id}: ${body(event.message)}`;
     case "task.released":
@@ -500,7 +514,11 @@ export function describe(event: BoardEvent): string {
       const verb =
         event.type === "guard.unavailable" ? "unchecked" : event.type.slice("guard.".length);
 
-      const checks = flat(guardFindings(event));
+      const checks = guardFindings(event)
+        .split(", ")
+        .map((finding) => finding.split(" ")[0])
+        .join(", ");
+
       const findings = checks === "" ? "" : ` · ${checks}`;
       const blocked = event.type === "guard.blocked" ? " · nothing stored" : "";
 
@@ -510,6 +528,20 @@ export function describe(event: BoardEvent): string {
     default:
       return `${flat(event.type)} by ${actor}`;
   }
+}
+
+export function activityFrom(event: BoardEvent): Activity {
+  return {
+    key: `activity:e${event.seq}`,
+    at: event.ts,
+    target: threadOf(event),
+    channel: event.channel,
+    event,
+    text: describe(event),
+    headline: event.type === "message.posted" ? body(event.message) : undefined,
+    context:
+      event.channel === null ? event.actor : `${event.actor} · ${channelLabel(event.channel)}`,
+  };
 }
 
 /** Seeds recent activity from the latest threads, before any live event arrives. */
@@ -533,24 +565,10 @@ export function addActivity(
 ): Activity[] {
   const fresh = events.flatMap((event) =>
     event.type.startsWith("token.") ||
-    (compact && event.type.startsWith("guard.")) ||
+    (compact && (event.type === "task.take_refused" || event.type.startsWith("guard."))) ||
     event.type === "board.settings"
       ? []
-      : [
-          {
-            key: `activity:e${event.seq}`,
-            at: event.ts,
-            target: threadOf(event),
-            channel: event.channel,
-            event,
-            text: describe(event),
-            headline: event.type === "message.posted" ? body(event.message) : undefined,
-            context:
-              event.channel === null
-                ? event.actor
-                : `${event.actor} · ${channelLabel(event.channel)}`,
-          },
-        ],
+      : [activityFrom(event)],
   );
 
   const known = new Set(fresh.map((entry) => entry.key));

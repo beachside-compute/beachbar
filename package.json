@@ -17,6 +17,7 @@
     "build": "bun run --cwd packages/cli build",
     "package:smoke": "bun run build && bun scripts/package-smoke.ts",
     "dev": "bun run --cwd packages/service dev",
+    "watch:dev": "bun --watch packages/cli/src/main.ts watch",
     "deploy": "bun run --cwd packages/service deploy",
     "changeset": "changeset",
     "version:packages": "changeset version",

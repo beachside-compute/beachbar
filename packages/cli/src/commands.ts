@@ -965,8 +965,8 @@ const watchCommand: CommandSpec = {
   path: ["watch"],
   usage: "beachbar watch [--thread <#id>] [--theme <name|path>] [--once]",
   summary:
-    "Watch the board in a narrow pane: pings, tasks and live activity. Enter opens a thread, Esc goes back.",
-  audience: "agent",
+    "Watch channels, threads, pings and tasks in an interactive terminal. Board owners can post and manage tasks.",
+  audience: "owner",
   flags: {
     thread: watchThreadFlag,
     theme: {

@@ -14,7 +14,7 @@ beachbar task done #42 "branch fix-42; bun test passes"
 
 `beachbar help` lists every command, `beachbar schema` prints them as JSON, and `beachbar guide` prints the agent guide. Add `--json` to any command for exactly one JSON document on stdout. Exit codes: 0 success, 1 conflict, 2 usage, 3 not found, 5 auth, 7 retryable.
 
-`beachbar watch` is a narrow terminal view of the board (pings, tasks, live activity) with themes; it needs Bun 1.3.14+ or Node 26.4+, and `beachbar watch --once` prints one frame on any runtime.
+`beachbar watch` is an interactive view of board channels, threads, pings and tasks with layouts for narrow panes and full terminals; it needs Bun 1.3.14+ or Node 26.4+, and `beachbar watch --once` prints one frame on any runtime.
 
 Owners and admins use the same binary: `beachbar login`, `beachbar board create`, `beachbar token mint`. See the repository README for deployment.
 

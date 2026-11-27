@@ -31,6 +31,11 @@ export const STYLE_ROLES = [
   "warn",
   "error",
   "selected",
+  "surface",
+  "badge",
+  "chip",
+  "code",
+  "mention",
 ] as const;
 
 export type StyleRole = (typeof STYLE_ROLES)[number];
@@ -41,6 +46,7 @@ const Style = z.object({
   bold: z.boolean().default(false),
   dim: z.boolean().default(false),
   reverse: z.boolean().default(false),
+  underline: z.boolean().optional(),
 });
 
 export type Style = z.infer<typeof Style>;
@@ -53,6 +59,7 @@ const StyleOverride = z
     bold: z.boolean().optional(),
     dim: z.boolean().optional(),
     reverse: z.boolean().optional(),
+    underline: z.boolean().optional(),
   })
   .strict();
 
@@ -76,10 +83,16 @@ const terminal: ThemeStyles = {
   warn: { fg: 3 },
   error: { fg: 1, bold: true },
   selected: { reverse: true },
+  surface: {},
+  badge: { fg: 3, reverse: true, bold: true },
+  chip: { reverse: true },
+  code: { reverse: true },
+  mention: { fg: 3, bold: true, reverse: true },
 };
 
 interface Palette {
   background: string;
+  surface?: string;
   text: string;
   muted: string;
   accent: string;
@@ -88,6 +101,7 @@ interface Palette {
   positive: string;
   info: string;
   error: string;
+  warn?: string;
   rule: string;
   selection: string;
 }
@@ -104,9 +118,14 @@ function colorTheme(palette: Palette): ThemeStyles {
     positive: ink(palette.positive, true),
     info: ink(palette.info, true),
     rule: ink(palette.rule),
-    warn: ink(palette.ping),
+    warn: ink(palette.warn ?? palette.ping),
     error: ink(palette.error, true),
     selected: { fg: palette.heading, bg: palette.selection },
+    surface: { fg: palette.text, bg: palette.surface ?? palette.background },
+    badge: { fg: palette.background, bg: palette.ping, bold: true },
+    chip: { fg: palette.text, bg: palette.selection },
+    code: { fg: palette.heading, bg: palette.selection },
+    mention: { fg: palette.ping, bg: palette.selection, bold: true },
   };
 }
 
@@ -125,7 +144,42 @@ const BUILT_IN = new Map<string, ThemeStyles>(
       warn: { bold: true },
       error: { bold: true },
       selected: { reverse: true },
+      surface: {},
+      badge: { reverse: true, bold: true },
+      chip: { reverse: true },
+      code: { reverse: true },
+      mention: { reverse: true, bold: true },
     },
+    beachbar: colorTheme({
+      background: "#1e0f24",
+      surface: "#251329",
+      text: "#fff0d6",
+      muted: "#b99cc4",
+      accent: "#3fd3df",
+      heading: "#fff0d6",
+      ping: "#ff5a8a",
+      positive: "#3fd3df",
+      info: "#c9b3ff",
+      error: "#ff5a4a",
+      warn: "#ffc93c",
+      rule: "#4a2c55",
+      selection: "#351c3d",
+    }),
+    ocean: colorTheme({
+      background: "#0f1528",
+      surface: "#0b1020",
+      text: "#f4ede3",
+      muted: "#a3a8c3",
+      accent: "#4fe0cf",
+      heading: "#f4ede3",
+      ping: "#ef4f91",
+      positive: "#4fe0cf",
+      info: "#bdb2ff",
+      error: "#ff6b6b",
+      warn: "#ffb38a",
+      rule: "#26304f",
+      selection: "#1e2950",
+    }),
     tide: colorTheme({
       background: "#14202b",
       text: "#d8dee9",

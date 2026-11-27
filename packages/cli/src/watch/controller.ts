@@ -10,26 +10,43 @@ import {
   type Task,
   type Thread,
   type ThreadSummary,
+  channelLabel,
+  isDirectChannel,
 } from "@beachside-internal/beachbar-protocol";
 
 import type { BoardClient } from "../client";
-import { canAddTask, canReply, taskActions } from "../task-actions";
-import { TASK_LABELS, type Choice, type Form } from "./management";
+import {
+  TASK_LABELS,
+  type Choice,
+  type Form,
+  type OwnerAction,
+  draftKey,
+  ownerActions,
+  writable,
+} from "./management";
 import {
   AGENT_PAGE_SIZE,
   type AgentView,
   type ChannelView,
   INBOX_LIMIT,
+  type Jump,
+  type JumpResult,
   type Snapshot,
   TASK_LIMIT,
   type WatchState,
   addActivity,
+  directRecipient,
   initialState,
+  orderedAgents,
   pingCount,
   pingLabel,
+  pings,
   rows,
   seedActivity,
   selectedIndex,
+  sidebarRows,
+  staleByTime,
+  taskRows,
 } from "./model";
 import type { ProgramState } from "./program-status";
 import { type SelectableRow, stackedGroups } from "./stacked";
@@ -45,6 +62,7 @@ export interface WatchSource {
   threads(channel: string | null, limit: number): Promise<ThreadSummary[]>;
   inbox(peek: boolean, waitSeconds: number, limit?: number): Promise<Inbox>;
   thread(id: number): Promise<Thread>;
+  search(words: string, limit: number): Promise<Message[]>;
 }
 
 /** What the terminal tab shows for the watch. */
@@ -58,7 +76,10 @@ export interface TabStatus {
 
 export type KeyResult = "redraw" | "quit" | "none";
 
-type WatchWriter = Pick<BoardClient, "addTask" | "post" | "done" | "release" | "reopen">;
+export type WatchWriter = Pick<
+  BoardClient,
+  "addTask" | "post" | "dm" | "take" | "done" | "release" | "reopen" | "assign" | "deleteMessage"
+>;
 
 export interface ControllerOptions {
   writer?: WatchWriter;
@@ -82,8 +103,36 @@ function value<T>(result: PromiseSettledResult<T>, fallback: T): T {
 
 type Location = Pick<
   WatchState,
-  "screen" | "section" | "channel" | "agent" | "selected" | "selectedIndex" | "anchor" | "scroll"
+  | "screen"
+  | "section"
+  | "channel"
+  | "agent"
+  | "selected"
+  | "selectedIndex"
+  | "anchor"
+  | "scroll"
+  | "focus"
 >;
+
+const GENERAL = "general";
+
+const CHANNEL_THREAD_LIMIT = 50;
+
+const JUMP_DEBOUNCE_MS = 250;
+
+function stepFor(name: string, page: number): number {
+  if (name === "up" || name === "k") return -1;
+
+  if (name === "down" || name === "j") return 1;
+
+  if (name === "pageup") return -page;
+
+  return name === "pagedown" ? page : 0;
+}
+
+function clampIndex(index: number, length: number): number {
+  return Math.max(0, Math.min(length - 1, index));
+}
 
 /**
  * The watch's state and behaviour, apart from the terminal: it loads the board, takes keys and
@@ -101,6 +150,16 @@ export class WatchController {
   private threadRequest = 0;
 
   private channelRequest = 0;
+
+  private width = 0;
+
+  private readonly channels = new Map<string, ChannelView>();
+
+  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private searchRequest = 0;
+
+  private refusalCount = 0;
 
   private readonly writer: WatchWriter | undefined;
 
@@ -175,6 +234,8 @@ export class WatchController {
       seed ? this.source.threads(null, 20) : Promise.resolve([]),
     ]);
 
+    if (this.signedOut) return;
+
     const results = [status, open, taken, agents, channels, inbox, threads];
     const failed = results.flatMap((result) => (result.status === "rejected" ? [result] : []));
 
@@ -209,6 +270,12 @@ export class WatchController {
     this.state.snapshot = snapshot;
     this.state.error = failed[0] === undefined ? null : message(failed[0].reason);
 
+    if (!writable(snapshot.status)) {
+      this.state.action = null;
+      this.state.confirmation = null;
+      this.state.assign = null;
+    }
+
     if (seed && threads.status === "fulfilled" && !this.live) {
       this.state.activity = seedActivity(threads.value);
       this.seeded = true;
@@ -220,34 +287,20 @@ export class WatchController {
       }
     }
 
-    if (this.state.screen === "channel" && this.state.channel !== null) {
-      await this.readChannel(this.state.channel);
+    if (!this.state.compact && this.state.channel === null && this.state.screen === "channel") {
+      this.state.channel = this.channel(GENERAL);
     }
 
-    const shown = this.state.thread;
+    const channel = this.state.channel;
+    const id = this.state.threadId;
+    this.reconcileSelection();
 
-    if (this.state.screen === "thread" && shown !== null) {
-      const id = shown.root.id;
-      const generation = this.threadRequest;
-
-      try {
-        const fresh = await this.source.thread(id);
-
-        // The viewer may have left or opened another thread while this one loaded.
-        if (
-          this.threadRequest === generation &&
-          this.state.screen === "thread" &&
-          this.state.thread?.root.id === id
-        ) {
-          this.state.thread = fresh;
-        }
-      } catch (cause) {
-        if (refused(cause)) this.signOut(message(cause));
-        else if (this.threadRequest === generation && this.state.thread?.root.id === id) {
-          this.state.error = message(cause);
-        }
-      }
-    }
+    await Promise.all([
+      channel === null ? undefined : this.readChannel(channel),
+      id === null || this.state.opening !== null
+        ? undefined
+        : this.readThread(id, this.threadRequest),
+    ]);
   }
 
   /** The token was refused: the watch stops reading and says how to recover. */
@@ -256,6 +309,9 @@ export class WatchController {
     this.state.action = null;
     this.state.actionError = null;
     this.state.notice = null;
+    this.state.confirmation = null;
+    this.state.assign = null;
+    this.closeJump();
     this.state.connection = "signed-out";
     this.state.error = reason;
     this.stop();
@@ -266,8 +322,10 @@ export class WatchController {
    * after `debounceMs`, once for a burst. Resolves when that read is done.
    */
   events(events: BoardEvent[]): Promise<void> {
+    if (this.signedOut) return Promise.resolve();
+
     this.live = true;
-    this.state.activity = addActivity(this.state.activity, events);
+    this.state.activity = addActivity(this.state.activity, events, this.state.compact);
 
     if (this.pending !== null) return this.pending;
 
@@ -290,31 +348,42 @@ export class WatchController {
     if (this.debounce !== null) clearTimeout(this.debounce);
 
     this.debounce = null;
+    this.cancelSearch();
   }
 
   connection(connection: WatchState["connection"]): void {
     if (!this.signedOut) this.state.connection = connection;
   }
 
-  /** Handles one key by its name, as OpenTUI reports it (`up`, `return`, `escape`, `j`, ...). */
-  async key(name: string, ctrl = false): Promise<KeyResult> {
+  /** Handles one key by its name, as OpenTUI reports it. */
+  async key(name: string, ctrl = false, shift = false): Promise<KeyResult> {
+    if (this.signedOut) return name === "q" ? "quit" : "none";
+
     if (ctrl && name === "c") return "quit";
 
     if (this.state.actionBusy) return "none";
 
-    if (name === "q" && this.state.action?.kind !== "input") return "quit";
+    const panel = this.state.action;
 
-    if (this.state.action !== null) return this.actionKey(name);
+    if (name === "q" && panel?.kind !== "input" && this.state.jump === null) return "quit";
 
-    if (this.state.notice !== null) {
-      this.state.notice = null;
-      this.onChange();
-    }
-
-    const screen = this.state.screen;
     const back = name === "escape" || name === "backspace";
-    const up = name === "up" || name === "k";
-    const down = name === "down" || name === "j";
+    const enter = name === "return" || name === "enter";
+    const step = stepFor(name, 5);
+
+    if (this.state.confirmation !== null) return this.confirmKey(name, back);
+
+    if (this.state.assign !== null) return this.assignKey(enter, back, step);
+
+    if (panel !== null) return this.actionKey(name, back, enter, step);
+
+    if (this.state.jump !== null) return this.jumpKey(name, enter, shift, step);
+
+    const expired = this.state.notice !== null || this.state.actionError !== null;
+    this.state.notice = null;
+    this.state.actionError = null;
+
+    if (expired) this.onChange();
 
     if (name === "?") {
       this.state.helpScroll = this.state.helpScroll === null ? 0 : null;
@@ -323,17 +392,9 @@ export class WatchController {
     }
 
     if (this.state.helpScroll !== null) {
-      if (back) {
-        this.state.helpScroll = null;
-
-        return "redraw";
-      }
-
-      const step = up ? -1 : down ? 1 : name === "pageup" ? -10 : name === "pagedown" ? 10 : 0;
-
-      if (step === 0) return "none";
-
-      this.state.helpScroll = Math.max(0, this.state.helpScroll + step);
+      if (back) this.state.helpScroll = null;
+      else if (step !== 0) this.state.helpScroll = Math.max(0, this.state.helpScroll + step);
+      else return "none";
 
       return "redraw";
     }
@@ -348,65 +409,103 @@ export class WatchController {
       return "redraw";
     }
 
-    const status = this.state.snapshot?.status;
-
-    if (this.writer !== undefined && !this.signedOut && status !== undefined) {
-      if (name === "m") return this.taskMenu();
-
-      if ((name === "n" || name === "N") && canAddTask(status)) {
-        return this.openForm({ action: "new", title: "New task in #general" });
-      }
-
-      if ((name === "r" || name === "R") && canReply(status)) {
-        const id = this.selectedTarget();
-
-        if (id !== undefined)
-          return this.openForm({ action: "reply", id, title: `Reply to #${id}` });
-      }
-    }
+    if ((ctrl && name === "k") || name === "/") return this.openJump();
 
     if (back) return this.back();
 
-    if (name === "a" || name === "c") {
-      const next = name === "a" ? "agents" : "channels";
+    if (name === "tab" && this.width >= 100) return this.cycleFocus(shift);
 
-      if (screen === next) return "none";
+    switch (name) {
+      case "h":
+        if (this.width < 100) return this.show("sidebar");
+        break;
+      case "p":
+        return this.show("pings");
+      case "T":
+        return this.show("tasks");
+      case "a":
+        return this.show("agents");
+      case "c":
+        return this.show("channels");
+    }
 
-      this.navigate(null);
-      this.visit(next);
+    const focus = this.activeFocus();
+
+    if (this.writer !== undefined && writable(this.state.snapshot?.status)) {
+      switch (name) {
+        case "n":
+        case "N":
+          if (focus === "feed" && this.state.channel !== null) {
+            return this.openForm(this.channelForm(this.state.channel.name, name === "N"));
+          }
+
+          break;
+        case "r": {
+          const id = this.selectedTarget();
+
+          if (id !== undefined) return this.openReply(id);
+          break;
+        }
+
+        case "m":
+          return this.taskMenu();
+        case "t":
+        case "o":
+        case "A": {
+          const task = this.selectedTask();
+          const action = name === "t" ? "take" : name === "o" ? "reopen" : "assign";
+
+          if (task !== undefined && this.allowedActions(task).includes(action)) {
+            return this.choose({ action, id: task.id, label: TASK_LABELS[action] }, task);
+          }
+
+          break;
+        }
+
+        case "d": {
+          const selected = focus === "thread" ? this.selectedMessage() : undefined;
+
+          if (selected !== undefined && !selected.deleted) {
+            this.state.confirmation = { action: "delete", id: selected.id, label: "Delete? y/n" };
+
+            return "redraw";
+          }
+
+          break;
+        }
+      }
+    }
+
+    if (focus === "sidebar") return this.sidebarKey(enter, step);
+
+    if (focus === "thread") {
+      if (step === 0) return "none";
+
+      this.state.threadIndex = clampIndex(
+        this.state.threadIndex + step,
+        (this.state.thread?.replies.length ?? 0) + 1,
+      );
 
       return "redraw";
     }
 
-    if (
-      screen === "thread" ||
-      (this.state.compact && (screen === "agents" || screen === "channels"))
-    ) {
-      if (up) this.state.scroll = Math.max(0, this.state.scroll - 1);
+    const channel = this.state.channel;
 
-      if (down) this.state.scroll += 1;
-
-      if (name === "pageup") this.state.scroll = Math.max(0, this.state.scroll - 10);
-
-      if (name === "pagedown") this.state.scroll += 10;
-
-      return up || down || name === "pageup" || name === "pagedown" ? "redraw" : "none";
+    if (channel !== null && (this.state.screen === "channel" || this.state.screen === "thread")) {
+      return this.feedKey(channel, name, enter, step);
     }
 
-    const selectable = this.selectableRows();
-    const index = selectedIndex(this.state, selectable);
+    const list = this.selectableRows();
+    const index = selectedIndex(this.state, list);
 
-    const step = up ? -1 : down ? 1 : name === "pageup" ? -5 : name === "pagedown" ? 5 : 0;
-
-    if (step !== 0 && selectable.length > 0) {
-      const next = Math.max(0, Math.min(selectable.length - 1, index + step));
-
-      this.select(selectable[next]?.key ?? null, next);
+    if (step !== 0 && list.length > 0) {
+      const next = clampIndex(index + step, list.length);
+      this.select(list[next]?.key ?? null, next);
 
       return "redraw";
     }
 
-    const row = selectable[index];
+    const row = list[index];
 
     if (row === undefined) return "none";
 
@@ -416,64 +515,163 @@ export class WatchController {
       return "redraw";
     }
 
-    if (name !== "return" && name !== "enter") return "none";
+    if (!enter) return "none";
 
-    if (row.more !== undefined) {
-      this.visit("board");
-      this.state.section = row.more;
+    this.select(row.key, index);
 
-      return "redraw";
-    }
+    if (row.agent !== undefined) return this.openAgent(row.agent);
 
-    if (row.agent !== undefined) {
-      this.visit("agent");
-
-      const agent: AgentView = {
-        name: row.agent,
-        messages: [],
-        next: null,
-        loading: false,
-        error: null,
-      };
-
-      this.state.agent = agent;
-      void this.readAgent(agent, null).then(() => this.onChange());
-
-      return "redraw";
-    }
-
-    if (row.older !== undefined && this.state.agent !== null) {
-      const agent = this.state.agent;
-      const firstNew = agent.messages.length;
-
-      await this.readAgent(agent, row.older);
-
-      const next = agent.messages[firstNew];
-
-      if (this.state.agent === agent && next !== undefined)
-        this.select(`agent-message:${next.id}`, firstNew);
-
-      return "redraw";
-    }
-
-    if (row.channel !== undefined) {
-      this.visit("channel");
-
-      const channel: ChannelView = { name: row.channel, threads: null, error: null };
-
-      this.state.channel = channel;
-      void this.readChannel(channel).then(() => this.onChange());
-
-      return "redraw";
-    }
+    if (row.channel !== undefined) return this.openChannel(row.channel);
 
     if (row.target !== undefined) return this.openThread(row.target);
+
+    if (row.older === undefined || this.state.agent === null) return "none";
+
+    const agent = this.state.agent;
+    const firstNew = agent.messages.length;
+
+    await this.readAgent(agent, row.older);
+
+    const next = agent.messages[firstNew];
+
+    if (this.state.agent === agent && next !== undefined) {
+      this.select(`agent-message:${next.id}`, firstNew);
+    }
+
+    return "redraw";
+  }
+
+  private activeFocus(): WatchState["focus"] {
+    const { focus, screen, threadFrom } = this.state;
+
+    if (screen === "sidebar" || (this.width >= 100 && focus === "sidebar")) return "sidebar";
+
+    if (screen === "thread" && (threadFrom === null || this.width < 150 || focus === "thread")) {
+      return "thread";
+    }
+
+    return "feed";
+  }
+
+  private cycleFocus(reverse: boolean): KeyResult {
+    const { screen } = this.state;
+    const panes: WatchState["focus"][] = ["sidebar"];
+    const replaced = screen === "thread" && (this.width < 150 || this.state.threadFrom === null);
+
+    if (!replaced) panes.push("feed");
+
+    if (screen === "thread") panes.push("thread");
+
+    const index = panes.indexOf(this.activeFocus());
+    const next = panes[(index + (reverse ? panes.length - 1 : 1)) % panes.length];
+
+    if (next === undefined) return "none";
+
+    this.state.focus = next;
+
+    if (next === "sidebar") this.selectCurrentChannelInSidebar();
+
+    return "redraw";
+  }
+
+  private selectCurrentChannelInSidebar(): void {
+    if (this.state.channel === null) return;
+
+    const key = `channel:${this.state.channel.name}`;
+    const index = sidebarRows(this.state).findIndex((row) => row.key === key);
+
+    if (index >= 0) this.state.sidebarIndex = index;
+  }
+
+  private sidebarKey(enter: boolean, step: number): KeyResult {
+    const list = sidebarRows(this.state);
+
+    if (step !== 0) {
+      this.state.sidebarIndex = clampIndex(this.state.sidebarIndex + step, list.length);
+
+      return "redraw";
+    }
+
+    const row = list[this.state.sidebarIndex];
+
+    if (!enter || row === undefined) return "none";
+
+    switch (row.kind) {
+      case "jump":
+        return this.openJump();
+      case "pings":
+      case "tasks":
+        return this.show(row.kind);
+      case "channel":
+      case "direct":
+        return this.openChannel(row.channel.name);
+      case "agent":
+        return this.openAgent(row.agent.name);
+    }
+  }
+
+  private feedKey(channel: ChannelView, name: string, enter: boolean, step: number): KeyResult {
+    const threads = channel.threads ?? [];
+    const last = threads.length - 1;
+
+    const index =
+      channel.selected === null
+        ? last
+        : threads.findIndex(({ root }) => root.id === channel.selected);
+
+    if (index < 0) return "none";
+
+    if (step !== 0) {
+      const next = clampIndex(index + step, threads.length);
+      channel.selected = next === last ? null : (threads[next]?.root.id ?? null);
+
+      if (next === last) channel.newCount = 0;
+
+      return "redraw";
+    }
+
+    const thread = threads[index];
+
+    if (thread === undefined) return "none";
+
+    if (name === "x" || enter) {
+      const snapshot = this.state.snapshot;
+
+      const pending =
+        snapshot === null
+          ? []
+          : pings(snapshot, this.state.cleared, this.now()).filter(
+              (ping) =>
+                ping.target === thread.root.id &&
+                ping.channel === channel.name &&
+                ping.event !== undefined,
+            );
+
+      if (enter) {
+        for (const ping of pending) this.state.cleared.add(ping.key);
+
+        return this.openThread(thread.root.id);
+      }
+
+      const ping = pending[0];
+
+      if (ping !== undefined) {
+        this.state.cleared.add(ping.key);
+
+        return "redraw";
+      }
+    }
 
     return "none";
   }
 
   private selectableRows(): SelectableRow[] {
-    if (this.state.compact) {
+    const { compact, snapshot } = this.state;
+    const screen = this.mainScreen();
+
+    if (snapshot === null) return [];
+
+    if (compact) {
       return rows(this.state, this.now()).map(({ key, target, ping }) => ({
         key,
         target: target ?? undefined,
@@ -481,7 +679,83 @@ export class WatchController {
       }));
     }
 
-    return stackedGroups(this.state, this.now()).flatMap((group) => group.rows);
+    if (screen === "pings") {
+      return pings(snapshot, this.state.cleared, this.now()).map((ping) => ({
+        key: ping.key,
+        target: ping.target ?? undefined,
+        ping: ping.kind,
+      }));
+    }
+
+    if (screen === "tasks") {
+      return taskRows(snapshot, this.now()).map((task) => ({
+        key: `task:${task.id}`,
+        target: task.id,
+      }));
+    }
+
+    if (screen === "agents" || screen === "channels") {
+      return sidebarRows(this.state).flatMap((row): SelectableRow[] => {
+        if (screen === "agents" && row.kind === "agent") {
+          return [{ key: row.key, agent: row.agent.name }];
+        }
+
+        if (screen === "channels" && (row.kind === "channel" || row.kind === "direct")) {
+          return [{ key: row.key, channel: row.channel.name }];
+        }
+
+        return [];
+      });
+    }
+
+    return stackedGroups({ ...this.state, screen }, this.now()).flatMap((group) => group.rows);
+  }
+
+  private openAgent(name: string): KeyResult {
+    if (this.state.screen === "agent" && this.state.agent?.name === name) return "none";
+
+    this.visit("agent");
+    const agent: AgentView = { name, messages: [], next: null, loading: false, error: null };
+    this.state.agent = agent;
+
+    void this.readAgent(agent, null).then(() => this.onChange());
+
+    return "redraw";
+  }
+
+  private channel(name: string): ChannelView {
+    const existing = this.channels.get(name);
+
+    if (existing !== undefined) return existing;
+
+    const channel: ChannelView = {
+      name,
+      threads: null,
+      error: null,
+      selected: null,
+      newCount: 0,
+      scroll: 0,
+    };
+
+    this.channels.set(name, channel);
+
+    return channel;
+  }
+
+  private openChannel(name: string): KeyResult {
+    if (this.state.screen === "channel" && this.state.channel?.name === name) {
+      this.state.focus = "feed";
+
+      return "redraw";
+    }
+
+    this.visit("channel");
+    const channel = this.channel(name);
+
+    this.state.channel = channel;
+    void this.readChannel(channel).then(() => this.onChange());
+
+    return "redraw";
   }
 
   private async readAgent(agent: AgentView, before: number | null): Promise<void> {
@@ -493,11 +767,15 @@ export class WatchController {
       this.onChange();
 
       const messages = await this.source.agentMessages(agent.name, before, AGENT_PAGE_SIZE + 1);
+
+      if (this.signedOut || this.state.agent !== agent) return;
+
       const page = messages.slice(0, AGENT_PAGE_SIZE);
 
       agent.messages = before === null ? page : [...agent.messages, ...page];
       agent.next = messages.length > AGENT_PAGE_SIZE ? (page.at(-1)?.id ?? null) : null;
       agent.error = null;
+      this.reconcileSelection();
     } catch (cause) {
       if (refused(cause)) this.signOut(message(cause));
       else agent.error = message(cause);
@@ -508,15 +786,35 @@ export class WatchController {
 
   private async readChannel(channel: ChannelView): Promise<void> {
     const request = ++this.channelRequest;
-    const current = () => this.channelRequest === request && this.state.channel === channel;
+
+    const current = () =>
+      !this.signedOut && this.channelRequest === request && this.state.channel === channel;
 
     try {
-      const threads = await this.source.threads(channel.name, 100);
+      const threads = await this.source.threads(channel.name, CHANNEL_THREAD_LIMIT);
 
       if (!current()) return;
 
-      channel.threads = threads;
+      const ordered = [...threads].sort(
+        (left, right) => left.root.createdAt - right.root.createdAt || left.root.id - right.root.id,
+      );
+
+      if (channel.selected !== null && channel.threads !== null) {
+        const latest = channel.threads.at(-1)?.root.id ?? 0;
+
+        channel.newCount += ordered.filter(({ root }) => root.id > latest).length;
+
+        if (!ordered.some(({ root }) => root.id === channel.selected)) {
+          channel.selected = ordered[0]?.root.id ?? null;
+        }
+      }
+
+      channel.threads = ordered;
       channel.error = null;
+
+      for (const { root, task } of ordered) {
+        if (!root.deleted) this.state.subjects.set(root.id, task?.brief ?? root.body);
+      }
     } catch (cause) {
       if (refused(cause)) this.signOut(message(cause));
       else if (current()) channel.error = message(cause);
@@ -530,111 +828,289 @@ export class WatchController {
   }
 
   private selectedTarget(): number | undefined {
-    const { screen, thread } = this.state;
+    const focus = this.activeFocus();
 
-    if (screen === "thread") return thread?.root.id;
+    if (focus === "sidebar") return undefined;
 
-    if (screen !== "board" && screen !== "channel" && screen !== "agent") return undefined;
+    if (focus === "thread") return this.state.thread?.root.id;
+
+    const { channel, screen } = this.state;
+
+    if (channel !== null && (screen === "channel" || screen === "thread")) {
+      return channel.selected ?? channel.threads?.at(-1)?.root.id;
+    }
 
     return this.selectedRow()?.target;
   }
 
-  private taskManagement(): { title: string; choices: Choice[] } | null {
-    const snapshot = this.state.snapshot;
+  private selectedMessage(): Message | undefined {
+    const { thread, threadIndex } = this.state;
+
+    return threadIndex === 0 ? thread?.root : thread?.replies[threadIndex - 1];
+  }
+
+  private selectedTask(): Task | undefined {
     const id = this.selectedTarget();
 
-    if (snapshot === null || id === undefined) return null;
+    if (id === undefined) return undefined;
 
-    const task =
-      this.state.screen === "thread"
-        ? this.state.thread?.task
-        : (snapshot.tasks.find((entry) => entry.id === id) ??
-          this.state.channel?.threads?.find((entry) => entry.root.id === id)?.task);
+    const { snapshot, thread, channel } = this.state;
 
-    if (task === null || task === undefined) return null;
+    if (this.activeFocus() === "thread") return thread?.task ?? undefined;
 
-    const choices = taskActions(task, snapshot.status).flatMap((action) =>
-      action === "take" || action === "reply" ? [] : [{ action, id, label: TASK_LABELS[action] }],
+    return (
+      snapshot?.tasks.find((task) => task.id === id) ??
+      channel?.threads?.find(({ task }) => task?.id === id)?.task ??
+      snapshot?.pending.find(({ task }) => task?.id === id)?.task ??
+      undefined
     );
+  }
 
-    if (choices.length === 0) return null;
+  private allowedActions(task: Task): OwnerAction[] {
+    const { snapshot } = this.state;
 
-    return { title: `#${id} · ${task.brief}`, choices };
+    if (snapshot === null) return [];
+
+    return ownerActions(
+      { ...task, stale: staleByTime(task, snapshot, this.now()) },
+      snapshot.status,
+    );
   }
 
   private taskMenu(): KeyResult {
-    const menu = this.taskManagement();
+    const task = this.selectedTask();
 
-    if (menu === null) return "none";
+    if (task === undefined) return "none";
+
+    const choices = this.allowedActions(task).map((action) => ({
+      action,
+      id: task.id,
+      label: TASK_LABELS[action],
+    }));
+
+    if (choices.length === 0) return "none";
 
     this.state.actionError = null;
-    this.state.action = { kind: "menu", ...menu, index: 0 };
+    this.state.action = { kind: "menu", title: `#${task.id} · ${task.brief}`, choices, index: 0 };
 
     return "redraw";
   }
 
-  private async actionKey(name: string): Promise<KeyResult> {
+  private actionKey(
+    name: string,
+    back: boolean,
+    enter: boolean,
+    step: number,
+  ): KeyResult | Promise<KeyResult> {
     const panel = this.state.action;
 
     if (panel === null) return "none";
 
-    if (name === "escape") {
+    if (back) {
       this.state.action = null;
       this.state.actionError = null;
 
       return "redraw";
     }
 
-    if (panel.kind !== "menu") return "none";
+    if (panel.kind === "input") {
+      if (name !== "tab" || !("channel" in panel.form) || panel.form.action === "dm") return "none";
 
-    if (name === "return" || name === "enter") {
-      const choice = panel.choices[panel.index];
-
-      return choice === undefined ? "none" : this.choose(choice);
+      return this.openForm(this.channelForm(panel.form.channel, panel.form.action === "post"));
     }
 
-    const step = name === "up" || name === "k" ? -1 : name === "down" || name === "j" ? 1 : 0;
+    if (enter) {
+      const choice = panel.choices[panel.index];
+
+      return choice === undefined ? "none" : this.choose(choice, this.selectedTask());
+    }
 
     if (step === 0) return "none";
 
-    panel.index = Math.max(0, Math.min(panel.choices.length - 1, panel.index + step));
+    panel.index = clampIndex(panel.index + step, panel.choices.length);
 
     return "redraw";
   }
 
-  private openForm(form: Form): KeyResult {
+  private openForm(form: Form | null): KeyResult {
+    if (form === null) return "none";
+
     this.state.actionError = null;
     this.state.action = { kind: "input", form };
 
     return "redraw";
   }
 
-  private choose({ action, id }: Choice): KeyResult | Promise<KeyResult> {
-    if (action === "done" || action === "release") {
-      const label = action === "done" ? "Result" : "Handoff note";
+  private openReply(id: number): KeyResult {
+    return this.openForm({
+      action: "reply",
+      id,
+      title: `Reply as ${this.state.snapshot?.status.me.name ?? ""}`,
+    });
+  }
 
-      return this.openForm({ action, id, title: `${label} for #${id}` });
+  private channelForm(channel: string, asTask: boolean): Form | null {
+    if (isDirectChannel(channel)) {
+      const me = this.state.snapshot?.status.me.name;
+      const recipient = me === undefined ? null : directRecipient(channel, me);
+
+      if (asTask || recipient === null) return null;
+
+      return { action: "dm", channel, recipient, title: `Message ${recipient}` };
     }
 
+    const label = channelLabel(channel);
+
+    return {
+      action: asTask ? "new" : "post",
+      channel,
+      title: asTask ? `New task in ${label}` : `Message ${label}`,
+    };
+  }
+
+  private choose({ action, id }: Choice, task?: Task): KeyResult | Promise<KeyResult> {
+    if (this.writer === undefined || !writable(this.state.snapshot?.status)) return "none";
+
+    this.state.action = null;
+
+    switch (action) {
+      case "reply":
+        return this.openReply(id);
+      case "done":
+      case "release": {
+        const label = action === "done" ? "Result" : "Handoff note";
+
+        return this.openForm({ action, id, title: `${label} for #${id}` });
+      }
+
+      case "take":
+        return task === undefined ? "none" : this.takeTask(task);
+      case "assign":
+        this.state.assign = { id, index: 0 };
+
+        return "redraw";
+      case "reopen":
+        this.state.confirmation = { action, id, label: `Reopen #${id}? y/n` };
+
+        return "redraw";
+    }
+  }
+
+  private takeTask(task: Task): Promise<KeyResult> {
     const writer = this.writer;
 
-    if (writer === undefined) return "none";
+    if (writer === undefined) return Promise.resolve("none");
 
     return this.writeAction(async () => {
-      await writer.reopen(id);
+      try {
+        await writer.take(task.id, null);
+      } catch (cause) {
+        if (cause instanceof BoardError && cause.reason === "task_taken") {
+          const who = this.state.snapshot?.status.me.name ?? "";
+          this.state.activity = [
+            {
+              key: `activity:refused:${++this.refusalCount}`,
+              at: this.now(),
+              target: task.id,
+              channel: task.channel,
+              text: `${who} tried #${task.id} → ${cause.message}`,
+            },
+            ...this.state.activity,
+          ].slice(0, 50);
+        }
 
-      return `Task #${id} reopened`;
+        throw cause;
+      }
+
+      return `Took #${task.id}`;
     });
+  }
+
+  private assignKey(enter: boolean, back: boolean, step: number): KeyResult {
+    const { assign, snapshot } = this.state;
+
+    if (assign === null || snapshot === null) return "none";
+
+    if (back) {
+      this.state.assign = null;
+
+      return "redraw";
+    }
+
+    const agents = orderedAgents(snapshot.agents);
+
+    if (step !== 0) {
+      assign.index = clampIndex(assign.index + step, agents.length + 1);
+
+      return "redraw";
+    }
+
+    if (!enter) return "none";
+
+    const assignee = agents[assign.index - 1]?.name ?? null;
+    this.state.assign = null;
+    this.state.confirmation = {
+      action: "assign",
+      id: assign.id,
+      assignee,
+      label: `Assign #${assign.id} to ${assignee ?? "anyone"}? y/n`,
+    };
+
+    return "redraw";
+  }
+
+  private confirmKey(name: string, back: boolean): KeyResult | Promise<KeyResult> {
+    const { confirmation, snapshot } = this.state;
+
+    if (confirmation === null || (!back && name !== "n" && name !== "y")) return "none";
+
+    this.state.confirmation = null;
+    const writer = this.writer;
+
+    if (name !== "y" || writer === undefined || !writable(snapshot?.status)) return "redraw";
+
+    const { action, id, assignee } = confirmation;
+
+    return this.writeAction(async () => {
+      switch (action) {
+        case "assign":
+          await writer.assign(id, assignee ?? null);
+
+          return `Task #${id} assigned to ${assignee ?? "anyone"}`;
+        case "reopen":
+          await writer.reopen(id);
+
+          return `Task #${id} reopened`;
+        case "delete":
+          await writer.deleteMessage(id);
+
+          return `Message #${id} deleted`;
+      }
+    });
+  }
+
+  updateInput(value: string): void {
+    const { action, jump } = this.state;
+
+    if (jump !== null) this.updateJump(jump, value);
+    else if (action?.kind === "input") this.state.drafts.set(draftKey(action.form), value);
   }
 
   submit(text: string): Promise<KeyResult> {
     const panel = this.state.action;
     const writer = this.writer;
 
-    if (panel?.kind !== "input" || writer === undefined || this.state.actionBusy) {
+    if (
+      panel?.kind !== "input" ||
+      writer === undefined ||
+      this.state.actionBusy ||
+      !writable(this.state.snapshot?.status)
+    ) {
       return Promise.resolve("none");
     }
 
+    const { form } = panel;
+    this.updateInput(text);
     const body = text.trim();
 
     if (body === "") {
@@ -643,9 +1119,7 @@ export class WatchController {
       return Promise.resolve("redraw");
     }
 
-    const { form } = panel;
-
-    if (form.action === "new" || form.action === "reply") {
+    if (form.action !== "done" && form.action !== "release") {
       const bytesOver = new TextEncoder().encode(body).length - MAX_BODY_BYTES;
 
       if (bytesOver > 0) {
@@ -656,27 +1130,42 @@ export class WatchController {
     }
 
     return this.writeAction(async () => {
-      switch (form.action) {
-        case "new": {
-          const result = await writer.addTask(null, body, null);
+      const notice = await this.sendForm(writer, form, body);
+      this.state.drafts.delete(draftKey(form));
 
-          return `Task #${result.message.id} added`;
-        }
-
-        case "reply":
-          await writer.post({ replyTo: form.id, channel: null, kind: "note", body });
-
-          return `Replied to #${form.id}`;
-        case "done":
-          await writer.done(form.id, body);
-
-          return `Task #${form.id} marked done`;
-        case "release":
-          await writer.release(form.id, body);
-
-          return `Task #${form.id} released`;
-      }
+      return notice;
     });
+  }
+
+  private async sendForm(writer: WatchWriter, form: Form, body: string): Promise<string> {
+    switch (form.action) {
+      case "new": {
+        const result = await writer.addTask(form.channel, body, null);
+
+        return `Task #${result.message.id} added`;
+      }
+
+      case "post":
+        await writer.post({ replyTo: null, channel: form.channel, kind: "note", body });
+
+        return `Posted in ${channelLabel(form.channel)}`;
+      case "dm":
+        await writer.dm(form.recipient, body);
+
+        return `Messaged ${form.recipient}`;
+      case "reply":
+        await writer.post({ replyTo: form.id, channel: null, kind: "note", body });
+
+        return `Replied to #${form.id}`;
+      case "done":
+        await writer.done(form.id, body);
+
+        return `Task #${form.id} marked done`;
+      case "release":
+        await writer.release(form.id, body);
+
+        return `Task #${form.id} released`;
+    }
   }
 
   private writeAction(write: () => Promise<string>): Promise<KeyResult> {
@@ -709,19 +1198,30 @@ export class WatchController {
     this.state.selectedIndex = Math.max(0, index);
   }
 
-  private visit(screen: WatchState["screen"]): void {
-    const { section, channel, agent, selected, selectedIndex, anchor, scroll } = this.state;
+  private reconcileSelection(): void {
+    if (this.mainScreen() === "channel" || this.mainScreen() === "sidebar") return;
 
-    this.trail.push({
-      screen: this.state.screen,
-      section,
-      channel,
-      agent,
-      selected,
-      selectedIndex,
-      anchor,
-      scroll,
-    });
+    const rows = this.selectableRows();
+    const index = selectedIndex(this.state, rows);
+    this.select(rows[index]?.key ?? null, index);
+  }
+
+  private mainScreen(): WatchState["screen"] {
+    return this.state.threadFrom ?? this.state.screen;
+  }
+
+  private location(): Location {
+    const { screen, section, channel, agent, selected, selectedIndex, anchor, scroll, focus } =
+      this.state;
+
+    return { screen, section, channel, agent, selected, selectedIndex, anchor, scroll, focus };
+  }
+
+  private visit(screen: WatchState["screen"]): void {
+    if (this.state.threadFrom !== null) this.back();
+
+    this.trail.push(this.location());
+    this.clearThread();
     this.state.screen = screen;
     this.state.section = null;
     this.state.channel = null;
@@ -730,6 +1230,33 @@ export class WatchController {
     this.state.selectedIndex = 0;
     this.state.anchor = null;
     this.state.scroll = 0;
+    this.state.focus = screen === "sidebar" ? "sidebar" : "feed";
+  }
+
+  private show(screen: WatchState["screen"]): KeyResult {
+    if (screen === this.state.screen) {
+      if (this.state.focus !== "sidebar") return "none";
+
+      this.state.focus = "feed";
+
+      return "redraw";
+    }
+
+    if (screen === "sidebar") this.selectCurrentChannelInSidebar();
+    this.visit(screen);
+    this.reconcileSelection();
+
+    return "redraw";
+  }
+
+  private clearThread(): void {
+    this.threadRequest += 1;
+    this.state.thread = null;
+    this.state.threadId = null;
+    this.state.threadFrom = null;
+    this.state.opening = null;
+    this.state.threadError = null;
+    this.state.threadIndex = 0;
   }
 
   private back(): KeyResult {
@@ -737,83 +1264,369 @@ export class WatchController {
 
     if (previous === undefined) return "none";
 
-    Object.assign(this.state, previous, { thread: null, opening: null });
+    if (this.state.threadFrom !== null) {
+      // Selection can move in the main pane while a thread is open beside it.
+      previous.selected = this.state.selected;
+      previous.selectedIndex = this.state.selectedIndex;
+      previous.anchor = this.state.anchor;
+      previous.scroll = this.state.scroll;
+    }
+
+    this.clearThread();
+    Object.assign(this.state, previous);
 
     return "redraw";
   }
 
-  /** Navigate directly, independently of the highlighted board row. */
+  /** Navigate directly, independently of the highlighted row. */
   navigate(thread: number | null): KeyResult {
     if (this.state.actionBusy || this.signedOut) return "none";
 
-    const overlay = this.state.helpScroll !== null || this.state.action !== null;
+    const overlay =
+      this.state.helpScroll !== null ||
+      this.state.action !== null ||
+      this.state.jump !== null ||
+      this.state.confirmation !== null ||
+      this.state.assign !== null;
 
     this.state.helpScroll = null;
     this.state.action = null;
     this.state.actionError = null;
+    this.state.confirmation = null;
+    this.state.assign = null;
+    this.closeJump();
 
     if (thread !== null) {
-      if (this.state.thread?.root.id === thread || this.state.opening === thread) {
-        return overlay ? "redraw" : "none";
-      }
+      const alreadyOpen = this.state.threadId === thread;
 
-      return this.openThread(thread);
+      if (!alreadyOpen) return this.openThread(thread);
+
+      return overlay ? "redraw" : "none";
     }
 
-    const board = this.trail[0];
-
-    if (board === undefined) return overlay ? "redraw" : "none";
+    if (this.trail.length === 0 && this.state.channel?.name === GENERAL) {
+      return overlay ? "redraw" : "none";
+    }
 
     this.trail.length = 0;
-    Object.assign(this.state, board, { thread: null, opening: null });
+    this.clearThread();
+    Object.assign(this.state, {
+      screen: this.state.compact ? "board" : "channel",
+      section: null,
+      channel: this.state.compact ? null : this.channel(GENERAL),
+      agent: null,
+      selected: null,
+      selectedIndex: 0,
+      anchor: null,
+      scroll: 0,
+      focus: "feed",
+    });
+
+    if (this.state.channel !== null) {
+      void this.readChannel(this.state.channel).then(() => this.onChange());
+    }
 
     return "redraw";
   }
 
-  /** Shows the thread screen at once, loading, and fills it in when the thread arrives. */
+  /** Opens a thread while preserving the previous main pane and its selection. */
   openThread(id: number): KeyResult {
     const request = ++this.threadRequest;
 
-    if (this.state.screen !== "thread") this.visit("thread");
+    if (this.state.screen !== "thread") {
+      this.trail.push(this.location());
+      this.state.threadFrom = this.state.screen;
+      this.state.screen = "thread";
+    }
+
     this.state.thread = null;
+    this.state.threadError = null;
+    this.state.threadId = id;
+    this.state.threadIndex = 0;
     this.state.opening = id;
-    this.state.scroll = 0;
 
-    void this.source.thread(id).then(
-      (thread) => {
-        if (
-          this.threadRequest !== request ||
-          this.state.screen !== "thread" ||
-          this.state.opening !== id
-        )
-          return;
+    if (this.state.focus === "sidebar") this.state.focus = "feed";
 
-        this.state.thread = thread;
-        this.state.opening = null;
-        this.onChange();
-      },
-      (cause: unknown) => {
-        if (
-          this.threadRequest !== request ||
-          this.state.screen !== "thread" ||
-          this.state.opening !== id
-        )
-          return;
-
-        this.state.opening = null;
-
-        if (refused(cause)) {
-          this.signOut(message(cause));
-        } else {
-          this.back();
-          this.state.error = message(cause);
-        }
-
-        this.onChange();
-      },
-    );
+    void this.readThread(id, request).then(() => this.onChange());
 
     return "redraw";
+  }
+
+  private async readThread(id: number, request: number): Promise<void> {
+    const current = () =>
+      !this.signedOut && this.threadRequest === request && this.state.threadId === id;
+
+    try {
+      const thread = await this.source.thread(id);
+
+      if (!current()) return;
+
+      const selected = this.selectedMessage()?.id;
+      this.state.thread = thread;
+      this.state.threadError = null;
+      this.state.opening = null;
+      this.state.threadIndex = this.threadIndex(thread, selected);
+      this.state.seenFeed.add(thread.root.id);
+    } catch (cause) {
+      if (refused(cause)) this.signOut(message(cause));
+      else if (current()) {
+        this.state.threadError = message(cause);
+        this.state.opening = null;
+      }
+    }
+  }
+
+  private threadIndex(thread: Thread, selected: number | undefined): number {
+    if (selected === undefined || selected === thread.root.id) return 0;
+
+    const index = thread.replies.findIndex((reply) => reply.id === selected);
+
+    return index >= 0 ? index + 1 : clampIndex(this.state.threadIndex, thread.replies.length + 1);
+  }
+
+  private openJump(): KeyResult {
+    this.state.jump = {
+      query: "",
+      index: 0,
+      resultsFocused: false,
+      results: this.jumpResults(""),
+    };
+
+    return "redraw";
+  }
+
+  private closeJump(): void {
+    this.state.jump = null;
+    this.cancelSearch();
+  }
+
+  private cancelSearch(): void {
+    this.searchRequest += 1;
+
+    if (this.searchTimer !== null) clearTimeout(this.searchTimer);
+    this.searchTimer = null;
+  }
+
+  private updateJump(jump: Jump, query: string): void {
+    if (query === jump.query) return;
+
+    this.cancelSearch();
+    jump.query = query;
+    jump.results = this.jumpResults(query);
+    jump.index = 0;
+    jump.resultsFocused = false;
+    this.state.actionError = null;
+
+    const words = query.trim();
+
+    if (words.length < 3 || words.startsWith("#") || words.startsWith("@")) return;
+
+    const request = this.searchRequest;
+    this.searchTimer = setTimeout(() => {
+      this.searchTimer = null;
+      void this.readSearch(jump, words, request);
+    }, JUMP_DEBOUNCE_MS);
+  }
+
+  private async readSearch(jump: Jump, words: string, request: number): Promise<void> {
+    const current = () => this.state.jump === jump && this.searchRequest === request;
+
+    try {
+      const messages = await this.source.search(words, 8);
+
+      if (!current()) return;
+
+      const selected = jump.results[jump.index]?.key;
+      jump.results = [...this.jumpResults(jump.query), ...this.jumpMessages(messages)];
+      const index = jump.results.findIndex((result) => result.key === selected);
+      jump.index = index < 0 ? 0 : index;
+    } catch (cause) {
+      if (refused(cause)) this.signOut(message(cause));
+      else if (current()) this.state.actionError = message(cause);
+    }
+
+    this.onChange();
+  }
+
+  private jumpMessages(messages: Message[]): JumpResult[] {
+    return messages
+      .filter(({ deleted }) => !deleted)
+      .slice(0, 5)
+      .map((entry) => ({
+        group: "Messages",
+        key: `message:${entry.id}`,
+        label: `${entry.author} ${channelLabel(entry.channel)} · ${entry.body}`,
+        target: { kind: "thread", id: entry.root ?? entry.id },
+      }));
+  }
+
+  private jumpResults(query: string): JumpResult[] {
+    const { snapshot } = this.state;
+
+    if (snapshot === null) return [];
+
+    const word = query.trim().toLowerCase();
+    const numeric = /^#([0-9]+)$/.exec(word)?.[1];
+
+    if (numeric !== undefined) return this.jumpId(Number(numeric));
+
+    const tasks = word.startsWith("#") || word.startsWith("@") ? [] : this.jumpTasks(word);
+    const places = sidebarRows(this.state);
+    const children = word.startsWith("@") ? [] : this.jumpChannels(places, word.replace(/^#/, ""));
+    const agents = word.startsWith("#") ? [] : this.jumpAgents(places, word.replace(/^@/, ""));
+
+    return [...tasks, ...children, ...agents];
+  }
+
+  private knownTasks(): Task[] {
+    const tasks = new Map<number, Task>();
+    const { snapshot, thread } = this.state;
+
+    for (const channel of this.channels.values()) {
+      for (const { task } of channel.threads ?? []) {
+        if (task !== null) tasks.set(task.id, task);
+      }
+    }
+
+    for (const task of snapshot?.tasks ?? []) tasks.set(task.id, task);
+
+    if (thread?.task != null) tasks.set(thread.task.id, thread.task);
+
+    return [...tasks.values()];
+  }
+
+  private jumpTask(task: Task): JumpResult {
+    return {
+      group: "Tasks",
+      key: `task:${task.id}`,
+      label: `#${task.id} ${task.brief}`,
+      target: { kind: "thread", id: task.id, task },
+    };
+  }
+
+  private jumpId(id: number): JumpResult[] {
+    if (!Number.isSafeInteger(id) || id < 1) return [];
+    const task = this.knownTasks().find((entry) => entry.id === id);
+
+    if (task !== undefined) return [this.jumpTask(task)];
+
+    return [
+      {
+        group: "Messages",
+        key: `thread:${id}`,
+        label: `#${id} ${this.state.subjects.get(id) ?? "Thread"}`,
+        target: { kind: "thread", id },
+      },
+    ];
+  }
+
+  private jumpTasks(word: string): JumpResult[] {
+    return this.knownTasks()
+      .filter(({ brief, id }) => brief.toLowerCase().includes(word) || String(id).includes(word))
+      .slice(0, 5)
+      .map((task) => this.jumpTask(task));
+  }
+
+  private jumpChannels(places: ReturnType<typeof sidebarRows>, word: string): JumpResult[] {
+    return places
+      .flatMap((row): JumpResult[] => {
+        if (row.kind !== "channel" && row.kind !== "direct") return [];
+
+        if (!row.label.toLowerCase().includes(word) && !row.channel.name.includes(word)) return [];
+
+        return [
+          {
+            group: "Channels",
+            key: row.key,
+            label: row.label,
+            target: { kind: "channel", name: row.channel.name },
+          },
+        ];
+      })
+      .slice(0, 5);
+  }
+
+  private jumpAgents(places: ReturnType<typeof sidebarRows>, word: string): JumpResult[] {
+    return places
+      .flatMap((row): JumpResult[] => {
+        if (row.kind !== "agent" || !row.agent.name.toLowerCase().includes(word)) return [];
+
+        return [
+          {
+            group: "Agents",
+            key: row.key,
+            label: row.label,
+            target: { kind: "agent", name: row.agent.name },
+          },
+        ];
+      })
+      .slice(0, 5);
+  }
+
+  private jumpKey(
+    name: string,
+    enter: boolean,
+    reverse: boolean,
+    step: number,
+  ): KeyResult | Promise<KeyResult> {
+    const { jump } = this.state;
+
+    if (jump === null) return "none";
+
+    if (name === "escape") {
+      this.closeJump();
+
+      return "redraw";
+    }
+
+    if (name === "tab" || step !== 0) {
+      jump.resultsFocused = true;
+
+      if (name === "tab") this.jumpGroup(jump, reverse);
+      else jump.index = clampIndex(jump.index + step, jump.results.length);
+
+      return "redraw";
+    }
+
+    const target = jump.results[jump.index]?.target;
+
+    if (target === undefined) return "none";
+
+    if (name === "t" && target.kind === "thread") {
+      const { task } = target;
+
+      if (task === undefined || !this.allowedActions(task).includes("take")) return "none";
+
+      this.closeJump();
+
+      return this.takeTask(task);
+    }
+
+    if (!enter) return "none";
+
+    this.closeJump();
+
+    switch (target.kind) {
+      case "thread":
+        return this.openThread(target.id);
+      case "channel":
+        return this.openChannel(target.name);
+      case "agent":
+        return this.openAgent(target.name);
+    }
+  }
+
+  private jumpGroup(jump: Jump, reverse: boolean): void {
+    const first = jump.results.flatMap((result, index) =>
+      result.group === jump.results[index - 1]?.group ? [] : [index],
+    );
+
+    const group = jump.results[jump.index]?.group;
+    const index = first.findIndex((at) => jump.results[at]?.group === group);
+
+    if (first.length === 0) return;
+
+    jump.index = first[(index + (reverse ? first.length - 1 : 1)) % first.length] ?? 0;
   }
 
   /** Resolves once a thread being opened has arrived or failed; for tests. */
@@ -824,19 +1637,14 @@ export class WatchController {
   }
 
   frame(width: number, height: number): Frame {
-    this.state.previewLimit = Math.max(1, Math.floor((height - 7) / 8));
+    this.width = width;
 
-    const status = this.state.snapshot?.status;
-    const writable = this.writer !== undefined && status !== undefined && !this.signedOut;
+    if (width >= 100 && this.state.screen === "sidebar") {
+      this.back();
+      this.state.focus = "sidebar";
+    }
 
-    const frame = render(this.state, this.now(), width, height, {
-      dismiss: this.state.screen === "board" && this.selectedRow()?.ping !== undefined,
-      reply: writable && canReply(status) && this.selectedTarget() !== undefined,
-      add: writable && canAddTask(status),
-      manage: writable && this.taskManagement() !== null,
-    });
-
-    if (this.state.action !== null) return frame;
+    const frame = render(this.state, this.now(), width, height);
 
     if (this.state.helpScroll !== null) {
       this.state.helpScroll = frame.scroll;
@@ -844,20 +1652,21 @@ export class WatchController {
       return frame;
     }
 
+    if (this.state.action !== null || this.state.jump !== null || this.state.assign !== null) {
+      return frame;
+    }
+
+    if (this.state.channel !== null && frame.channelScroll !== undefined) {
+      this.state.channel.scroll = frame.channelScroll;
+    }
+
     this.state.scroll = frame.scroll;
 
-    if (
-      this.state.screen === "board" ||
-      this.state.screen === "channels" ||
-      this.state.screen === "channel" ||
-      this.state.screen === "agents" ||
-      this.state.screen === "agent"
-    ) {
-      const selection = frame.selection;
+    const { selection } = frame;
 
-      this.state.anchor = selection === null ? null : { key: selection.key, line: selection.line };
-
-      if (selection !== null) this.select(selection.key, selection.index);
+    if (selection !== null && this.activeFocus() === "feed" && this.mainScreen() !== "channel") {
+      this.state.anchor = { key: selection.key, line: selection.line };
+      this.select(selection.key, selection.index);
     }
 
     return frame;

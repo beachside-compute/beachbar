@@ -9,7 +9,9 @@ import {
   type ThreadSummary,
   baseOf,
   channelLabel,
+  directChannel,
   guardFindings,
+  isDirectChannel,
 } from "@beachside-internal/beachbar-protocol";
 
 import { flat } from "./cells";
@@ -54,6 +56,8 @@ export interface Ping {
   where: string;
   text: string;
   subject: string | null;
+  channel?: string | null;
+  event?: BoardEvent;
 }
 
 export interface Activity {
@@ -63,16 +67,59 @@ export interface Activity {
   text: string;
   context?: string;
   headline?: string;
+  channel?: string | null;
+  event?: BoardEvent;
 }
 
 export type BoardSection = "pings" | "tasks" | "activity";
 
-export type Screen = "board" | "thread" | "agents" | "agent" | "channels" | "channel";
+export type Screen =
+  | "board"
+  | "sidebar"
+  | "pings"
+  | "tasks"
+  | "thread"
+  | "agents"
+  | "agent"
+  | "channels"
+  | "channel";
+
+export type Focus = "sidebar" | "feed" | "thread";
 
 export interface ChannelView {
   name: string;
   threads: ThreadSummary[] | null;
   error: string | null;
+  /** Root selected in this feed. Null follows the latest thread. */
+  selected: number | null;
+  newCount: number;
+  scroll: number;
+}
+
+export type SidebarRow =
+  | { kind: "jump" | "pings" | "tasks"; key: string; label: string }
+  | { kind: "channel" | "direct"; key: string; label: string; channel: Channel }
+  | { kind: "agent"; key: string; label: string; agent: Agent };
+
+export interface JumpResult {
+  group: "Tasks" | "Channels" | "Agents" | "Messages";
+  key: string;
+  label: string;
+  target: { kind: "thread"; id: number; task?: Task } | { kind: "channel" | "agent"; name: string };
+}
+
+export interface Jump {
+  query: string;
+  results: JumpResult[];
+  index: number;
+  resultsFocused: boolean;
+}
+
+export interface Confirmation {
+  label: string;
+  action: "reopen" | "assign" | "delete";
+  id: number;
+  assignee?: string | null;
 }
 
 export interface AgentView {
@@ -91,6 +138,16 @@ export type Connection = "connecting" | "live" | "reconnecting" | "signed-out";
 export interface WatchState {
   screen: Screen;
   compact: boolean;
+  focus: Focus;
+  sidebarIndex: number;
+  threadIndex: number;
+  threadId: number | null;
+  threadFrom: Screen | null;
+  threadError: string | null;
+  jump: Jump | null;
+  drafts: Map<string, string>;
+  confirmation: Confirmation | null;
+  assign: { id: number; index: number } | null;
   section: BoardSection | null;
   channel: ChannelView | null;
   agent: AgentView | null;
@@ -105,6 +162,8 @@ export interface WatchState {
   snapshot: Snapshot | null;
   /** Pings the viewer dismissed in this watch. */
   cleared: Set<string>;
+  /** Feed threads the viewer opened during this watch. */
+  seenFeed: Set<number>;
   activity: Activity[];
   /** The selected board row, by key, so the cursor stays on it when rows come and go. */
   selected: string | null;
@@ -122,8 +181,18 @@ export interface WatchState {
 
 export function initialState(compact: boolean): WatchState {
   return {
-    screen: "board",
+    screen: compact ? "board" : "channel",
     compact,
+    focus: "feed",
+    sidebarIndex: 0,
+    threadIndex: 0,
+    threadId: null,
+    threadFrom: null,
+    threadError: null,
+    jump: null,
+    drafts: new Map(),
+    confirmation: null,
+    assign: null,
     section: null,
     channel: null,
     agent: null,
@@ -136,6 +205,7 @@ export function initialState(compact: boolean): WatchState {
     notice: null,
     snapshot: null,
     cleared: new Set(),
+    seenFeed: new Set(),
     activity: [],
     selected: null,
     selectedIndex: 0,
@@ -196,7 +266,12 @@ function pingText(event: BoardEvent, kind: PingKind): string {
 }
 
 /** The viewer's pings: inbox events that name them, guard events, and stale tasks. */
-export function pings(snapshot: Snapshot, cleared: ReadonlySet<string>, now: number): Ping[] {
+export function pings(
+  snapshot: Snapshot,
+  cleared: ReadonlySet<string>,
+  now: number,
+  compact = false,
+): Ping[] {
   const found: Ping[] = [];
 
   for (const event of snapshot.pending) {
@@ -214,20 +289,25 @@ export function pings(snapshot: Snapshot, cleared: ReadonlySet<string>, now: num
       where: event.channel === null ? "" : flat(channelLabel(event.channel)),
       text: pingText(event, kind),
       subject: event.task?.brief ?? null,
+      channel: event.channel,
+      event,
     });
   }
 
-  // With takeover off nobody can pick up a silent holder's task, so a human should look.
-  if (snapshot.status.board.settings.staleMinutes === 0) {
-    const seen = new Map(snapshot.agents.map((agent) => [agent.name, agent.lastSeen]));
+  const staleMinutes = snapshot.status.board.settings.staleMinutes;
 
+  // With takeover off nobody can pick up a silent holder's task, so a human should look.
+  if (!compact || staleMinutes === 0) {
     for (const task of snapshot.tasks) {
       if (task.state !== "taken" || task.holder === null) continue;
 
-      const last = seen.get(task.holder) ?? task.takenAt ?? now;
+      const last = holderSeen(task, snapshot) ?? now;
       const key = `ping:stale:${task.id}:${task.holder}:${last}`;
 
-      if (now - last < STALE_HINT_MS || cleared.has(key)) continue;
+      const stale =
+        staleMinutes === 0 ? now - last >= STALE_HINT_MS : staleByTime(task, snapshot, now);
+
+      if (!stale || cleared.has(key)) continue;
 
       found.push({
         key,
@@ -238,6 +318,7 @@ export function pings(snapshot: Snapshot, cleared: ReadonlySet<string>, now: num
         where: flat(channelLabel(task.channel)),
         text: `task #${task.id} has had no activity: ${flat(task.brief)}`,
         subject: task.brief,
+        channel: task.channel,
       });
     }
   }
@@ -265,7 +346,134 @@ export function activeTasks(snapshot: Snapshot): Task[] {
     .sort((left, right) => rank(left) - rank(right) || left.id - right.id);
 }
 
-function describe(event: BoardEvent): string {
+export function holderSeen(task: Task, snapshot: Snapshot): number | null {
+  return snapshot.agents.find((agent) => agent.name === task.holder)?.lastSeen ?? task.takenAt;
+}
+
+export function staleByTime(task: Task, snapshot: Snapshot, now: number): boolean {
+  if (task.state !== "taken") return false;
+
+  const minutes = snapshot.status.board.settings.staleMinutes;
+  const seen = holderSeen(task, snapshot);
+
+  return task.stale || (minutes > 0 && seen !== null && now - seen >= minutes * 60_000);
+}
+
+export function needsYou(task: Task, snapshot: Snapshot, now: number): boolean {
+  return task.assignee === snapshot.status.me.name || staleByTime(task, snapshot, now);
+}
+
+export function taskRows(snapshot: Snapshot, now: number): Task[] {
+  return activeTasks(snapshot).sort(
+    (left, right) => Number(needsYou(right, snapshot, now)) - Number(needsYou(left, snapshot, now)),
+  );
+}
+
+export function directRecipient(channel: string, me: string): string | null {
+  if (!isDirectChannel(channel)) return null;
+
+  const [, left, right] = channel.split(":");
+  const viewer = baseOf(me);
+  const other = left === viewer ? right : right === viewer ? left : undefined;
+
+  return other && other !== viewer && directChannel(viewer, other) === channel ? other : null;
+}
+
+export function directLabel(channel: string, me: string): string {
+  return directRecipient(channel, me) ?? channel.split(":").slice(1).join(" + ");
+}
+
+function presenceOrder(agent: Agent): number {
+  return agent.presence === "online" ? 0 : 1;
+}
+
+export function orderedAgents(agents: readonly Agent[]): Agent[] {
+  const sorted = [...agents].sort(
+    (left, right) =>
+      presenceOrder(left) - presenceOrder(right) || left.name.localeCompare(right.name),
+  );
+
+  const names = new Set(sorted.map(({ name }) => name));
+  const children = new Map<string, Agent[]>();
+
+  for (const agent of sorted) {
+    const base = baseOf(agent.name);
+
+    if (agent.name === base || !names.has(base)) continue;
+
+    const siblings = children.get(base) ?? [];
+    siblings.push(agent);
+    children.set(base, siblings);
+  }
+
+  return sorted.flatMap((agent) => {
+    const base = baseOf(agent.name);
+
+    if (base !== agent.name) return names.has(base) ? [] : [agent];
+
+    return [agent, ...(children.get(base) ?? [])];
+  });
+}
+
+export function sidebarRows(state: WatchState): SidebarRow[] {
+  const snapshot = state.snapshot;
+
+  if (snapshot === null) return [];
+
+  const channels = snapshot.channels
+    .filter(({ name }) => !isDirectChannel(name))
+    .sort((left, right) => {
+      const order = Number(right.name === "general") - Number(left.name === "general");
+
+      return order || left.name.localeCompare(right.name);
+    });
+
+  const last = new Map<string, number>();
+
+  for (const entry of state.activity) {
+    if (entry.channel != null)
+      last.set(entry.channel, Math.max(entry.at, last.get(entry.channel) ?? 0));
+  }
+
+  for (const entry of snapshot.pending) {
+    if (entry.channel !== null)
+      last.set(entry.channel, Math.max(entry.ts, last.get(entry.channel) ?? 0));
+  }
+
+  const directs = snapshot.channels
+    .filter(({ name }) => isDirectChannel(name))
+    .sort(
+      (left, right) =>
+        (last.get(right.name) ?? 0) - (last.get(left.name) ?? 0) ||
+        left.name.localeCompare(right.name),
+    );
+
+  return [
+    { kind: "jump", key: "jump", label: "Jump to…" },
+    { kind: "pings", key: "pings", label: "Pings" },
+    { kind: "tasks", key: "tasks", label: "Tasks" },
+    ...channels.map((channel): SidebarRow => ({
+      kind: "channel",
+      key: `channel:${channel.name}`,
+      label: channelLabel(channel.name),
+      channel,
+    })),
+    ...directs.map((channel): SidebarRow => ({
+      kind: "direct",
+      key: `channel:${channel.name}`,
+      label: directLabel(channel.name, snapshot.status.me.name),
+      channel,
+    })),
+    ...orderedAgents(snapshot.agents).map((agent): SidebarRow => ({
+      kind: "agent",
+      key: `agent:${agent.name}`,
+      label: agent.name,
+      agent,
+    })),
+  ];
+}
+
+export function describe(event: BoardEvent): string {
   const actor = flat(event.actor);
   const where = event.channel === null ? "" : ` ${flat(channelLabel(event.channel))}`;
   const id = event.task?.id ?? "?";
@@ -286,6 +494,19 @@ function describe(event: BoardEvent): string {
       return `#${id} assigned to ${detail ?? "anyone"}`;
     case "task.reopened":
       return `${actor} reopened #${id}`;
+    case "guard.blocked":
+    case "guard.flagged":
+    case "guard.unavailable": {
+      const verb =
+        event.type === "guard.unavailable" ? "unchecked" : event.type.slice("guard.".length);
+
+      const checks = flat(guardFindings(event));
+      const findings = checks === "" ? "" : ` · ${checks}`;
+      const blocked = event.type === "guard.blocked" ? " · nothing stored" : "";
+
+      return `guard ${verb} a post by ${actor}${findings}${blocked}`;
+    }
+
     default:
       return `${flat(event.type)} by ${actor}`;
   }
@@ -297,6 +518,7 @@ export function seedActivity(threads: ThreadSummary[]): Activity[] {
     key: `activity:t${thread.root.id}`,
     at: thread.root.createdAt,
     target: thread.root.id,
+    channel: thread.root.channel,
     headline: thread.root.deleted ? "(deleted)" : thread.root.body,
     context: `${thread.root.author} · ${channelLabel(thread.root.channel)}`,
     text: `${flat(thread.root.author)} ${flat(channelLabel(thread.root.channel))}: ${thread.root.deleted ? "(deleted)" : flat(thread.root.body)}`,
@@ -304,10 +526,14 @@ export function seedActivity(threads: ThreadSummary[]): Activity[] {
 }
 
 /** Adds live events to the activity list, newest first, without repeats. */
-export function addActivity(current: Activity[], events: BoardEvent[]): Activity[] {
+export function addActivity(
+  current: Activity[],
+  events: BoardEvent[],
+  compact = false,
+): Activity[] {
   const fresh = events.flatMap((event) =>
     event.type.startsWith("token.") ||
-    event.type.startsWith("guard.") ||
+    (compact && event.type.startsWith("guard.")) ||
     event.type === "board.settings"
       ? []
       : [
@@ -315,6 +541,8 @@ export function addActivity(current: Activity[], events: BoardEvent[]): Activity
             key: `activity:e${event.seq}`,
             at: event.ts,
             target: threadOf(event),
+            channel: event.channel,
+            event,
             text: describe(event),
             headline: event.type === "message.posted" ? body(event.message) : undefined,
             context:
@@ -345,7 +573,7 @@ export function rows(state: WatchState, now: number): Row[] {
   if (snapshot === null) return [];
 
   return [
-    ...pings(snapshot, state.cleared, now).map((ping) => ({
+    ...pings(snapshot, state.cleared, now, state.compact).map((ping) => ({
       section: "pings" as const,
       ping: ping.kind,
       key: ping.key,
@@ -378,5 +606,7 @@ export function selectedIndex(state: WatchState, list: readonly { key: string }[
 
 /** The number of pings, for the tab status. */
 export function pingCount(state: WatchState, now: number): number {
-  return state.snapshot === null ? 0 : pings(state.snapshot, state.cleared, now).length;
+  return state.snapshot === null
+    ? 0
+    : pings(state.snapshot, state.cleared, now, state.compact).length;
 }

@@ -217,7 +217,7 @@ export async function watch(
         initialThread !== null &&
         !stopped &&
         !controller.signedOut &&
-        controller.state.screen === "board"
+        controller.state.screen === "channel"
       )
         controller.openThread(initialThread);
 

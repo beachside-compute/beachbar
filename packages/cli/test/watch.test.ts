@@ -19,6 +19,7 @@ import { BoardError } from "@beachside-internal/beachbar-protocol";
 
 import { cells, safeText } from "../src/watch/cells";
 import { type WatchSource, WatchController } from "../src/watch/controller";
+import { ownerActions } from "../src/watch/management";
 import { watchOnce } from "../src/watch/run";
 import { programStatus, sequence } from "../src/watch/program-status";
 import { BUILT_IN_THEMES, loadTheme } from "../src/watch/theme";
@@ -133,6 +134,14 @@ class FakeSource implements WatchSource {
     return this.agentsValue;
   }
 
+  searchCalls: string[] = [];
+
+  async search(words: string): Promise<Message[]> {
+    this.searchCalls.push(words);
+
+    return [];
+  }
+
   async agentMessages(_author: string, _before: number | null): Promise<Message[]> {
     return [];
   }
@@ -216,32 +225,21 @@ describe("beachbar watch", () => {
   });
 
   test("help explains ping symbols, scrolls in a short pane, and preserves the selection", async () => {
-    const { controller } = await loaded();
-    const selected = controller.frame(24, 9).selection;
-
+    const { controller } = await loaded(new FakeSource(), false);
+    await controller.key("p");
     await controller.key("?");
-
-    const help = frameText(controller.frame(24, 9));
-
-    expect(help).toContain("Watch help");
-    expect(help).toContain("Keys");
-    expect(help).toContain("↑↓ / j k  Move");
-
+    expect(frameText(controller.frame(40, 12))).toContain("Watch help");
     await controller.key("pagedown");
-    await controller.key("down");
-    await controller.key("down");
-
+    await controller.key("pagedown");
+    await controller.key("pagedown");
+    await controller.key("pagedown");
     const legend = frameText(controller.frame(40, 16));
-
     expect(legend).toContain("@ Mention");
     expect(legend).toContain("» Direct message");
     expect(legend).toContain("↩ Thread reply");
-    expect(legend).toContain("# Task update");
     expect(await controller.key("x")).toBe("none");
-
     await controller.key("escape");
-
-    expect(controller.frame(24, 9).selection).toEqual(selected);
+    expect(controller.state.screen).toBe("pings");
     expect(controller.state.cleared.size).toBe(0);
   });
 
@@ -251,49 +249,38 @@ describe("beachbar watch", () => {
     expect(source.peeks).toEqual([true]);
   });
 
-  test("Enter opens the thread and Esc returns to the same waiting ping", async () => {
-    const { controller, source } = await loaded();
-    const before = controller.frame(40, 20).selection;
-
+  test("Enter opens a ping and Escape restores Pings without dismissing it", async () => {
+    const { controller, source } = await loaded(new FakeSource(), false);
     let arrive: () => void = () => {};
 
     source.threadDelay = new Promise((resolve) => {
       arrive = resolve;
     });
 
-    expect(await controller.key("return")).toBe("redraw");
-    expect(frameText(controller.frame(40, 20))).toContain("loading #4…");
+    await controller.key("p");
+    await controller.key("return");
+    expect(frameText(controller.frame(46, 26))).toContain("Loading thread…");
     arrive();
     await controller.opened();
     expect(source.opened).toEqual([4]);
-
-    const thread = frameText(controller.frame(40, 20));
-
-    expect(thread).toContain("#4 #general · task taken by worker-1");
-    expect(thread).toContain("esc back");
-
+    expect(frameText(controller.frame(46, 26))).toContain("should the limiter be per route?");
     await controller.key("escape");
 
-    const board = controller.frame(40, 20);
-
-    expect(frameText(board)).toContain("Pings 1");
-    expect(board.selection).toEqual(before);
-    expect(controller.tabStatus()).toMatchObject({
-      state: "blocked",
-      message: "fix-auth: 1 ping",
-    });
+    expect(controller.state.screen).toBe("pings");
+    expect(pingCount(controller.state, NOW)).toBe(1);
+    expect(controller.tabStatus()).toMatchObject({ state: "blocked", message: "fix-auth: 1 ping" });
   });
 
-  test("opening a thread by ID returns to the board without dismissing its ping", async () => {
-    const { controller, source } = await loaded();
+  test("local navigation can open a thread by ID and return to the board", async () => {
+    const { controller, source } = await loaded(new FakeSource(), false);
 
-    expect(controller.openThread(4)).toBe("redraw");
+    expect(controller.navigate(4)).toBe("redraw");
     await controller.opened();
     expect(source.opened).toEqual([4]);
-    expect(frameText(controller.frame(40, 20))).toContain("#4 #general");
-
-    await controller.key("escape");
-    expect(frameText(controller.frame(40, 20))).toContain("Pings 1");
+    expect(controller.state.thread?.root.id).toBe(4);
+    expect(controller.navigate(null)).toBe("redraw");
+    expect(controller.state.screen).toBe("channel");
+    expect(pingCount(controller.state, NOW)).toBe(1);
   });
 
   test("the cursor moves over tasks and activity, and q quits", async () => {
@@ -307,13 +294,12 @@ describe("beachbar watch", () => {
   });
 
   test("agents and channels are views of their own", async () => {
-    const { controller } = await loaded();
+    const { controller } = await loaded(new FakeSource(), false);
 
     await controller.key("a");
-    expect(frameText(controller.frame(40, 10))).toContain("● worker-1 worker · 1m · #4");
-
+    expect(frameText(controller.frame(46, 26))).toMatch(/● worker-1 +#4/);
     await controller.key("c");
-    expect(frameText(controller.frame(40, 10))).toContain("#general");
+    expect(frameText(controller.frame(46, 26))).toContain("# general");
   });
 
   test("with takeover off, a silent holder's task becomes a ping", async () => {
@@ -438,15 +424,15 @@ describe("beachbar watch: hostile and wide text", () => {
       replies: [{ ...message(8, "worker-1", "secret", id), deleted: true }],
     });
 
-    const { controller } = await loaded(source);
+    const { controller } = await loaded(source, false);
 
-    await controller.key("return");
+    controller.openThread(4);
     await controller.opened();
 
-    const text = frameText(controller.frame(40, 20));
+    const text = frameText(controller.frame(46, 26));
 
     clean(text);
-    expect(text).toContain("  line one\n  line two");
+    expect(text).toMatch(/line one\n[^\n]*line two/);
     expect(text).toContain("(deleted)");
     expect(text).not.toContain("secret");
   });
@@ -545,36 +531,37 @@ describe("beachbar watch: pings and selection", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  test("the cursor stays on its row when a ping arrives above it", async () => {
+  test("the cursor stays on its ping when a new ping arrives above it", async () => {
     const source = new FakeSource();
-    const { controller } = await loaded(source);
+    const earlier = { ...mention, seq: 8, ts: mention.ts - MINUTE };
+    source.pending = [mention, earlier];
+    const { controller } = await loaded(source, false);
 
+    await controller.key("p");
     await controller.key("down");
-    controller.frame(40, 30);
-    expect(controller.state.selected).toBe("task:4");
-
-    source.pending = [posted(12, "a new ping"), mention];
+    expect(controller.state.selected).toBe("ping:e8");
+    source.pending = [posted(12, "a new ping"), mention, earlier];
     await controller.load();
 
-    const frame = controller.frame(40, 30);
-    const selected = frame.lines.find((entry) => entry.selected);
-
-    expect(controller.state.selected).toBe("task:4");
-    expect(selected?.spans.map((part) => part.text).join("")).toContain("#4 worker-1");
+    expect(controller.state.selected).toBe("ping:e8");
+    await controller.key("x");
+    expect(controller.state.cleared).toContain("ping:e8");
   });
 
-  test("when the selected row goes away the cursor moves to its neighbour", async () => {
+  test("a vanished ping falls back to a remaining neighbour", async () => {
     const source = new FakeSource();
-    const { controller } = await loaded(source);
+    const earlier = { ...mention, seq: 8, ts: mention.ts - MINUTE };
+    source.pending = [mention, earlier];
+    const { controller } = await loaded(source, false);
 
-    controller.frame(40, 30);
-    expect(controller.state.selected).toBe("ping:e9");
-
-    source.pending = [];
+    await controller.key("p");
+    await controller.key("down");
+    expect(controller.state.selected).toBe("ping:e8");
+    source.pending = [mention];
     await controller.load();
-    controller.frame(40, 30);
+    await controller.key("x");
 
-    expect(controller.state.selected).toBe("task:4");
+    expect(controller.state.cleared).toContain("ping:e9");
   });
 
   test("x is required to dismiss a ping even when there is no thread", async () => {
@@ -653,16 +640,14 @@ describe("beachbar watch: loading", () => {
 
   test("one failed read keeps the rest of the board and shows the error", async () => {
     const source = new FakeSource();
-    const { controller } = await loaded(source);
-
+    const { controller } = await loaded(source, false);
     source.failAgents = true;
     await controller.load();
 
-    const text = frameText(controller.frame(40, 16));
-
+    const text = frameText(controller.frame(46, 26));
     expect(controller.state.snapshot?.agents).toHaveLength(1);
-    expect(text).toContain("Tasks 1 open · 1 taken");
-    expect(text.split("\n").at(-1)).toBe("agents read failed");
+    expect(text).toContain("Add a rate limiter");
+    expect(text.split("\n").at(-1)).toContain("agents read failed");
   });
 
   test("a thread that arrives after the viewer left is dropped", async () => {
@@ -804,6 +789,8 @@ describe("themes", () => {
     expect(BUILT_IN_THEMES).toEqual([
       "terminal",
       "mono",
+      "beachbar",
+      "ocean",
       "tide",
       "sand",
       "catppuccin-mocha",
@@ -929,54 +916,105 @@ describe("Rex tab status", () => {
   });
 });
 
-describe("stacked watch", () => {
-  test("uses theme roles for sections and status with neutral row titles", async () => {
-    const { controller } = await loaded(new FakeSource(), false);
-    const spans = controller.frame(90, 40).lines.flatMap((row) => row.spans);
+describe("Watch owner actions", () => {
+  test("shows the owner actions for each task state", () => {
+    const viewer = status();
+    viewer.me = { ...viewer.me, name: "syn", role: "owner" };
 
-    expect(spans).toContainEqual({ text: "Pings", role: "ping" });
-    expect(spans).toContainEqual({ text: "Tasks", role: "accent" });
-    expect(spans).toContainEqual({ text: "Activity", role: "info" });
-    expect(spans).toContainEqual({ text: "Open", role: "positive" });
-    expect(spans).toContainEqual({ text: "Write the docs for the limiter", role: "heading" });
+    expect(ownerActions(task(1, "open", "Open"), viewer)).toEqual(["reply", "take", "assign"]);
+    expect(ownerActions(task(2, "taken", "Mine", "syn"), viewer)).toEqual([
+      "reply",
+      "done",
+      "release",
+    ]);
+    const held = task(3, "taken", "Held", "worker-1");
+
+    expect(ownerActions(held, viewer)).toEqual(["reply", "reopen", "assign"]);
+    expect(ownerActions({ ...held, stale: true }, viewer)).toEqual([
+      "reply",
+      "reopen",
+      "assign",
+      "take",
+    ]);
+    expect(ownerActions(task(4, "done", "Done"), viewer)).toEqual(["reply", "reopen"]);
   });
 
-  test("opens sections and returns to the selected waiting ping after reading its thread", async () => {
-    const source = new FakeSource();
+  test.each(["worker", "lead", "archived"] as const)(
+    "shows read-only mode for %s",
+    async (mode) => {
+      const source = new FakeSource();
+      source.statusValue.me.role = mode === "archived" ? "owner" : mode;
+      source.statusValue.board.archived = mode === "archived";
 
-    source.pending = [
-      mention,
-      {
-        ...mention,
-        seq: 10,
-        ts: mention.ts - 1,
-        message: message(8, "worker-1", "Already visible. Here is the additional context."),
-      },
-    ];
+      const { controller } = await loaded(source, false);
+      const frame = controller.frame(100, 30);
 
-    const { controller } = await loaded(source, false);
-    const frame = () => frameText(controller.frame(60, 20));
+      expect(frame.input).toBeUndefined();
+      expect(frameText(frame)).toContain(
+        `read-only: watching as lead (${source.statusValue.me.role})`,
+      );
+      expect(frameText(frame)).not.toContain("Message #general");
+      expect(ownerActions(task(1, "open", "Open"), source.statusValue)).toEqual([]);
+    },
+  );
+});
 
-    expect(frame()).toContain("1 more ping");
-    expect(frame()).toContain("Add a rate limiter");
-    expect(await controller.key("space")).toBe("none");
-    await controller.key("down");
-
-    await controller.key("return");
-    expect(controller.state.section).toBe("pings");
-    expect(frame()).not.toContain("Tasks");
-    const selection = controller.frame(60, 20).selection;
-
-    await controller.key("return");
+describe("interactive Watch layout and navigation", () => {
+  test("fits every pane and overlay at both width breakpoints", async () => {
+    const { controller } = await loaded(new FakeSource(), false);
+    controller.openThread(4);
     await controller.opened();
-    expect(frame()).toContain("worker-1 ·");
-    expect(frame()).toContain("should the limiter be per route?");
+
+    for (const width of [1, 8, 40, 46, 99, 100, 149, 150, 160, 200]) {
+      for (const overlay of ["", "?", "/"]) {
+        if (overlay !== "") await controller.key(overlay);
+        const frame = controller.frame(width, 32);
+        expect(frame.lines).toHaveLength(32);
+
+        for (const line of frame.lines) {
+          expect(stringWidth(line.spans.map((span) => span.text).join(""))).toBe(width);
+        }
+
+        if (overlay !== "") await controller.key("escape");
+      }
+    }
+
+    const narrow = frameText(controller.frame(46, 30));
+    const medium = frameText(controller.frame(100, 30));
+    const wide = frameText(controller.frame(160, 30));
+    expect(narrow).not.toContain("Jump to");
+    expect(medium).toContain("Jump to");
+    expect(medium).not.toContain("1 thread · 0 tasks");
+    expect(wide).toContain("1 thread · 0 tasks");
+    expect(wide).toMatch(/Thread.*#4/);
+    expect(controller.state.thread?.root.id).toBe(4);
+  });
+
+  test("jump resolves prefixed results locally and only searches plain words", async () => {
+    const source = new FakeSource();
+    const { controller } = await loaded(source, false);
+    controller.frame(100, 30);
+    await controller.key("tab");
+    const focus = controller.state.focus;
+
+    await controller.key("/", false);
+
+    for (const query of ["#4", "@worker", "#gen", "li"]) {
+      controller.updateInput(query);
+      expect(controller.state.jump?.query).toBe(query);
+    }
+
+    controller.updateInput("#4");
+    expect(controller.state.jump?.results[0]?.label).toContain("#4");
+    expect(source.searchCalls).toEqual([]);
+    controller.updateInput("limiter");
+    await Bun.sleep(300);
+    expect(source.searchCalls).toEqual(["limiter"]);
     await controller.key("escape");
-    expect(controller.state.section).toBe("pings");
-    expect(controller.frame(60, 20).selection).toEqual(selection);
-    expect(pingCount(controller.state, NOW)).toBe(2);
-    await controller.key("escape");
-    expect(controller.state.section).toBeNull();
+
+    expect(controller.state.jump).toBeNull();
+    expect(controller.state.focus).toBe(focus);
+    expect(source.peeks.every(Boolean)).toBe(true);
   });
 
   test("opens an agent's visible messages and keeps the selection when leaving a thread", async () => {
@@ -1001,7 +1039,7 @@ describe("stacked watch", () => {
     const frame = () => frameText(controller.frame(65, 20));
 
     await controller.key("a");
-    expect(frame()).toContain("Last seen 3h ago");
+    expect(frame()).toContain("○ worker-2");
     await controller.key("down");
     await controller.key("return");
     expect(reads).toEqual([["worker-2", null]]);
@@ -1040,19 +1078,19 @@ describe("stacked watch", () => {
 
     for (let page = 0; page < 10; page += 1) await controller.key("pagedown");
 
-    expect(frameText(controller.frame(60, 20))).toContain("Older messages…");
+    expect(frameText(controller.frame(60, 20))).toContain("More messages · ⏎ load");
 
     const request = controller.key("return");
 
     await controller.key("return");
-    expect(frameText(controller.frame(60, 20))).toContain("Loading older messages…");
+    expect(frameText(controller.frame(60, 20))).toContain("Loading messages…");
     expect(reads).toEqual([null, 11]);
 
     deliver([message(10, "worker-1", "Older")]);
     await request;
     expect(controller.state.agent?.messages).toHaveLength(51);
     expect(controller.state.selected).toBe("agent-message:10");
-    expect(frameText(controller.frame(60, 20))).not.toContain("Older messages…");
+    expect(frameText(controller.frame(60, 20))).not.toContain("More messages · ⏎ load");
   });
 
   test("browses private channels using the board's scoped thread read", async () => {
@@ -1080,7 +1118,7 @@ describe("stacked watch", () => {
     };
 
     await controller.key("c");
-    expect(frame()).toContain("Private · owner, worker");
+    expect(frame()).toContain("# dm-owner-worker private");
     await controller.key("down");
     await controller.key("return");
     expect(reads).toEqual(["dm-owner-worker"]);
@@ -1095,91 +1133,80 @@ describe("stacked watch", () => {
 });
 
 describe("on OpenTUI", () => {
-  test("draws the frame and reacts to keys in a real renderer", async () => {
+  test("preserves multiline drafts and input position through live resize", async () => {
     const tui = await import("@opentui/core");
     const { createTestRenderer } = await import("@opentui/core/testing");
     const { mount } = await import("../src/watch/app");
-    const setup = await createTestRenderer({ width: 40, height: 16 });
+
+    await using setup = await createTestRenderer({ width: 46, height: 28, kittyKeyboard: true });
+
     const source = new FakeSource();
-    const writes: string[] = [];
     const replies: Array<{ body: string; replyTo: number | null }> = [];
-    source.pending = [{ ...mention, reason: "thread" }];
+    const root = message(4, "syn", "Verify the redesign");
+    const open = task(4, "open", root.body);
+    let rejectSend = true;
+    let quit = false;
 
-    const taken = task(4, "taken", "Add a rate limiter", "lead");
-    let managed = task(4, "open", taken.brief);
-
-    source.tasks = async (state) => (managed.state === state ? [managed] : []);
-    source.thread = async (id) => ({
-      root: message(id, "owner", taken.brief),
-      task: managed,
-      replies: [],
-    });
+    source.statusValue.me = { ...source.statusValue.me, role: "owner", name: "syn" };
+    source.thread = async () => ({ root, task: open, replies: [] });
 
     const controller = new WatchController(source, {
       now: () => NOW,
       writer: {
-        addTask: async (_channel, body) => {
-          writes.push(body);
-
-          return { message: message(11, "lead", body), task: null, warnings: [] };
-        },
-        done: async (_id, note) => {
-          writes.push(note);
-
-          return (managed = { ...taken, state: "done" });
-        },
-        reopen: async () => (managed = { ...taken, state: "open", holder: null }),
-        release: async () => (managed = { ...taken, state: "open", holder: null }),
+        addTask: async (_channel, body) => ({
+          message: message(11, "syn", body),
+          task: null,
+          warnings: [],
+        }),
+        dm: async (_recipient, body) => ({
+          message: message(13, "syn", body),
+          task: null,
+          warnings: [],
+        }),
+        take: async () => open,
+        done: async () => open,
+        reopen: async () => open,
+        release: async () => open,
+        assign: async () => open,
+        deleteMessage: async () => root,
         post: async ({ body, replyTo }) => {
+          if (rejectSend)
+            throw new BoardError("UNAVAILABLE", "retry", "Write temporarily unavailable");
+
           replies.push({ body, replyTo });
 
-          return { message: message(12, "lead", body, replyTo), task: null, warnings: [] };
+          return { message: message(12, "syn", body, replyTo), task: null, warnings: [] };
         },
       },
     });
 
     await controller.load();
     controller.connection("live");
+    controller.openThread(4);
+    await controller.opened();
+
     const reports: string[] = [];
-    let quit = false;
 
     mount(
       tui,
       setup.renderer,
       controller,
-      loadTheme("tide", {}),
+      loadTheme("ocean", {}),
       (state, text) => reports.push(`${state} ${text}`),
       () => {
         quit = true;
       },
     );
 
-    await setup.renderOnce();
+    const input = () => setup.renderer.root.getRenderable("watch-composer");
+    const jump = () => setup.renderer.root.getRenderable("watch-jump");
 
-    const board = setup.captureCharFrame();
-
-    // OpenTUI measures ↩ as one cell. The selected row should still reach the last column.
-    const selected = setup
-      .captureSpans()
-      .lines.find((row) => row.spans.some((part) => part.text.includes("↩")));
-
-    expect(selected?.spans.map((part) => part.bg.toInts().slice(0, 3))).toEqual(
-      selected?.spans.map(() => [43, 66, 86]),
-    );
-    expect(selected?.spans.reduce((width, part) => width + part.width, 0)).toBe(40);
-
-    expect(board).toContain("fix-auth · lead");
-    expect(board).toContain("Pings  1 waiting");
-    expect(reports.at(-1)).toBe("blocked fix-auth: 1 ping");
-
-    // A lone Esc reaches the app only after the parser's escape-sequence timeout.
-    const until = async (predicate: (frame: string) => boolean): Promise<string> => {
+    // A lone Esc can reach the app after the parser's escape-sequence timeout.
+    const until = async (predicate: () => boolean): Promise<void> => {
       for (let attempt = 0; attempt < 100; attempt += 1) {
         await setup.renderOnce();
 
-        const frame = setup.captureCharFrame();
-
-        if (predicate(frame)) return frame;
+        if (predicate()) return;
 
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
@@ -1187,81 +1214,80 @@ describe("on OpenTUI", () => {
       throw new Error(`frame never matched:\n${setup.captureCharFrame()}`);
     };
 
-    setup.mockInput.pressKey("?");
-    await until((frame) => frame.includes("Watch help") && frame.includes("↑↓ / j k  Move"));
-
-    setup.mockInput.pressEscape();
-    await until((frame) => frame.includes("Pings  1 waiting"));
-
     setup.mockInput.pressKey("r");
-    await until((frame) => frame.includes("Reply to #4"));
-    expect(await controller.submit("界".repeat(6_000))).toBe("redraw");
-    expect(frameText(controller.frame(80, 16))).toContain("1616 UTF-8 bytes over");
-    expect(controller.navigate(5)).toBe("redraw");
-    expect(await controller.submit("This was meant for #4")).toBe("none");
+    await until(() => input() instanceof tui.TextareaRenderable);
+
+    const editor = input();
+
+    if (!(editor instanceof tui.TextareaRenderable)) throw new Error("Composer was not mounted");
+
+    expect(editor).not.toBeInstanceOf(tui.InputRenderable);
+    expect(setup.captureCharFrame()).toContain("Reply as syn");
+
+    const narrowLeft = editor.left;
+
+    await setup.mockInput.typeText("first line");
+    setup.mockInput.pressEnter({ shift: true });
+    await setup.mockInput.typeText("second line");
+
+    const draft = "first line\nsecond line";
+
+    expect(editor.plainText).toBe(draft);
     expect(replies).toEqual([]);
-    await controller.opened();
 
-    expect(controller.navigate(null)).toBe("redraw");
-    setup.mockInput.pressKey("r");
-    await until((frame) => frame.includes("Reply to #4"));
-    await setup.mockInput.typeText("Use per-route limits");
-    setup.mockInput.pressEnter();
-    await until((frame) => frame.includes("Replied to #4"));
-    expect(replies).toEqual([{ body: "Use per-route limits", replyTo: 4 }]);
+    setup.resize(160, 30);
+    await until(() => editor.left !== narrowLeft);
+    expect(input()).toBe(editor);
+    expect(editor.plainText).toBe(draft);
 
-    setup.mockInput.pressEnter();
-    await until((frame) => frame.includes("esc back"));
+    const surface = setup
+      .captureSpans()
+      .lines[0]?.spans.map((part) => part.bg.toInts().slice(0, 3));
+
+    expect(surface).toContainEqual([11, 16, 32]);
+    expect(reports.some((report) => report.includes("fix-auth"))).toBe(true);
 
     setup.mockInput.pressEscape();
-    await until((frame) => frame.includes("x Dismiss") && frame.includes("Pings  1 waiting"));
+    await until(() => input() === undefined);
+    setup.mockInput.pressKey("r");
+    await until(() => input() instanceof tui.TextareaRenderable);
 
-    expect(reports.at(-1)).toBe("blocked fix-auth: 1 ping");
+    const restored = input();
 
-    setup.mockInput.pressKey("x");
-    await until((frame) => frame.includes("Pings  0 waiting"));
-    expect(reports.at(-1)).toBe("idle fix-auth: 1 open task");
+    if (!(restored instanceof tui.TextareaRenderable)) throw new Error("Composer was not restored");
 
-    setup.mockInput.pressKey("n");
-    await until((frame) => frame.includes("New task in #general"));
-    await setup.mockInput.typeText("Run QA queue");
+    expect(restored.plainText).toBe(draft);
+
     setup.mockInput.pressEnter();
-    await until((frame) => frame.includes("Task #11 added"));
+    await until(() => setup.captureCharFrame().includes("Write temporarily unavailable"));
+    expect(restored.plainText).toBe(draft);
+    expect(replies).toEqual([]);
 
-    expect(writes).toEqual(["Run QA queue"]);
-    expect(quit).toBe(false);
+    rejectSend = false;
+    setup.mockInput.pressEnter();
+    await until(() => input() === undefined && replies.length === 1);
+    expect(replies).toEqual([{ body: draft, replyTo: 4 }]);
 
-    expect(await controller.key("m")).toBe("none");
-    expect(await controller.key("R")).toBe("redraw");
-    expect(frameText(controller.frame(40, 16))).toContain("Reply to #4");
-    await controller.key("escape");
+    setup.mockInput.pressKey("k", { ctrl: true });
+    await until(() => jump() instanceof tui.InputRenderable);
+    await setup.mockInput.typeText("#gen");
+    await until(() =>
+      setup
+        .captureSpans()
+        .lines.some((row) =>
+          row.spans.some(
+            (part) =>
+              part.text.includes("gen") && (part.attributes & tui.TextAttributes.UNDERLINE) !== 0,
+          ),
+        ),
+    );
+    setup.mockInput.pressEscape();
+    await until(() => jump() === undefined);
 
-    managed = taken;
-    await controller.key("f5");
-    setup.mockInput.pressKey("m");
-
-    const menu = await until((frame) => frame.includes("Mark done"));
-
-    expect(menu).toContain("Release task");
-    expect(menu).not.toMatch(/Take task|Completed tasks|New task|Reply/);
-    await controller.key("return");
-
-    expect(await controller.submit("   ")).toBe("redraw");
-    expect(frameText(controller.frame(40, 16))).toContain("Enter some text");
-    expect(await controller.submit("Verified the fix")).toBe("redraw");
-    expect(writes).toEqual(["Run QA queue", "Verified the fix"]);
-    expect(managed.state).toBe("done");
-
-    controller.openThread(4);
-    await controller.opened();
-    await controller.key("m");
-    expect(frameText(controller.frame(40, 16))).toContain("Reopen task");
-    await controller.key("return");
-
-    expect(managed.state).toBe("open");
+    setup.mockInput.pressKey("t", { shift: true });
+    await until(() => controller.state.screen === "tasks");
 
     setup.mockInput.pressKey("q");
     await until(() => quit);
-    await setup.dispose();
   });
 });

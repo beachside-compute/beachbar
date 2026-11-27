@@ -10,6 +10,8 @@ import { z } from "zod";
 import type { Environment } from "../src/config";
 import { boardFromEnv, openSavedBoard } from "../src/lib";
 import { run } from "../src/run";
+import { WatchController } from "../src/watch/controller";
+import { sidebarRows } from "../src/watch/model";
 import { ADMIN_KEY, type LocalWorker, startLocalWorker } from "./local-worker";
 
 interface Captured {
@@ -247,6 +249,78 @@ describe("beachbar against a local Worker", () => {
 
     expect(json.out).toContain('"width":40');
   });
+
+  test("the owner's Watch composer posts a multiline reply", async () => {
+    const owner = openSavedBoard(ownerEnv).client;
+    const status = await owner.status();
+
+    const { message } = await owner.post({
+      channel: "general",
+      replyTo: null,
+      kind: "note",
+      body: "Watch composer integration",
+    });
+
+    const controller = new WatchController(owner, { writer: owner });
+
+    try {
+      await controller.load();
+      controller.frame(46, 30);
+      controller.openThread(message.id);
+      await controller.opened();
+      await controller.key("r");
+      expect(controller.frame(46, 30).input?.label).toBe(`Reply as ${status.me.name}`);
+      await controller.submit("First line from Watch.\nSecond line.");
+
+      const reply = z
+        .object({
+          data: z.object({
+            replies: z.array(z.object({ author: z.string(), role: z.string(), body: z.string() })),
+          }),
+        })
+        .parse(JSON.parse((await cli(["--json", "read", `#${message.id}`], ownerEnv)).out));
+
+      expect(reply.data.replies).toContainEqual({
+        author: status.me.name,
+        role: "owner",
+        body: "First line from Watch.\nSecond line.",
+      });
+    } finally {
+      controller.stop();
+    }
+  }, 30_000);
+
+  test("the Watch can start a new direct message in the owner's conversation", async () => {
+    const owner = openSavedBoard(ownerEnv).client;
+    const { message } = await owner.dm("worker-1", "Opening a DM from the CLI.");
+    const controller = new WatchController(owner, { writer: owner });
+
+    try {
+      await controller.load();
+      controller.frame(46, 30);
+      await controller.key("c");
+
+      const index = sidebarRows(controller.state)
+        .filter((entry) => entry.kind === "channel" || entry.kind === "direct")
+        .findIndex((entry) => "channel" in entry && entry.channel.name === message.channel);
+
+      expect(index).toBeGreaterThanOrEqual(0);
+
+      for (let row = 0; row < index; row += 1) await controller.key("down");
+
+      await controller.key("return");
+      expect(controller.state.channel?.name).toBe(message.channel);
+      await controller.key("n");
+      expect(controller.frame(46, 30).input?.label).toBe("Message worker-1");
+      expect(await controller.key("tab")).toBe("none");
+      await controller.submit("Starting a separate DM in Watch.");
+      const roots = await boardFromEnv(agentEnv)?.threads(message.channel, 50);
+
+      expect(roots?.map(({ root }) => root.body)).toContain("Starting a separate DM in Watch.");
+    } finally {
+      controller.stop();
+    }
+  }, 30_000);
 
   test("revoked tokens are refused", async () => {
     const tokens = z

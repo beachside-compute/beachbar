@@ -234,9 +234,9 @@ describe("beachbar watch", () => {
     await controller.key("pagedown");
     await controller.key("pagedown");
     const legend = frameText(controller.frame(40, 16));
-    expect(legend).toContain("@ Mention");
-    expect(legend).toContain("» Direct message");
-    expect(legend).toContain("↩ Thread reply");
+    expect(legend).toMatch(/@ +Mention/);
+    expect(legend).toMatch(/» +Direct message/);
+    expect(legend).toMatch(/↩ +Thread reply/);
     expect(await controller.key("x")).toBe("none");
     await controller.key("escape");
     expect(controller.state.screen).toBe("pings");

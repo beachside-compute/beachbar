@@ -22,7 +22,7 @@ import {
   resultRole,
   rule,
 } from "./content-format";
-import { type Line, type Span, blank, fit, line, span } from "./frame";
+import { type Line, type Span, blank, fit, line, paneHeader, span } from "./frame";
 import { ownerActions, writable } from "./management";
 import {
   type Activity,
@@ -47,17 +47,21 @@ export interface PaneContent {
   header: Line[];
   lines: Line[];
   anchors: Map<string, number>;
+  starts?: number[];
   footer?: Line[];
   end?: boolean;
 }
 
-function pane(title: Line | null, width: number, underline = true): PaneContent {
+function pane(title: string, width: number, context = "", meta = ""): PaneContent {
   return {
-    header:
-      title === null ? [] : [title, ...(underline ? [line(span("─".repeat(width), "rule"))] : [])],
+    header: paneHeader(title, width, context, meta),
     lines: [],
     anchors: new Map(),
   };
+}
+
+function inset(text: string, role: StyleRole = "muted"): Line {
+  return line(span(" "), span(text, role));
 }
 
 function endAligned(left: Line, right: string, width: number): Line {
@@ -80,16 +84,24 @@ function card(
   content: PaneContent,
   lines: Line[],
   key: string,
-  selected: boolean,
-  pending = false,
+  {
+    selected,
+    focused,
+    pending = false,
+  }: {
+    selected: boolean;
+    focused: boolean;
+    pending?: boolean;
+  },
 ): void {
   content.anchors.set(key, content.lines.length);
 
-  for (const row of lines) {
+  for (const [index, row] of lines.entries()) {
+    const cursor = selected && focused && index === 0 ? { cursor: true } : {};
+    const entry = { ...row, selected, ...cursor };
+
     content.lines.push(
-      pending
-        ? { ...row, selected, bar: "mention" }
-        : { ...row, selected, spans: [span(" "), ...row.spans] },
+      pending ? { ...entry, bar: "mention" } : { ...entry, spans: [span(" "), ...row.spans] },
     );
   }
 }
@@ -99,7 +111,7 @@ function plural(count: number, noun: string, many = `${noun}s`): string {
 }
 
 function chip(text: string): Span {
-  return span(clip(flat(text), 24), "chip");
+  return span(` ${clip(flat(text), 22)} `, "chip");
 }
 
 function identityChip(label: string, name: string): Span {
@@ -285,27 +297,27 @@ export function feedContent(
   const threads = channel?.threads ?? [];
   const tasks = threads.filter((thread) => thread.task !== null).length;
 
-  const title = endAligned(
-    line(span(` ${label}`, "heading")),
-    `${plural(threads.length, "thread")} · ${plural(tasks, "task")} `,
-    width,
-  );
-
   const items =
     channel === null || channel.threads === null || snapshot === null
       ? []
       : feedItems(threads, state.activity, channel.name, snapshot);
 
-  const content = pane(narrow ? null : title, width, items.length === 0 || Boolean(channel?.error));
+  const counts =
+    channel === null || channel.threads === null
+      ? ""
+      : `${plural(threads.length, "thread")} · ${plural(tasks, "task")}`;
+
+  const starts: number[] = [];
+  const content = { ...pane(narrow ? "" : label, width, "", counts), starts };
 
   if (channel?.error) {
-    content.lines.push(line(span(channel.error, "error")));
+    content.lines.push(inset(channel.error, "error"));
 
     if (channel.threads === null) return content;
   }
 
   if (channel?.threads === null || channel === null || snapshot === null) {
-    content.lines.push(line(span("Loading threads…", "muted")));
+    content.lines.push(inset("Loading threads…"));
 
     return content;
   }
@@ -327,15 +339,18 @@ export function feedContent(
 
   const selected = channel.selected ?? newest;
   const room = Math.max(1, width - 1);
+  const focused = narrow || state.focus === "feed";
   let previous: number | null = null;
   let showedNew = false;
 
   for (const { thread, event, at } of items) {
     separate(content);
+    starts.push(content.lines.length);
 
-    const newDay = dayChanged(previous, at);
+    const date = dayChanged(previous, at) ? dayName(at, now) : null;
+    const showDate = date !== null && (previous !== null || date !== "Today");
 
-    if (newDay) content.lines.push(rule(dayName(at, now), width));
+    if (showDate) content.lines.push(rule(date, width));
 
     previous = at;
 
@@ -347,9 +362,9 @@ export function feedContent(
     const hasPending = pending.has(root.id) || (task !== null && pending.has(task.id));
 
     if (!showedNew && hasPending) {
-      if (newDay) separate(content);
+      if (showDate) separate(content);
 
-      content.lines.push(rule("New", width, "mention", true));
+      content.lines.push(line(span(" "), ...rule("New", room, "ping", true).spans));
       showedNew = true;
     }
 
@@ -369,11 +384,15 @@ export function feedContent(
       );
     }
 
-    card(content, rows, `thread:${root.id}`, selected === root.id, hasPending);
+    card(content, rows, `thread:${root.id}`, {
+      selected: selected === root.id,
+      focused,
+      pending: hasPending,
+    });
   }
 
   if (items.length === 0) {
-    content.lines.push(line(span(`This is the very beginning of ${label}.`, "muted")));
+    content.lines.push(inset(`This is the very beginning of ${label}.`));
   }
 
   content.end = channel.selected === null;
@@ -429,20 +448,18 @@ export function threadContent(
   const location = channel === undefined ? "" : channelLabel(channel);
   const label = id === null ? "" : `#${id}`;
 
-  const title = inSidePane
-    ? endAligned(
-        line(span(" Thread", "heading"), span(`  ${location} · ${label}`, "muted")),
-        "× ",
-        width,
-      )
-    : line(span(" ← esc  ", "muted"), span(label, "heading"), span(`  ${location}`, "muted"));
+  const context = narrow
+    ? location === ""
+      ? ""
+      : `· ${location}`
+    : [location, label].filter(Boolean).join(" · ");
 
-  const content = pane(title, width);
+  const content = pane("Thread", width, context, inSidePane ? "×" : "esc");
 
-  if (state.threadError !== null) content.lines.push(line(span(state.threadError, "error")));
+  if (state.threadError !== null) content.lines.push(inset(state.threadError, "error"));
 
   if (thread === null || snapshot === null) {
-    if (state.threadError === null) content.lines.push(line(span("Loading thread…", "muted")));
+    if (state.threadError === null) content.lines.push(inset("Loading thread…"));
 
     return content;
   }
@@ -461,7 +478,10 @@ export function threadContent(
       : taskDetails(task, root, snapshot, now, room, narrow)),
   ];
 
-  card(content, rootLines, `message:${root.id}`, focused && state.threadIndex === 0);
+  card(content, rootLines, `message:${root.id}`, {
+    selected: state.threadIndex === 0,
+    focused,
+  });
 
   if (replies.length > 0) {
     content.lines.push(blank(), rule(plural(replies.length, "reply", "replies"), width));
@@ -482,7 +502,7 @@ export function threadContent(
       content,
       [authorLine(reply, viewer, room), ...messageBody(reply, viewer, room)],
       `message:${reply.id}`,
-      focused && state.threadIndex === index + 1,
+      { selected: state.threadIndex === index + 1, focused },
     );
   }
 
@@ -675,32 +695,28 @@ export function pingContent(
 ): PaneContent {
   const { snapshot } = state;
   const found = snapshot === null ? [] : pings(snapshot, state.cleared, now);
-  const count = snapshot === null ? "0" : pingLabel(snapshot, found.length);
-
-  const content = pane(
-    line(
-      span(narrow ? " ← esc  " : " ", "muted"),
-      span("Pings", "heading"),
-      span(`  ${count} waiting`, "muted"),
-    ),
-    width,
-  );
+  const meta = snapshot === null ? "" : `${pingLabel(snapshot, found.length)} waiting`;
+  const content = pane(narrow ? "" : "Pings", width, "", meta);
 
   if (snapshot === null) return content;
 
-  if (found.length === 0) content.lines.push(line(span("Nothing needs you.", "muted")));
+  if (found.length === 0) content.lines.push(inset("Nothing needs you."));
 
   const selected = selectedIndex(state, found);
   const room = Math.max(1, width - 1);
+  const focused = narrow || state.focus === "feed";
 
   for (const [index, ping] of found.entries()) {
     separate(content);
-    card(content, pingRows(ping, snapshot, now, room, narrow), ping.key, index === selected);
+    card(content, pingRows(ping, snapshot, now, room, narrow), ping.key, {
+      selected: index === selected,
+      focused,
+    });
   }
 
   if (snapshot.more) {
     separate(content);
-    content.lines.push(line(span("more waiting: read them with beachbar inbox", "muted")));
+    content.lines.push(inset("more waiting: read them with beachbar inbox"));
   }
 
   if (narrow) {
@@ -716,23 +732,22 @@ export function taskContent(
   width: number,
   narrow: boolean,
 ): PaneContent {
-  const content = pane(
-    line(span(narrow ? " ← esc  " : " ", "muted"), span("Tasks", "heading")),
-    width,
-  );
-
   const { snapshot } = state;
+  const tasks = snapshot === null ? [] : taskRows(snapshot, now);
+  const open = tasks.filter((task) => task.state === "open").length;
+  const counts = snapshot === null ? "" : `${open} open · ${tasks.length - open} taken`;
+  const content = pane(narrow ? "" : "Tasks", width, "", counts);
 
   if (snapshot === null) return content;
 
-  const tasks = taskRows(snapshot, now);
   const keys = tasks.map((task) => ({ key: `task:${task.id}` }));
   const selected = selectedIndex(state, keys);
   const room = Math.max(1, width - 1);
+  const focused = narrow || state.focus === "feed";
   let needsLabel = false;
   let otherLabel = false;
 
-  if (tasks.length === 0) content.lines.push(line(span("No open tasks.", "muted")));
+  if (tasks.length === 0) content.lines.push(inset("No open tasks."));
 
   for (const [index, task] of tasks.entries()) {
     separate(content);
@@ -747,12 +762,10 @@ export function taskContent(
       otherLabel = true;
     }
 
-    card(
-      content,
-      taskDetails(task, null, snapshot, now, room, narrow),
-      `task:${task.id}`,
-      selected === index,
-    );
+    card(content, taskDetails(task, null, snapshot, now, room, narrow), `task:${task.id}`, {
+      selected: selected === index,
+      focused,
+    });
   }
 
   return content;

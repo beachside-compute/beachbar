@@ -52,7 +52,7 @@ export function rule(
   const room = Math.max(0, width - cells(shown) - 2);
   const before = right ? room : Math.floor(room / 2);
   const after = room - before;
-  const stroke = role === "mention" ? role : "rule";
+  const stroke = role === "ping" ? role : "rule";
 
   return line(
     span("─".repeat(before), stroke),

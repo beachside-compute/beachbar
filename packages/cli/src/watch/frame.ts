@@ -14,6 +14,7 @@ export interface Line {
   spans: Span[];
   selected: boolean;
   bar?: StyleRole;
+  cursor?: boolean;
 }
 
 export const span = (text: string, role: StyleRole = "text"): Span => ({ text, role });
@@ -38,6 +39,27 @@ export function fit(source: Line, width: number): Line {
   }
 
   return { ...source, spans };
+}
+
+export function paneHeader(title: string, width: number, context = "", meta = ""): Line[] {
+  const inner = Math.max(0, width - 2);
+  const right = clip(meta, inner);
+  const available = inner - cells(right);
+  const details = title !== "" && context !== "" ? `  ${context}` : context;
+
+  const label = fit(
+    line(span(title, "heading"), span(details, "muted")),
+    Math.max(0, available - (right === "" ? 0 : 1)),
+  );
+
+  const filled = label.spans.reduce((sum, part) => sum + cells(part.text), 0);
+  const padding = right === "" ? "" : " ".repeat(Math.max(0, available - filled));
+
+  return [
+    line(span(" "), ...label.spans, span(padding), span(right, "muted")),
+    line(span("─".repeat(width), "rule")),
+    blank(),
+  ];
 }
 
 /**

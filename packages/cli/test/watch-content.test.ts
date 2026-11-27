@@ -152,7 +152,13 @@ describe("Watch conversation panes", () => {
 
     expect(text).toContain("Yesterday");
     expect(text).toContain("Today");
-    expect(pane.header).toEqual([]);
+    expect(pane.header).toHaveLength(3);
+    expect(
+      pane.header[0]?.spans
+        .map(({ text }) => text)
+        .join("")
+        .trim(),
+    ).toBe("4 threads · 1 task");
     expect(text).toContain("state=taken");
     expect(text).toContain("holder=worker-1");
     expect(text).toContain("done when  bun test");
@@ -176,15 +182,29 @@ describe("Watch conversation panes", () => {
 
       expect(feed.lines[pending]?.bar).toBe("mention");
       expect(feed.lines[pending]?.selected).toBe(false);
+      expect(feed.lines[pending]?.cursor).toBeUndefined();
       expect(feed.lines[selected]?.bar).toBeUndefined();
       expect(feed.lines[selected]?.selected).toBe(true);
+      expect(feed.lines[selected]?.cursor).toBe(true);
+      expect(feed.lines[selected + 1]?.cursor).toBeUndefined();
       expect(feed.lines[selected - 1]?.spans.map(({ text }) => text).join("")).toBe("");
+      expect(feed.lines[pending - 1]?.spans[0]).toEqual({ text: " ", role: "text" });
+      expect(feed.lines[pending - 1]?.spans.find(({ text }) => text.includes("New"))?.role).toBe(
+        "ping",
+      );
+      expect(feed.starts).toContain(pending - 1);
+      expect(feed.starts).toContain(selected);
     }
 
+    state.focus = "sidebar";
     const wide = feedContent(state, NOW, 120, false);
-    expect(wide.header).toHaveLength(1);
+    const wideSelection = wide.lines[wide.anchors.get("thread:8") ?? -1];
+
+    expect(wide.header).toHaveLength(3);
     expect(paneText(wide, 120)).toContain("4 threads · 1 task");
     expect(wide.lines[0]?.spans.map(({ text }) => text).join("")).toContain("Yesterday");
+    expect(wideSelection?.selected).toBe(true);
+    expect(wideSelection?.cursor).toBeUndefined();
   });
 
   test("thread replies can be selected and archived boards omit write hints", () => {
@@ -206,6 +226,7 @@ describe("Watch conversation panes", () => {
 
       expect(selected?.selected).toBe(true);
       expect(selected?.bar).toBeUndefined();
+      expect(pane.lines.filter((entry) => entry.cursor)).toEqual([selected]);
 
       for (const row of text.split("\n")) {
         expect(cells(row)).toBeLessThanOrEqual(width);
@@ -215,6 +236,60 @@ describe("Watch conversation panes", () => {
     expect(paneText(threadContent(state, NOW, 56, false), 56)).toContain("\n as owner: d delete");
     board.status.board.archived = true;
     expect(paneText(threadContent(state, NOW, 56, false), 56)).not.toContain("d delete");
+  });
+
+  test("pane headers share one rule, one blank and a body inset at each breakpoint", () => {
+    const state = initialState(false);
+    state.snapshot = snapshot();
+    state.channel = {
+      name: "general",
+      selected: null,
+      scroll: 0,
+      newCount: 0,
+      error: null,
+      threads: [],
+    };
+    state.thread = { root: message(42, "lead", "Thread body"), task: null, replies: [] };
+
+    for (const [columns, width] of [
+      [46, 46],
+      [100, 69],
+      [120, 89],
+      [170, 56],
+    ] as const) {
+      const narrow = columns < 100;
+      const side = columns >= 150;
+      const feed = feedContent(state, NOW, width, narrow);
+      const thread = threadContent(state, NOW, width, narrow, side);
+      const pings = pingContent(state, NOW, width, narrow);
+      const tasks = taskContent(state, NOW, width, narrow);
+
+      for (const pane of [feed, thread, pings, tasks]) {
+        expect(pane.header).toHaveLength(3);
+        expect(pane.header[1]?.spans).toEqual([{ text: "─".repeat(width), role: "rule" }]);
+        expect(pane.header[2]?.spans.map(({ text }) => text).join("")).toBe("");
+        expect(pane.lines[0]?.spans[0]?.text).toBe(" ");
+      }
+
+      const [feedTitle, threadTitle, pingsTitle, tasksTitle] = [feed, thread, pings, tasks].map(
+        (pane) =>
+          pane.header[0]?.spans
+            .map(({ text }) => text)
+            .join("")
+            .trim() ?? "",
+      );
+
+      expect(feedTitle?.includes("#general")).toBe(!narrow);
+      expect(feedTitle).toEndWith("0 threads · 0 tasks");
+      expect(threadTitle).toStartWith(narrow ? "Thread  · #general" : "Thread  #general · #42");
+      expect(threadTitle).toEndWith(side ? "×" : "esc");
+      expect(pingsTitle?.startsWith("Pings")).toBe(!narrow);
+      expect(pingsTitle).toEndWith("0 waiting");
+      expect(tasksTitle?.startsWith("Tasks")).toBe(!narrow);
+      expect(tasksTitle).toEndWith("0 open · 0 taken");
+      expect(thread.lines[0]?.selected).toBe(true);
+      expect(thread.lines[0]?.cursor).toBe(side ? undefined : true);
+    }
   });
 
   test("the feed shows live channel activity in timestamp order without guard scores", () => {
@@ -392,6 +467,7 @@ describe("Watch conversation panes", () => {
 
       expect(pane.lines[positions[0] ?? -1]?.selected).toBe(true);
       expect(pane.lines[positions[0] ?? -1]?.bar).toBeUndefined();
+      expect(pane.lines.filter((entry) => entry.cursor)).toHaveLength(1);
 
       for (const index of positions.slice(1)) {
         expect(pane.lines[index - 1]?.spans.map(({ text }) => text).join("")).toBe("");
@@ -427,11 +503,18 @@ describe("Watch conversation panes", () => {
     const chips = pane.lines.flatMap((entry) => entry.spans.filter(({ role }) => role === "chip"));
     const text = paneText(pane, 120);
 
-    expect(chips.map(({ text }) => text)).toContain("holder=reviewer");
+    expect(chips.map(({ text }) => text)).toContain(" holder=reviewer ");
     expect(chips.every(({ text }) => cells(text) <= 24)).toBe(true);
-    expect(text).toContain("state=taken holder=reviewer for=界");
+    expect(text).not.toContain("Today");
+    expect(pane.starts?.[0]).toBe(pane.anchors.get("thread:1"));
+    expect(text).toContain("state=taken   holder=reviewer   for=界");
     expect(text).toContain("result  docs/setup.md");
-    expect(chips.map(({ text }) => text)).not.toContain("result");
+    expect(chips.map(({ text }) => text.trim())).not.toContain("result");
+
+    const stateChip = chips.find(({ text }) => text === " state=taken ");
+    const row = pane.lines.find((entry) => entry.spans.some((part) => part === stateChip));
+    const index = row?.spans.findIndex((part) => part === stateChip) ?? -1;
+    expect(row?.spans[index + 1]).toEqual({ text: " ", role: "text" });
   });
 
   test("assigned and stale tasks appear first with a rendered Needs you group", () => {

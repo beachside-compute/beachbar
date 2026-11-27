@@ -81,6 +81,177 @@ function jump(state: WatchState, task: Task): void {
   };
 }
 
+function ownerPreview(): WatchState {
+  const state = watch();
+  const snapshot = state.snapshot;
+
+  if (snapshot === null) throw new Error("Expected a board snapshot");
+
+  snapshot.status.me.name = "owner";
+  snapshot.status.me.role = "owner";
+  snapshot.agents = [
+    { name: "owner", role: "owner", presence: "online", lastSeen: NOW, status: null, holding: [] },
+    {
+      name: "local-lead",
+      role: "lead",
+      presence: "online",
+      lastSeen: NOW,
+      status: null,
+      holding: [],
+    },
+    {
+      name: "worker",
+      role: "worker",
+      presence: "online",
+      lastSeen: NOW,
+      status: null,
+      holding: [],
+    },
+    {
+      name: "worker/content",
+      role: "worker",
+      presence: "away",
+      lastSeen: NOW,
+      status: null,
+      holding: [],
+    },
+  ];
+
+  const root = {
+    id: 43,
+    channel: "general",
+    root: null,
+    author: "worker",
+    role: "worker" as const,
+    kind: "note" as const,
+    body: "@owner Short preview",
+    createdAt: NOW,
+    deleted: false,
+  };
+
+  snapshot.pending.push({
+    seq: 1,
+    ts: NOW,
+    type: "message.posted",
+    actor: "worker",
+    channel: "general",
+    message: root,
+    task: null,
+    detail: null,
+    reason: "mention",
+  });
+  state.channel = {
+    name: "general",
+    threads: [{ root, task: null, replies: 0, lastAt: NOW }],
+    error: null,
+    selected: null,
+    newCount: 0,
+    scroll: 0,
+  };
+  state.threadId = root.id;
+  state.thread = { root, task: null, replies: [] };
+
+  return state;
+}
+
+describe("Watch pane framing", () => {
+  test("groups the singular ping badge with the narrow header and uses an in-card cursor", () => {
+    const state = ownerPreview();
+    state.threadId = null;
+    state.thread = null;
+
+    const frame = render(state, NOW, 46, 36);
+    const rows = frameText(frame).split("\n");
+
+    expect(rows[0]).toMatch(/^ my-local-board  #general▾ +1 ping +●$/);
+    expect(rows.some((row) => row.startsWith("▌›worker"))).toBe(true);
+  });
+
+  test.each([46, 100, 120, 170])("applies the same thread framing at %i columns", (width) => {
+    const state = ownerPreview();
+    state.screen = "thread";
+    state.threadFrom = "channel";
+    state.focus = "thread";
+    const rows = frameText(render(state, NOW, width, 36)).split("\n");
+    const headerRow = width < 100 ? 1 : 0;
+    const column = width < 100 ? 0 : width < 150 ? 1 : 2;
+    const header = rows[headerRow]?.split("│")[column] ?? "";
+    const rule = rows[headerRow + 1]?.split("│")[column] ?? "";
+    const gap = rows[headerRow + 2]?.split("│")[column] ?? "";
+
+    expect(header).toMatch(/^ Thread +(?:· #general|#general · #43) +(?:esc|×) *$/);
+    expect(rule).toMatch(/^─+$/);
+    expect(gap.trim()).toBe("");
+
+    if (width < 100) expect(header).not.toContain("#43");
+  });
+
+  test("starts an overflowing channel viewport at a whole card", () => {
+    const state = ownerPreview();
+    const preview = state.channel?.threads?.[0];
+
+    if (!state.channel || !preview) throw new Error("Expected a feed item");
+
+    state.channel.threads = Array.from({ length: 5 }, (_, index) => ({
+      ...preview,
+      root: {
+        ...preview.root,
+        id: index + 1,
+        author: `worker-${index + 1}`,
+        body: Array.from({ length: 5 }, () => "Preview content.").join("\n"),
+      },
+    }));
+    state.thread = null;
+    state.threadId = null;
+
+    const text = frameText(render(state, NOW, 46, 16)).split("\n");
+
+    expect(text[4]).toMatch(/^›worker-5 /);
+    expect(text[5]).toBe(" Preview content.");
+
+    const short = frameText(render(state, NOW, 46, 14)).split("\n");
+
+    expect(short[4]).toMatch(/^›worker-5 /);
+  });
+
+  test("uses one full-width sidebar jump field and shows the owner's identity once", () => {
+    const frame = render(ownerPreview(), NOW, 120, 36);
+    const text = frameText(frame);
+    const jump = frame.lines.find((row) => row.spans.some((part) => part.text.includes("Jump to")));
+
+    expect(text).toContain("owner (you)");
+    expect(text).toContain("└ ○ content");
+    expect(text).not.toContain("owner · owner");
+    expect(text).not.toContain("owner (owner)");
+    expect(text).toMatch(/LEAD +│/);
+    expect(
+      jump?.spans.some((part) => Boolean(part.text.match(/^ +$/)) && part.background === "chip"),
+    ).toBe(true);
+    expect(jump?.spans.find((part) => part.text.includes("^K"))?.background).toBe("chip");
+  });
+
+  test("uses action-specific placeholders and keeps the composer title in the border", () => {
+    const state = ownerPreview();
+
+    state.action = {
+      kind: "input",
+      form: { title: "Message #general", action: "post", channel: "general" },
+    };
+    const post = render(state, NOW, 46, 36);
+
+    expect(post.input?.placeholder).toBe("Write a message…");
+    expect(frameText(post)).toContain("╭ Message #general");
+
+    state.screen = "thread";
+    state.threadFrom = "channel";
+    state.action = { kind: "input", form: { title: "Reply as owner", action: "reply", id: 43 } };
+    const reply = render(state, NOW, 170, 44);
+
+    expect(reply.input?.placeholder).toBe("Write a reply…");
+    expect(frameText(reply)).toContain("╭ Reply as owner");
+  });
+});
+
 describe("Watch visual feedback", () => {
   test("narrow Sidebar names the screen with a single board label and a back affordance", () => {
     const state = watch();
@@ -88,17 +259,17 @@ describe("Watch visual feedback", () => {
 
     const text = frameText(render(state, NOW, 46, 28));
 
-    expect(text.split("\n")[0]).toContain("my-local-board  Sidebar");
+    expect(text.split("\n")[0]).toContain("my-local-board  ← Sidebar");
     expect(text.split("\n")[0]).not.toContain("#general");
     expect(text.match(/my-local-board/g)).toHaveLength(1);
-    expect(text).toContain("← esc");
+    expect(text.match(/←/g)).toHaveLength(1);
 
     const board = state.snapshot?.status.board;
 
     if (board === undefined) throw new Error("The board fixture did not load");
     board.name = "a".repeat(48);
 
-    expect(frameText(render(state, NOW, 46, 28)).split("\n")[0]).toContain("…  Sidebar");
+    expect(frameText(render(state, NOW, 46, 28)).split("\n")[0]).toContain("…  ← Sidebar");
   });
 
   test.each([46, 160])("keeps read-only navigation hints at %i columns", (width) => {

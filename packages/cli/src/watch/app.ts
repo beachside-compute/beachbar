@@ -27,6 +27,13 @@ function color(tui: OpenTui, spec: ColorSpec, background = false): RGBA {
   return value.startsWith("#") ? tui.RGBA.fromHex(value) : tui.RGBA.fromIndex(Number(value));
 }
 
+function mutedForeground(theme: Theme): ColorSpec {
+  const muted = theme.styles.muted.fg;
+  const hasColor = theme.styles.accent.fg !== "default" || theme.styles.ping.fg !== "default";
+
+  return muted === "default" && hasColor ? 8 : muted;
+}
+
 /** Spans as OpenTUI chunks, preserving the cell positions used to lay out the frame. */
 function toChunks(
   tui: OpenTui,
@@ -35,6 +42,8 @@ function toChunks(
   width: number,
   measure: (text: string) => number,
 ): TextChunk[] {
+  const muted = mutedForeground(theme);
+
   const chunk = (text: string, style: Style): TextChunk => {
     let attributes = tui.TextAttributes.NONE;
 
@@ -77,6 +86,7 @@ function toChunks(
           (span.role === "chip" || span.role === "code" || span.role === "mention"));
 
       const backdrop = background && !preserveBackground ? theme.styles[background] : style;
+      const reverse = style.reverse || backdrop.reverse;
       const padding = " ".repeat(Math.max(0, allocated - measure(text)));
 
       // OpenTUI's width can differ for symbols such as ↩. Restore the measured cell budget
@@ -84,9 +94,12 @@ function toChunks(
       chunks.push(
         chunk(text + padding, {
           ...style,
-          bg: backdrop.bg,
-          dim: span.dim ?? style.dim,
-          reverse: style.reverse || backdrop.reverse,
+          // Inverse cells swap the displayed ink and fill.
+          fg: span.dim && !reverse ? muted : style.fg,
+          bg: span.dim && reverse ? muted : backdrop.bg,
+          bold: !span.dim && style.bold,
+          dim: span.dim === undefined ? style.dim : span.dim && muted === "default",
+          reverse,
           underline: span.underline ?? style.underline,
         }),
       );
@@ -161,8 +174,13 @@ export function mount(
     }
 
     if (editor === null) {
-      const bg = color(tui, theme.styles.text.bg, true);
-      const fg = color(tui, theme.styles.text.fg);
+      const field = theme.styles[kind === "jump" ? "chip" : "text"];
+      const baseBackground = color(tui, field.bg, true);
+      const baseForeground = color(tui, field.fg);
+      const bg = field.reverse ? baseForeground : baseBackground;
+      const fg = field.reverse ? baseBackground : baseForeground;
+      const cursor = field.reverse ? fg : color(tui, theme.styles.ping.fg);
+      const muted = mutedForeground(theme);
 
       const options = {
         position: "absolute" as const,
@@ -174,9 +192,12 @@ export function mount(
         focusedBackgroundColor: bg,
         textColor: fg,
         focusedTextColor: fg,
-        placeholderColor: color(tui, theme.styles.muted.fg),
+        placeholderColor: muted === "default" ? fg : color(tui, muted),
         placeholder: safeText(input.placeholder),
         selectable: false,
+        showCursor: true,
+        cursorColor: cursor,
+        cursorStyle: { style: "line" as const, blinking: false },
       };
 
       const value = input.value;

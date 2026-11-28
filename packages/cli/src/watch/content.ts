@@ -146,7 +146,13 @@ function taskState(task: Task, snapshot: Snapshot, now: number): StyleRole {
   }
 }
 
-function takeover(task: Task, snapshot: Snapshot, now: number, narrow: boolean): Line[] {
+function takeover(
+  task: Task,
+  snapshot: Snapshot,
+  now: number,
+  width: number,
+  narrow: boolean,
+): Line[] {
   const window = snapshot.status.board.settings.staleMinutes * 60_000;
 
   if (task.state !== "taken" || window <= 0) return [];
@@ -155,7 +161,17 @@ function takeover(task: Task, snapshot: Snapshot, now: number, narrow: boolean):
   const remaining = window - (now - last);
 
   if (staleByTime(task, snapshot, now)) {
-    return [line(span(`stale ${Math.max(0, Math.floor((now - last) / 60_000))}m`, "warn"))];
+    const meta = line(span(`stale ${Math.max(0, Math.floor((now - last) / 60_000))}m`, "warn"));
+
+    if (!ownerActions({ ...task, stale: true }, snapshot.status).includes("take")) return [meta];
+
+    return [
+      endAligned(
+        meta,
+        { ...span("t take over", "muted"), action: { kind: "task-action", action: "take" } },
+        width,
+      ),
+    ];
   }
 
   const size = narrow ? 11 : 15;
@@ -183,15 +199,12 @@ function taskChips(task: Task, snapshot: Snapshot, now: number, width: number): 
 
   if (task.assignee !== null) labels.push(span(" "), identityChip("for", task.assignee));
 
-  if (!ownerActions({ ...task, stale: state === "stale" }, snapshot.status).includes("take")) {
+  if (task.state !== "open" || !ownerActions(task, snapshot.status).includes("take"))
     return line(...labels);
-  }
-
-  const hint = state === "stale" ? "t take over" : "t take";
 
   return endAligned(
     line(...labels),
-    { ...span(hint, "muted"), action: { kind: "task-action", action: "take" } },
+    { ...span("t take", "muted"), action: { kind: "task-action", action: "take" } },
     width,
   );
 }
@@ -224,7 +237,7 @@ export function taskDetails(
     }
   }
 
-  lines.push(...takeover(task, snapshot, now, narrow));
+  lines.push(...takeover(task, snapshot, now, width, narrow));
 
   if (task.state === "done" && task.note !== null && !message?.deleted) {
     const note = flat(task.note);
@@ -247,19 +260,20 @@ const FEED_EVENTS = new Set<BoardEvent["type"]>([
   "guard.unavailable",
 ]);
 
-function activityLines(entry: Activity, now: number, width: number): Line[] {
+function activityLines(entry: Activity, width: number): Line[] {
   const guard = entry.event?.type.startsWith("guard.");
   const symbol = guard ? "!" : "·";
+  const role = guard ? "error" : "muted";
+  const prefix = `${symbol} ${clock(entry.at)}  `;
+  const prefixWidth = cells(prefix);
+  const indent = " ".repeat(prefixWidth);
 
-  return bodyLines(
-    `${symbol} ${clock(entry.at, now)}  ${plainSummary(entry.text)}`,
-    "",
-    width,
-    guard ? "error" : "muted",
-  ).map((row) => line(span(" "), ...row.spans));
+  return bodyLines(plainSummary(entry.text), "", Math.max(1, width - prefixWidth), role).map(
+    (row, index) => line(span(" "), span(index === 0 ? prefix : indent, role), ...row.spans),
+  );
 }
 
-function deletedLine(message: Message, now: number): Line {
+function deletedLine(message: Message, now = message.createdAt): Line {
   return line(
     span(`· ${clock(message.createdAt, now)}  ${flat(message.author)} deleted a message`, "muted"),
   );
@@ -387,11 +401,13 @@ export function feedContent(
 
     previous = at;
 
-    if (event !== undefined) content.lines.push(...activityLines(event, now, room));
+    if (event !== undefined) content.lines.push(...activityLines(event, room));
 
     if (thread === undefined) continue;
 
     const { root, task } = thread;
+    // A thread can sit under the day of a newer reply. Only that section's date is redundant.
+    const timestampReference = dayChanged(at, root.createdAt) ? now : at;
     const hasPending = pending.has(root.id) || (task !== null && pending.has(task.id));
 
     if (!showedNew && hasPending) {
@@ -406,9 +422,9 @@ export function feedContent(
     }
 
     const rows = root.deleted
-      ? [deletedLine(root, now)]
+      ? [deletedLine(root, timestampReference)]
       : [
-          authorLine(root, viewer, room, now),
+          authorLine(root, viewer, room, timestampReference),
           ...(task === null
             ? messageBody(root, viewer, room)
             : taskDetails(task, root, snapshot, now, room, narrow)),
@@ -533,9 +549,9 @@ export function threadContent(
     state.focus === "thread" || (!inSidePane && (narrow || state.focus !== "sidebar"));
 
   const rootLines = root.deleted
-    ? [deletedLine(root, now)]
+    ? [deletedLine(root)]
     : [
-        authorLine(root, viewer, room, now),
+        authorLine(root, viewer, room),
         ...(task === null
           ? messageBody(root, viewer, room)
           : taskDetails(task, root, snapshot, now, room, narrow)),
@@ -569,8 +585,8 @@ export function threadContent(
     card(
       content,
       reply.deleted
-        ? [deletedLine(reply, now)]
-        : [authorLine(reply, viewer, room, now), ...messageBody(reply, viewer, room)],
+        ? [deletedLine(reply)]
+        : [authorLine(reply, viewer, room), ...messageBody(reply, viewer, room)],
       `message:${reply.id}`,
       { selected: state.threadIndex === index + 1, focused },
     );

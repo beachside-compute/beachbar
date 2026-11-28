@@ -1,7 +1,7 @@
  fix-auth  #general  8 pings  ●
 ──────────────────────────────────────────────
  ↓ 1 ping below
- · 2:20 PM worker-1 took #4
+ · 2:20 PM  worker-1 took #4
 
 ╭─ Jump to ──────────────────────────────────╮
 │ rate                                       │
@@ -21,7 +21,7 @@
 │                                            │
 │ Messages                                   │
 │   reviewer via worker-1 #general · @syn t… │
-│   worker-2 #general · Approved. Keep the r │
+│   worker-2 #general · Approved. Keep the … │
 │   worker-2 #general · docs/rate-limits.md  │
 │   worker-2 #general · Rate limit notes ar… │
 │   lead #rate-limits · Check the rate limi… │
@@ -33,12 +33,12 @@
 ╭────────────────────────────────────────────╮
 │ Message #general            ⇥ post as task │
 ╰────────────────────────────────────────────╯
- ● live syn on fix-auth              esc close
+ ● live syn                          esc close
 --- styles (zero-based row and column) ---
 0 0:20 muted/surface/-  20:9 muted/badge/-  29:2 muted/surface/-  31:15 default/surface/-
 1 0:46 rule/surface/-
 2 0:15 muted/bg/-  15:31 default/bg/-
-3 0:27 muted/bg/-  27:19 default/bg/-
+3 0:28 muted/bg/-  28:18 default/bg/-
 4 0:1 muted/bg/-  1:45 default/bg/-
 5 0:2 rule/surface/-  2:9 text/surface/-  11:35 rule/surface/-
 6 0:1 rule/surface/-  1:1 default/surface/-  2:42 text/selected/-  44:1 default/surface/-  45:1 rule/surface/-
@@ -58,7 +58,7 @@
 20 0:1 rule/surface/-  1:44 default/surface/-  45:1 rule/surface/-
 21 0:1 rule/surface/-  1:1 default/surface/-  2:8 muted/surface/-  10:35 default/surface/-  45:1 rule/surface/-
 22 0:1 rule/surface/-  1:1 default/surface/-  2:42 text/surface/-  44:1 default/surface/-  45:1 rule/surface/-
-23 0:1 rule/surface/-  1:1 default/surface/-  2:41 text/surface/-  43:1 text/surface/bold+underline  44:1 default/surface/-  45:1 rule/surface/-
+23 0:1 rule/surface/-  1:1 default/surface/-  2:42 text/surface/-  44:1 default/surface/-  45:1 rule/surface/-
 24 0:1 rule/surface/-  1:1 default/surface/-  2:27 text/surface/-  29:4 text/surface/bold+underline  33:10 text/surface/-  43:2 default/surface/-  45:1 rule/surface/-
 25 0:1 rule/surface/-  1:1 default/surface/-  2:22 text/surface/-  24:4 text/surface/bold+underline  28:16 text/surface/-  44:1 default/surface/-  45:1 rule/surface/-
 26 0:1 rule/surface/-  1:1 default/surface/-  2:8 text/surface/-  10:4 text/surface/bold+underline  14:30 text/surface/-  44:1 default/surface/-  45:1 rule/surface/-
@@ -70,4 +70,4 @@
 32 0:46 rule/bg/-
 33 0:1 rule/bg/-  1:1 default/bg/-  2:16 muted/bg/-  18:12 default/bg/-  30:14 muted/bg/-  44:1 default/bg/-  45:1 rule/bg/-
 34 0:46 rule/bg/-
-35 0:1 text/surface/-  1:6 accent/surface/bold  7:16 muted/surface/-  23:14 text/surface/-  37:3 text/surface/bold  40:6 muted/surface/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:4 muted/surface/-  11:26 text/surface/-  37:3 text/surface/bold  40:6 muted/surface/-

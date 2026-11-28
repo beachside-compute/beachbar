@@ -1,7 +1,7 @@
  fix-auth                     │ #general                                                                                                            10 threads · 5 tasks
 ──────────────────────────────│───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                               │
- Jump to…                ^K   │ syn OWNER 2:15 PM
+ Jump to…                ^K   │ syn OWNER  2:15 PM
  @ Pings                   8  │ ◆ #10  state=taken   holder=syn
  ◆ Tasks                   2  │ Prepare the rollout handoff.
                               │ takeover ╭─ Watch help ─────────────────────────────────────────────────────────────────────────╮
@@ -47,7 +47,7 @@
 0 0:9 muted/surface/-  9:21 default/surface/-  30:1 rule/bg/-  31:137 muted/bg/-  168:2 default/bg/-
 1 0:30 muted/surface/-  30:1 rule/bg/-  31:139 muted/bg/-
 2 0:30 default/surface/-  30:1 rule/bg/-  31:139 default/bg/-
-3 0:1 muted/surface/-  1:27 muted/selected/-  28:2 default/surface/-  30:1 rule/bg/-  31:4 muted/bg/-  35:7 muted/selected/-  42:7 muted/bg/-  49:121 default/bg/-
+3 0:1 muted/surface/-  1:27 muted/selected/-  28:2 default/surface/-  30:1 rule/bg/-  31:4 muted/bg/-  35:7 muted/selected/-  42:8 muted/bg/-  50:120 default/bg/-
 4 0:26 muted/surface/-  26:3 muted/badge/-  29:1 default/surface/-  30:1 rule/bg/-  31:7 muted/bg/-  38:13 muted/selected/-  51:1 muted/bg/-  52:12 muted/selected/-  64:106 default/bg/-
 5 0:26 muted/surface/-  26:3 muted/badge/-  29:1 default/surface/-  30:1 rule/bg/-  31:29 muted/bg/-  60:110 default/bg/-
 6 0:1 muted/surface/-  1:29 default/surface/-  30:1 rule/bg/-  31:10 muted/bg/-  41:2 rule/surface/-  43:12 text/surface/-  55:74 rule/surface/-  129:41 default/bg/-

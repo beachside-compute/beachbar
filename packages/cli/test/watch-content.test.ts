@@ -151,6 +151,7 @@ describe("Watch conversation panes", () => {
     const spans = records(pane).flatMap((row) => row.spans);
 
     expect(text).toContain("Yesterday");
+    expect(text).toMatch(/─ Yesterday ─+\s*\n lead  2:12 PM/);
     expect(text).toContain("Today");
     expect(pane.header).toHaveLength(2);
     expect(

@@ -2,7 +2,7 @@
 ──────────────────────────────│─────────────────────────────────────────────────────────────────────
                               │
  Jump to…                ^K   │ ──────────────────────────── Yesterday ────────────────────────────
- @ Pings                   8  │ lead  Yesterday 4:24 PM
+ @ Pings                   8  │ lead  4:24 PM
  ◆ Tasks                   2  │ ◆ #4  state=taken   holder=worker-1
                     ╭─ Reassign #4 ────────────────────────────────────────────╮
  Channels           │ ▌ anyone                                                 │
@@ -43,7 +43,7 @@
 1 0:30 muted/surface/-  30:1 rule/bg/-  31:69 muted/bg/-
 2 0:30 default/surface/-  30:1 rule/bg/-  31:69 default/bg/-
 3 0:1 muted/surface/-  1:27 muted/selected/-  28:2 default/surface/-  30:1 rule/bg/-  31:68 muted/bg/-  99:1 default/bg/-
-4 0:26 muted/surface/-  26:3 muted/badge/-  29:1 default/surface/-  30:1 rule/bg/-  31:24 muted/bg/-  55:45 default/bg/-
+4 0:26 muted/surface/-  26:3 muted/badge/-  29:1 default/surface/-  30:1 rule/bg/-  31:14 muted/bg/-  45:55 default/bg/-
 5 0:26 muted/surface/-  26:3 muted/badge/-  29:1 default/surface/-  30:1 rule/bg/-  31:6 muted/bg/-  37:13 muted/selected/-  50:1 muted/bg/-  51:17 muted/selected/-  68:32 default/bg/-
 6 0:1 muted/surface/-  1:19 default/surface/-  20:2 rule/surface/-  22:13 text/surface/-  35:45 rule/surface/-  80:20 default/bg/-
 7 0:9 muted/surface/-  9:11 default/surface/-  20:1 rule/surface/-  21:1 default/surface/-  22:1 accent/cursor/bold  23:7 text/cursor/-  30:48 default/cursor/-  78:1 default/surface/-  79:1 rule/surface/-  80:20 default/bg/-

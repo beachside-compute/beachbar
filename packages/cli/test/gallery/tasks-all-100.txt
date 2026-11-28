@@ -2,9 +2,9 @@
 ──────────────────────────────│─────────────────────────────────────────────────────────────────────
                               │
  Jump to…                ^K   │ Needs you
- @ Pings                   8  │▌◆ #8  state=stale   holder=worker-3                     t take over
+ @ Pings                   8  │▌◆ #8  state=stale   holder=worker-3
 ▌◆ Tasks                   2  │▌Check the staging traffic sample.
-                              │▌stale 31m
+                              │▌stale 31m                                               t take over
  Channels                     │
  # general                 5  │ ◆ #5  state=open                                             t take
  # rate-limits private     1  │ Review the middleware refactor.
@@ -43,9 +43,9 @@
 1 0:30 rule/surface/-  30:70 rule/bg/-
 2 0:30 default/surface/-  30:1 rule/bg/-  31:69 default/bg/-
 3 0:1 text/surface/-  1:8 muted/selected/-  9:16 text/selected/-  25:3 muted/selected/-  28:2 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:9 text/bg/bold  41:59 default/bg/-
-4 0:1 text/surface/-  1:7 text/surface/bold  8:18 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 accent/cursor/bold  32:5 warn/cursor/-  37:13 text/selected/-  50:1 text/cursor/-  51:17 text/selected/-  68:20 text/cursor/-  88:11 muted/cursor/-  99:1 default/cursor/-
+4 0:1 text/surface/-  1:7 text/surface/bold  8:18 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 accent/cursor/bold  32:5 warn/cursor/-  37:13 text/selected/-  50:1 text/cursor/-  51:17 text/selected/-  68:32 default/cursor/-
 5 0:1 muted/surface/-  1:7 text/surface/bold  8:18 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 accent/cursor/bold  32:33 text/cursor/-  65:35 default/cursor/-
-6 0:1 text/surface/-  1:29 default/surface/-  30:1 rule/bg/-  31:1 accent/cursor/bold  32:9 warn/cursor/-  41:59 default/cursor/-
+6 0:1 text/surface/-  1:29 default/surface/-  30:1 rule/bg/-  31:1 accent/cursor/bold  32:9 warn/cursor/-  41:47 text/cursor/-  88:11 muted/cursor/-  99:1 default/cursor/-
 7 0:1 text/surface/-  1:8 muted/surface/-  9:21 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-
 8 0:26 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:5 ping/bg/bold  37:12 text/selected/-  49:44 text/bg/-  93:6 muted/bg/-  99:1 default/bg/-
 9 0:14 text/surface/-  14:8 muted/surface/-  22:4 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:32 text/bg/-  63:37 default/bg/-

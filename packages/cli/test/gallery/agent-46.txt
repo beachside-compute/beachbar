@@ -33,7 +33,7 @@
 ╭────────────────────────────────────────────╮
 │ Message worker-1                           │
 ╰────────────────────────────────────────────╯
- ● live syn on fix-auth ⏎ open  h menu  ? help
+ ● live syn    ↑↓ move  ⏎ open  h menu  ? help
 --- styles (zero-based row and column) ---
 0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:9 text/surface/bold  20:1 text/surface/-  21:9 badge/badge/bold  30:1 text/surface/-  31:1 accent/surface/bold  32:14 default/surface/-
 1 0:46 rule/surface/-
@@ -70,4 +70,4 @@
 32 0:46 rule/bg/-
 33 0:1 rule/bg/-  1:1 default/bg/-  2:16 muted/bg/-  18:27 default/bg/-  45:1 rule/bg/-
 34 0:46 rule/bg/-
-35 0:1 text/surface/-  1:6 accent/surface/bold  7:16 muted/surface/-  23:1 text/surface/-  24:1 text/surface/bold  25:5 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:4 muted/surface/-  11:4 text/surface/-  15:2 text/surface/bold  17:5 muted/surface/-  22:2 text/surface/-  24:1 text/surface/bold  25:5 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-

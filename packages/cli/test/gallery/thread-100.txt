@@ -2,7 +2,7 @@
 ──────────────────────────────│─────────────────────────────────────────────────────────────────────
                               │
  Jump to…                ^K   │ ──────────────────────────── Yesterday ────────────────────────────
- @ Pings                   8  │ lead  Yesterday 4:24 PM
+ @ Pings                   8  │ lead  4:24 PM
  ◆ Tasks                   2  │ ◆ #4  state=taken   holder=worker-1
                               │ Add a rate limiter to apps/api/checkout.
  Channels                     │ done when  bun test checkout passes.
@@ -12,7 +12,7 @@
  Direct                       │▌worker-1  2:20 PM
  » worker-2                1  │▌I’ll use one bucket per route.
                               │
- Agents                       │ syn OWNER 2:24 PM
+ Agents                       │ syn OWNER  2:24 PM
  ● lead                       │ Please cover the refill edge case.
  ● worker-2                   │
  ○ rate-limit-integration-au… │ worker-2  2:27 PM
@@ -43,7 +43,7 @@
 1 0:30 rule/surface/-  30:70 rule/bg/-
 2 0:30 default/surface/-  30:1 rule/bg/-  31:69 default/bg/-
 3 0:1 text/surface/-  1:8 muted/selected/-  9:16 text/selected/-  25:3 muted/selected/-  28:2 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:28 rule/bg/-  60:11 text/bg/bold  71:28 rule/bg/-  99:1 default/bg/-
-4 0:1 text/surface/-  1:7 text/surface/bold  8:18 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:4 text/bg/bold  36:2 text/bg/-  38:17 muted/bg/-  55:45 default/bg/-
+4 0:1 text/surface/-  1:7 text/surface/bold  8:18 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:4 text/bg/bold  36:2 text/bg/-  38:7 muted/bg/-  45:55 default/bg/-
 5 0:1 text/surface/-  1:7 text/surface/bold  8:18 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:5 accent/bg/bold  37:13 text/selected/-  50:1 text/bg/-  51:17 text/selected/-  68:32 default/bg/-
 6 0:1 text/surface/-  1:29 default/surface/-  30:1 rule/bg/-  31:23 text/bg/-  54:17 text/selected/-  71:1 text/bg/-  72:28 default/bg/-
 7 0:1 text/surface/-  1:8 muted/surface/-  9:21 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:11 muted/bg/-  43:25 text/selected/-  68:32 default/bg/-
@@ -53,7 +53,7 @@
 11 0:1 text/surface/-  1:6 muted/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:1 accent/cursor/bold  32:8 text/cursor/bold  40:2 text/cursor/-  42:7 muted/cursor/-  49:51 default/cursor/-
 12 0:26 text/surface/-  26:3 muted/surface/-  29:1 default/surface/-  30:1 rule/bg/-  31:1 accent/cursor/bold  32:30 text/cursor/-  62:38 default/cursor/-
 13 0:1 text/surface/-  1:29 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-
-14 0:1 text/surface/-  1:6 muted/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:3 accent/bg/bold  35:7 text/selected/-  42:7 muted/bg/-  49:51 default/bg/-
+14 0:1 text/surface/-  1:6 muted/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:3 accent/bg/bold  35:7 text/selected/-  42:1 text/bg/-  43:7 muted/bg/-  50:50 default/bg/-
 15 0:1 text/surface/-  1:1 accent/surface/bold  2:5 text/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:35 text/bg/-  66:34 default/bg/-
 16 0:1 text/surface/-  1:1 accent/surface/bold  2:9 text/surface/-  11:19 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-
 17 0:1 text/surface/-  1:1 muted/surface/-  2:27 text/surface/-  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:8 text/bg/bold  40:2 text/bg/-  42:7 muted/bg/-  49:51 default/bg/-

@@ -32,19 +32,18 @@ describe("native Watch composer", () => {
     await setup.renderOnce();
 
     expect(composer.box.height).toBe(1);
-    expect(composer.box.border).toEqual(["left", "right"]);
+    expect(composer.box.border).toBe(false);
     expect(composer.editor).toBeUndefined();
 
     const frame = setup.captureCharFrame().split("\n")[0] ?? "";
-    expect(frame).toStartWith("│ Message #general");
-    expect(frame).toEndWith("⇥ post as task │");
+    expect(frame).toStartWith(" Message #general");
+    expect(frame.trimEnd()).toEndWith("⇥ post as task");
+    expect(frame).not.toContain("│");
 
     const row = setup.captureSpans().lines[0]?.spans;
     const label = row?.find(({ text }) => text.includes("Message #general"));
     expect(label?.fg.toInts()).toEqual(themeColor(tui, theme.styles.muted.fg).toInts());
-    expect(composer.box.borderColor.toInts()).toEqual(
-      themeColor(tui, theme.styles.rule.fg).toInts(),
-    );
+    expect(label?.bg.toInts()).toEqual(themeColor(tui, theme.styles.text.bg, true).toInts());
 
     await setup.mockMouse.click(3, 0);
     await setup.mockMouse.click(docked.width - 7, 0);

@@ -90,16 +90,17 @@ export class WatchComposer {
     const collapsed = !active && view.collapsed === true;
     const title = safeText(view.title);
     const hint = safeText(view.hint);
-    const hintVisible = !active && hint !== "" && cells(hint) <= view.width - 7;
-    const labelWidth = Math.max(0, view.width - 4 - (hintVisible ? cells(hint) + 1 : 0));
+    const innerWidth = view.width - (collapsed ? 2 : 4);
+    const hintVisible = !active && hint !== "" && cells(hint) <= innerWidth - 3;
+    const labelWidth = Math.max(0, innerWidth - (hintVisible ? cells(hint) + 1 : 0));
 
     this.box.title = active ? clip(title, Math.max(0, view.width - 4)) : undefined;
     this.box.titleColor = foreground;
-    this.box.border = collapsed ? ["left", "right"] : true;
-    this.box.borderColor = border;
-    this.box.backgroundColor = collapsed
-      ? themeColor(tui, theme.styles.surface.bg, true)
-      : background;
+    this.box.border = !collapsed;
+
+    if (!collapsed) this.box.borderColor = border;
+
+    this.box.backgroundColor = background;
     this.box.height = collapsed ? 1 : fieldHeight + 2;
     this.box.marginTop = view.gap ? 1 : 0;
     this.label.visible = !active;
@@ -141,7 +142,7 @@ export class WatchComposer {
       [span(clip(title, labelWidth), "muted")],
       theme,
       view.dimmed,
-      collapsed ? "surface" : "text",
+      "text",
     );
     this.hint.content = styled(tui, [span(hint, "muted")], theme, view.dimmed);
 

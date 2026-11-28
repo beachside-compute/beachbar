@@ -3,9 +3,9 @@
  active 7  done 1  all 8             f filter
 
  Needs you
-▌◆ #8  state=stale   holder=wor…  t take over
+▌◆ #8  state=stale   holder=worker-3
 ▌Check the staging traffic sample.
-▌stale 31m
+▌stale 31m                        t take over
 
  ◆ #5  state=open                      t take
  Review the middleware refactor.
@@ -33,16 +33,16 @@
  Compare the proposed rate-limit defaults.
 
  Done
- ● live syn on fix-auth ⏎ open  h menu  ? help
+ ● live syn        t take over  h menu  ? help
 --- styles (zero-based row and column) ---
 0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:5 text/surface/bold  16:1 text/surface/-  17:9 badge/badge/bold  26:1 text/surface/-  27:1 accent/surface/bold  28:18 default/surface/-
 1 0:46 rule/surface/-
 2 0:1 text/bg/-  1:8 muted/bg/-  9:2 text/bg/-  11:6 muted/bg/-  17:2 text/bg/-  19:5 text/bg/bold+underline  24:13 text/bg/-  37:8 muted/bg/-  45:1 default/bg/-
 3 0:46 default/bg/-
 4 0:1 text/bg/-  1:9 text/bg/bold  10:36 default/bg/-
-5 0:1 accent/cursor/bold  1:5 warn/cursor/-  6:13 text/selected/-  19:1 text/cursor/-  20:12 text/selected/-  32:2 text/cursor/-  34:11 muted/cursor/-  45:1 default/cursor/-
+5 0:1 accent/cursor/bold  1:5 warn/cursor/-  6:13 text/selected/-  19:1 text/cursor/-  20:17 text/selected/-  37:9 default/cursor/-
 6 0:1 accent/cursor/bold  1:33 text/cursor/-  34:12 default/cursor/-
-7 0:1 accent/cursor/bold  1:9 warn/cursor/-  10:36 default/cursor/-
+7 0:1 accent/cursor/bold  1:9 warn/cursor/-  10:24 text/cursor/-  34:11 muted/cursor/-  45:1 default/cursor/-
 8 0:1 text/bg/-  1:45 default/bg/-
 9 0:1 text/bg/-  1:5 ping/bg/bold  6:12 text/selected/-  18:21 text/bg/-  39:6 muted/bg/-  45:1 default/bg/-
 10 0:32 text/bg/-  32:14 default/bg/-
@@ -70,4 +70,4 @@
 32 0:42 text/bg/-  42:4 default/bg/-
 33 0:1 text/bg/-  1:45 default/bg/-
 34 0:1 text/bg/-  1:4 text/bg/bold  5:41 default/bg/-
-35 0:1 text/surface/-  1:6 accent/surface/bold  7:16 muted/surface/-  23:1 text/surface/-  24:1 text/surface/bold  25:5 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:4 muted/surface/-  11:8 text/surface/-  19:1 text/surface/bold  20:10 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-

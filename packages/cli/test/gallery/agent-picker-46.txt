@@ -1,7 +1,7 @@
  fix-auth  #general › #4  8 pings  ●
 ──────────────────────────────────────────────
  ───────────────── Yesterday ────────────────
- lead  Yesterday 4:24 PM
+ lead  4:24 PM
  ◆ #4  state=taken   holder=worker-1
 ╭─ Reassign #4 ──────────────────────────────╮
 │ ▌ anyone                                   │
@@ -33,12 +33,12 @@
 ╭────────────────────────────────────────────╮
 │ Reply as syn                               │
 ╰────────────────────────────────────────────╯
- ● live syn on fix-auth              esc close
+ ● live syn                          esc close
 --- styles (zero-based row and column) ---
 0 0:25 muted/surface/-  25:9 muted/badge/-  34:2 muted/surface/-  36:10 default/surface/-
 1 0:46 rule/surface/-
 2 0:45 muted/bg/-  45:1 default/bg/-
-3 0:24 muted/bg/-  24:22 default/bg/-
+3 0:14 muted/bg/-  14:32 default/bg/-
 4 0:6 muted/bg/-  6:13 muted/selected/-  19:1 muted/bg/-  20:17 muted/selected/-  37:9 default/bg/-
 5 0:2 rule/surface/-  2:13 text/surface/-  15:31 rule/surface/-
 6 0:1 rule/surface/-  1:1 default/surface/-  2:1 accent/cursor/bold  3:7 text/cursor/-  10:34 default/cursor/-  44:1 default/surface/-  45:1 rule/surface/-
@@ -70,4 +70,4 @@
 32 0:46 rule/bg/-
 33 0:1 rule/bg/-  1:1 default/bg/-  2:12 muted/bg/-  14:31 default/bg/-  45:1 rule/bg/-
 34 0:46 rule/bg/-
-35 0:1 text/surface/-  1:6 accent/surface/bold  7:16 muted/surface/-  23:14 text/surface/-  37:3 text/surface/bold  40:6 muted/surface/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:4 muted/surface/-  11:26 text/surface/-  37:3 text/surface/bold  40:6 muted/surface/-

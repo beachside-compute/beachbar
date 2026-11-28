@@ -7,7 +7,7 @@ import {
   type Task,
 } from "@beachside-internal/beachbar-protocol";
 
-import { cells, clip, flat } from "../cells";
+import { cells, clip, flat, take } from "../cells";
 import type { OverlayAction, WatchCommand } from "../commands";
 import { SIGNED_OUT } from "../compact";
 import { layoutFor, windowStart } from "../layout";
@@ -106,6 +106,7 @@ const TASK: Hint = { key: "m", label: "task", action: { kind: "task-menu" } };
 const JUMP: Hint = { key: "^K", label: "jump", action: { kind: "jump" } };
 const FILTER: Hint = { key: "f", label: "filter", action: { kind: "filter" } };
 const BACK: Hint = { key: "esc", label: "back", action: { kind: "escape" } };
+const DISMISS: Hint = { key: "x", label: "dismiss", action: { kind: "dismiss-ping" } };
 const CLOSE: Hint = { ...BACK, label: "close" };
 const CANCEL: Hint = { ...BACK, label: "cancel" };
 const HELP: Hint = { key: "?", label: "help", action: { kind: "help" } };
@@ -116,13 +117,7 @@ const CONTEXT_HINTS = {
   board: [],
   channel: [MOVE, OPEN, REPLY, NEW, JUMP],
   thread: [MOVE, REPLY, TASK, BACK, JUMP],
-  pings: [
-    MOVE,
-    OPEN,
-    REPLY,
-    { key: "x", label: "dismiss", action: { kind: "dismiss-ping" } },
-    JUMP,
-  ],
+  pings: [MOVE, OPEN, REPLY, DISMISS, JUMP],
   tasks: [MOVE, OPEN, FILTER, TASK],
   sidebar: [MOVE, OPEN, JUMP],
   agent: [MOVE, OPEN, MESSAGE, JUMP],
@@ -206,6 +201,19 @@ function statusHints(state: WatchState, now: number, width: number, readOnly: bo
   return visible;
 }
 
+function narrowPriority(screen: WatchState["screen"], hint: Hint): boolean {
+  switch (screen) {
+    case "thread":
+      return hint === REPLY || hint === BACK;
+    case "pings":
+      return hint === DISMISS;
+    case "tasks":
+      return hint.action?.kind === "task-action";
+    default:
+      return false;
+  }
+}
+
 export function statusBar(
   state: WatchState,
   now: number,
@@ -225,7 +233,7 @@ export function statusBar(
   const expiry = status?.me.tokenExpiresAt ?? null;
 
   const identity = status === undefined ? "" : ` ${status.me.name}`;
-  const board = status === undefined ? "" : ` on ${status.board.name}`;
+  const board = wide && status !== undefined ? ` on ${status.board.name}` : "";
 
   const mode = readOnly
     ? ` read-only (${status.board.archived ? "archived" : status.me.role})`
@@ -234,8 +242,11 @@ export function statusBar(
   const connectionText = `${connection.dot} ${connection.label}`;
   const required = state.confirmation?.label ?? (readOnly ? "? help" : "");
 
+  const gap = wide ? 1 : 2;
+
   const identityFits =
-    required === "" || cells(` ${connectionText}${identity}${board}${mode} ${required}`) <= width;
+    required === "" ||
+    cells(` ${connectionText}${identity}${board}${mode}${required}`) + gap <= width;
 
   const left = [
     span(" "),
@@ -251,7 +262,12 @@ export function statusBar(
   const feedback = state.actionError ?? state.error;
   const notice = state.confirmation?.label ?? state.notice;
   const special = feedback ?? notice;
-  const available = Math.max(0, width - left.reduce((sum, part) => sum + cells(part.text), 0) - 1);
+
+  const available = Math.max(
+    0,
+    width - left.reduce((sum, part) => sum + cells(part.text), 0) - gap,
+  );
+
   const form = state.action?.kind === "input" ? state.action.form : undefined;
 
   if (special !== null) {
@@ -289,15 +305,13 @@ export function statusBar(
         ];
 
   const help = form === undefined ? [HELP] : [];
-
-  if (!wide && form === undefined && hintsWidth([MENU, HELP]) <= available) help.unshift(MENU);
-
   const visible: Hint[] = [];
+  const narrow = !wide && form === undefined;
+  const primary = narrow ? hints.filter((hint) => narrowPriority(state.screen, hint)) : [];
 
-  const prioritized =
-    !wide && form === undefined && hints.includes(FILTER)
-      ? [FILTER, ...hints.filter((hint) => hint !== FILTER)]
-      : hints;
+  const prioritized = narrow
+    ? [...primary, MENU, ...hints.filter((hint) => !primary.includes(hint))]
+    : hints;
 
   for (const hint of prioritized) {
     if (hintsWidth([...visible, hint, ...help]) > available) continue;
@@ -315,7 +329,8 @@ export function statusBar(
     visible.push(CANCEL);
   }
 
-  const right = [...hints.filter((hint) => visible.includes(hint)), ...help];
+  const order = narrow ? [...hints, MENU] : hints;
+  const right = [...order.filter((hint) => visible.includes(hint)), ...help];
 
   return hintsWidth(right) > available ? line(...left) : splitLine(left, hintSpans(right), width);
 }
@@ -749,6 +764,31 @@ function highlighted(label: string, query: string, role: StyleRole = "text"): Sp
   ];
 }
 
+function jumpMessageLabel(label: string, query: string, width: number): Span[] {
+  const parts = highlighted(label, query);
+  const length = parts.reduce((sum, part) => sum + cells(part.text), 0);
+
+  if (length <= width) return parts;
+
+  let room = width - cells("…");
+
+  if (room < 0) return [];
+
+  const visible: Span[] = [];
+
+  for (const part of parts) {
+    const [text, rest] = take(part.text, room);
+
+    if (text !== "") visible.push({ ...part, text });
+
+    if (rest !== "") break;
+
+    room -= cells(text);
+  }
+
+  return [...visible, span("…")];
+}
+
 interface JumpColumns {
   total: number;
   id: number;
@@ -872,7 +912,7 @@ function jumpRow(
   }
 
   if (target.kind !== "thread" || target.task === undefined)
-    return overlayChoice(line(...highlighted(item.label, query)), selected);
+    return overlayChoice(line(...jumpMessageLabel(item.label, query, columns.total - 2)), selected);
 
   const task = target.task;
   const stale = snapshot === null ? task.stale : staleByTime(task, snapshot, now);

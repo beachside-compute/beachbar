@@ -1,11 +1,11 @@
  fix-auth  #general  5 pings  ●
 ──────────────────────────────────────────────
- syn OWNER 2:15 PM
+ syn OWNER  2:15 PM
  ◆ #10  state=taken   holder=syn
  Prepare the rollout handoff.
  takeover ▰▰▰▰▰▰▰▰▰▰▰  in 15m if quiet
 
- · 2:20 PM worker-1 took #4
+ · 2:20 PM  worker-1 took #4
 
  worker-2  2:23 PM
  Rate limit notes are ready for review.
@@ -17,8 +17,8 @@
 ▌result  docs/rate-limits.md
 ▌1 reply  Last reply 7m ago
 
- · 2:25 PM worker-2 finished #9:
- docs/rate-limits.md
+ · 2:25 PM  worker-2 finished #9:
+            docs/rate-limits.md
 
  · 2:28 PM  worker-1 deleted a message
 
@@ -37,12 +37,12 @@
 --- styles (zero-based row and column) ---
 0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:8 text/surface/bold  19:1 text/surface/-  20:9 badge/badge/bold  29:1 text/surface/-  30:1 accent/surface/bold  31:15 default/surface/-
 1 0:46 rule/surface/-
-2 0:1 text/bg/-  1:3 text/bg/bold  4:7 text/selected/-  11:7 muted/bg/-  18:28 default/bg/-
+2 0:1 text/bg/-  1:3 text/bg/bold  4:7 text/selected/-  11:1 text/bg/-  12:7 muted/bg/-  19:27 default/bg/-
 3 0:1 text/bg/-  1:6 accent/bg/bold  7:13 text/selected/-  20:1 text/bg/-  21:12 text/selected/-  33:13 default/bg/-
 4 0:29 text/bg/-  29:17 default/bg/-
 5 0:1 text/bg/-  1:9 muted/bg/-  10:11 accent/bg/bold  21:17 muted/bg/-  38:8 default/bg/-
 6 0:1 text/bg/-  1:45 default/bg/-
-7 0:1 text/bg/-  1:26 muted/bg/-  27:19 default/bg/-
+7 0:1 text/bg/-  1:27 muted/bg/-  28:18 default/bg/-
 8 0:1 text/bg/-  1:45 default/bg/-
 9 0:1 text/bg/-  1:8 accent/bg/bold  9:2 text/bg/-  11:7 muted/bg/-  18:28 default/bg/-
 10 0:39 text/bg/-  39:7 default/bg/-
@@ -54,8 +54,8 @@
 16 0:1 ping/cursor/bold  1:8 muted/cursor/-  9:19 text/selected/-  28:18 default/cursor/-
 17 0:1 ping/cursor/bold  1:7 text/cursor/bold+underline  8:19 muted/cursor/-  27:19 default/cursor/-
 18 0:1 text/bg/-  1:45 default/bg/-
-19 0:1 text/bg/-  1:31 muted/bg/-  32:14 default/bg/-
-20 0:1 text/bg/-  1:19 muted/bg/-  20:26 default/bg/-
+19 0:1 text/bg/-  1:32 muted/bg/-  33:13 default/bg/-
+20 0:1 text/bg/-  1:30 muted/bg/-  31:15 default/bg/-
 21 0:1 text/bg/-  1:45 default/bg/-
 22 0:1 text/bg/-  1:37 muted/bg/-  38:8 default/bg/-
 23 0:1 text/bg/-  1:45 default/bg/-

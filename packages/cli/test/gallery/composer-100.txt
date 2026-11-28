@@ -2,18 +2,18 @@
 ──────────────────────────────│─────────────────────────────────────────────────────────────────────
                               │
  Jump to…                ^K   │ ↓ 1 ping below
- @ Pings                   8  │ · 2:20 PM worker-1 took #4
+ @ Pings                   8  │ · 2:20 PM  worker-1 took #4
  ◆ Tasks                   2  │
-                              │ · 2:21 PM worker-2 tried #4 → held by worker-1
+                              │ · 2:21 PM  worker-2 tried #4 → held by worker-1
  Channels                     │
-▌# general                 5  │ ! 2:22 PM guard blocked a post by worker-2 · secret · nothing
- # rate-limits private     1  │ stored
+▌# general                 5  │ ! 2:22 PM  guard blocked a post by worker-2 · secret · nothing
+ # rate-limits private     1  │            stored
                               │
  Direct                       │ ─────────────────────────────────────────────────────────────── New
  » worker-2                1  │▌worker-2  2:23 PM
                               │▌Rate limit notes are ready for review.
  Agents                       │
- ● lead                       │ ! 2:23 PM guard flagged a post by worker-2 · secret
+ ● lead                       │ ! 2:23 PM  guard flagged a post by worker-2 · secret
  ● worker-2                   │
  ○ rate-limit-integration-au… │▌lead  2:08 PM
  ◐ worker-1             #4 2m │▌◆ #9  state=done
@@ -21,7 +21,7 @@
  ○ worker-3            #8 31m │▌result  docs/rate-limits.md
  ◐ worker-quiet        #7 13m │▌1 reply  Last reply 7m ago
  ● syn (you)        OWNER #10 │
-                              │ · 2:25 PM worker-2 finished #9: docs/rate-limits.md
+                              │ · 2:25 PM  worker-2 finished #9: docs/rate-limits.md
                               │
                               │ · 2:28 PM  worker-1 deleted a message
                               │
@@ -43,18 +43,18 @@
 1 0:30 rule/surface/-  30:70 rule/bg/-
 2 0:30 default/surface/-  30:1 rule/bg/-  31:69 default/bg/-
 3 0:1 text/surface/-  1:8 muted/selected/-  9:16 text/selected/-  25:3 muted/selected/-  28:2 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:14 ping/bg/bold  46:54 default/bg/-
-4 0:1 text/surface/-  1:7 text/surface/bold  8:18 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:26 muted/bg/-  58:42 default/bg/-
+4 0:1 text/surface/-  1:7 text/surface/bold  8:18 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:27 muted/bg/-  59:41 default/bg/-
 5 0:1 text/surface/-  1:7 text/surface/bold  8:18 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-
-6 0:1 text/surface/-  1:29 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:46 muted/bg/-  78:22 default/bg/-
+6 0:1 text/surface/-  1:29 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:47 muted/bg/-  79:21 default/bg/-
 7 0:1 text/surface/-  1:8 muted/surface/-  9:21 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-
-8 0:1 muted/surface/-  1:25 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:61 error/bg/bold  93:7 default/bg/-
-9 0:14 text/surface/-  14:8 muted/surface/-  22:4 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:6 error/bg/bold  38:62 default/bg/-
+8 0:1 muted/surface/-  1:25 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:62 error/bg/bold  94:6 default/bg/-
+9 0:14 text/surface/-  14:8 muted/surface/-  22:4 text/surface/-  26:3 badge/badge/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:17 error/bg/bold  49:51 default/bg/-
 10 0:1 text/surface/-  1:29 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-
 11 0:1 text/surface/-  1:6 muted/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:63 ping/bg/-  95:4 ping/bg/bold  99:1 default/bg/-
 12 0:26 text/surface/-  26:3 muted/surface/-  29:1 default/surface/-  30:1 rule/bg/-  31:1 ping/bg/bold  32:8 text/bg/bold  40:2 text/bg/-  42:7 muted/bg/-  49:51 default/bg/-
 13 0:1 text/surface/-  1:29 default/surface/-  30:1 rule/bg/-  31:1 ping/bg/bold  32:38 text/bg/-  70:30 default/bg/-
 14 0:1 text/surface/-  1:6 muted/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-
-15 0:1 text/surface/-  1:1 accent/surface/bold  2:5 text/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:51 error/bg/bold  83:17 default/bg/-
+15 0:1 text/surface/-  1:1 accent/surface/bold  2:5 text/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:52 error/bg/bold  84:16 default/bg/-
 16 0:1 text/surface/-  1:1 accent/surface/bold  2:9 text/surface/-  11:19 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-
 17 0:1 text/surface/-  1:1 muted/surface/-  2:27 text/surface/-  29:1 default/surface/-  30:1 rule/bg/-  31:1 ping/bg/bold  32:4 text/bg/bold  36:2 text/bg/-  38:7 muted/bg/-  45:55 default/bg/-
 18 0:1 text/surface/-  1:1 warn/surface/-  2:22 text/surface/-  24:2 accent/surface/bold  26:3 muted/surface/-  29:1 default/surface/-  30:1 rule/bg/-  31:1 ping/bg/bold  32:5 info/bg/bold  37:12 text/selected/-  49:51 default/bg/-
@@ -62,7 +62,7 @@
 20 0:1 text/surface/-  1:1 muted/surface/-  2:21 text/surface/-  23:2 accent/surface/bold  25:4 warn/surface/-  29:1 default/surface/-  30:1 rule/bg/-  31:1 ping/bg/bold  32:8 muted/bg/-  40:19 text/selected/-  59:41 default/bg/-
 21 0:1 text/surface/-  1:1 warn/surface/-  2:21 text/surface/-  23:2 accent/surface/bold  25:4 warn/surface/-  29:1 default/surface/-  30:1 rule/bg/-  31:1 ping/bg/bold  32:7 text/bg/bold+underline  39:19 muted/bg/-  58:42 default/bg/-
 22 0:1 text/surface/-  1:1 accent/surface/bold  2:4 text/surface/-  6:6 muted/surface/-  12:8 text/surface/-  20:5 text/selected/-  25:1 text/surface/-  26:3 accent/surface/bold  29:1 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-
-23 0:30 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:51 muted/bg/-  83:17 default/bg/-
+23 0:30 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:52 muted/bg/-  84:16 default/bg/-
 24 0:30 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-
 25 0:30 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:37 muted/bg/-  69:31 default/bg/-
 26 0:30 default/surface/-  30:1 rule/bg/-  31:1 text/bg/-  32:68 default/bg/-

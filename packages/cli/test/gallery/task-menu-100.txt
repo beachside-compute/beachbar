@@ -2,7 +2,7 @@
 ──────────────────────────────│─────────────────────────────────────────────────────────────────────
                               │
  Jump to…                ^K   │ ──────────────────────────── Yesterday ────────────────────────────
- @ Pings                   8  │ lead  Yesterday 4:24 PM
+ @ Pings                   8  │ lead  4:24 PM
  ◆ Tasks                   2  │ ◆ #4  state=taken   holder=worker-1
                     ╭─ #4 · Add a rate limiter to apps/api/checkout. Done wh… ─╮
  Channels           │ ▌ Reply                                                  │
@@ -12,7 +12,7 @@
  Direct             ╰──────────────────────────────────────────────────────────╯
  » worker-2                1  │▌I’ll use one bucket per route.
                               │
- Agents                       │ syn OWNER 2:24 PM
+ Agents                       │ syn OWNER  2:24 PM
  ● lead                       │ Please cover the refill edge case.
  ● worker-2                   │
  ○ rate-limit-integration-au… │ worker-2  2:27 PM
@@ -43,7 +43,7 @@
 1 0:30 muted/surface/-  30:1 rule/bg/-  31:69 muted/bg/-
 2 0:30 default/surface/-  30:1 rule/bg/-  31:69 default/bg/-
 3 0:1 muted/surface/-  1:27 muted/selected/-  28:2 default/surface/-  30:1 rule/bg/-  31:68 muted/bg/-  99:1 default/bg/-
-4 0:26 muted/surface/-  26:3 muted/badge/-  29:1 default/surface/-  30:1 rule/bg/-  31:24 muted/bg/-  55:45 default/bg/-
+4 0:26 muted/surface/-  26:3 muted/badge/-  29:1 default/surface/-  30:1 rule/bg/-  31:14 muted/bg/-  45:55 default/bg/-
 5 0:26 muted/surface/-  26:3 muted/badge/-  29:1 default/surface/-  30:1 rule/bg/-  31:6 muted/bg/-  37:13 muted/selected/-  50:1 muted/bg/-  51:17 muted/selected/-  68:32 default/bg/-
 6 0:1 muted/surface/-  1:19 default/surface/-  20:2 rule/surface/-  22:56 text/surface/-  78:2 rule/surface/-  80:20 default/bg/-
 7 0:9 muted/surface/-  9:11 default/surface/-  20:1 rule/surface/-  21:1 default/surface/-  22:1 accent/cursor/bold  23:6 text/cursor/-  29:49 default/cursor/-  78:1 default/surface/-  79:1 rule/surface/-  80:20 default/bg/-
@@ -53,7 +53,7 @@
 11 0:7 muted/surface/-  7:13 default/surface/-  20:60 rule/surface/-  80:20 default/bg/-
 12 0:29 muted/surface/-  29:1 default/surface/-  30:1 rule/bg/-  31:31 muted/bg/-  62:38 default/bg/-
 13 0:1 muted/surface/-  1:29 default/surface/-  30:1 rule/bg/-  31:1 muted/bg/-  32:68 default/bg/-
-14 0:7 muted/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:4 muted/bg/-  35:7 muted/selected/-  42:7 muted/bg/-  49:51 default/bg/-
+14 0:7 muted/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:4 muted/bg/-  35:7 muted/selected/-  42:8 muted/bg/-  50:50 default/bg/-
 15 0:7 muted/surface/-  7:23 default/surface/-  30:1 rule/bg/-  31:35 muted/bg/-  66:34 default/bg/-
 16 0:11 muted/surface/-  11:19 default/surface/-  30:1 rule/bg/-  31:1 muted/bg/-  32:68 default/bg/-
 17 0:29 muted/surface/-  29:1 default/surface/-  30:1 rule/bg/-  31:18 muted/bg/-  49:51 default/bg/-

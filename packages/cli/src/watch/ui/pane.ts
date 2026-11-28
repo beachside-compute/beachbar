@@ -1,16 +1,29 @@
 import type {
   BoxRenderable,
+  CliRenderer,
+  MouseEvent,
   RGBA,
   RenderContext,
+  Renderable,
   ScrollBoxRenderable,
   TextRenderable,
 } from "@opentui/core";
 
 import type { PaneContent } from "../content";
-import { cells } from "../cells";
+import { cells, safeText } from "../cells";
 import { span, type Line, type Span } from "../frame";
 import type { StyleRole, Theme } from "../theme";
+import { bindClick, constrainPaneSelections, type SelectionScope } from "./pointer";
 import { mutedForeground, styled, themeColor, type OpenTui } from "./styled";
+
+export interface WatchPanePointer {
+  onFocus?: () => void;
+  onItem?: (key: string, replyLink: boolean) => void;
+  onScroll?: (visibleKeys: readonly string[], scrollTop: number) => void;
+  onShortcut?: (shortcut: NonNullable<Span["shortcut"]>, item?: string) => void;
+}
+
+type Hit = { kind: "reply" } | { kind: "shortcut"; shortcut: NonNullable<Span["shortcut"]> };
 
 export interface WatchPaneOptions {
   content: PaneContent;
@@ -40,9 +53,10 @@ interface Group {
 
 interface RowNode {
   node: BoxRenderable | TextRenderable;
-  kind: "rule" | "labeled-rule" | "text";
+  kind: "rule" | "labeled-rule" | "actions" | "text";
   signature: string;
   theme: Theme;
+  hits: Map<Renderable, Hit>;
 }
 
 function isStroke(part: Span): boolean {
@@ -50,16 +64,24 @@ function isStroke(part: Span): boolean {
 }
 
 function rowKind(line: Line): RowNode["kind"] {
-  if (!line.spans.some(isStroke)) return "text";
+  if (line.spans.some(isStroke)) return line.spans.length === 1 ? "rule" : "labeled-rule";
 
-  return line.spans.length === 1 ? "rule" : "labeled-rule";
+  return line.spans.some(hitFor) ? "actions" : "text";
+}
+
+function hitFor(part: Span): Hit | undefined {
+  if (part.shortcut !== undefined) return { kind: "shortcut", shortcut: part.shortcut };
+
+  if (part.underline && /^\d+ repl(?:y|ies)$/u.test(part.text.trim())) return { kind: "reply" };
+
+  return undefined;
 }
 
 function startsSection(line: Line): boolean {
   const first = line.spans[0];
 
   return (
-    rowKind(line) !== "text" ||
+    line.spans.some(isStroke) ||
     (!line.selected &&
       line.bar === undefined &&
       line.spans.length === 1 &&
@@ -125,9 +147,10 @@ class Rows {
             paint.dimmed,
             paint.background,
           );
+          current.node.selectionBg = this.selectionBackground(paint);
         }
 
-        if (kind !== "labeled-rule") {
+        if (kind === "text" || kind === "rule") {
           current.signature = signature;
           current.theme = paint.theme;
           continue;
@@ -136,6 +159,7 @@ class Rows {
 
       current?.node.destroyRecursively();
       const id = `${this.id}:${index}`;
+      const hits = new Map<Renderable, Hit>();
 
       const node =
         kind === "rule"
@@ -149,22 +173,94 @@ class Rows {
             })
           : kind === "labeled-rule"
             ? this.labeledRule(id, line, paint)
-            : new this.tui.TextRenderable(this.renderer, {
-                id: `${id}:text`,
-                width: "100%",
-                height: 1,
-                flexShrink: 0,
-                selectable,
-                truncate: true,
-                wrapMode: "none",
-                content: styled(this.tui, line.spans, paint.theme, paint.dimmed, paint.background),
-              });
+            : kind === "actions"
+              ? this.actionRow(id, line, paint, hits, selectable)
+              : new this.tui.TextRenderable(this.renderer, {
+                  id: `${id}:text`,
+                  width: "100%",
+                  height: 1,
+                  flexShrink: 0,
+                  selectable,
+                  selectionBg: this.selectionBackground(paint),
+                  truncate: true,
+                  wrapMode: "none",
+                  content: styled(
+                    this.tui,
+                    line.spans,
+                    paint.theme,
+                    paint.dimmed,
+                    paint.background,
+                  ),
+                });
 
-      this.views[index] = { node, kind, signature, theme: paint.theme };
+      this.views[index] = { node, kind, signature, theme: paint.theme, hits };
       this.box.add(node, index);
     }
 
     for (const old of this.views.splice(lines.length)) old.node.destroyRecursively();
+  }
+
+  hitAt(event: MouseEvent): Hit | undefined {
+    if (event.target === null) return undefined;
+
+    for (const row of this.views) {
+      const hit = row.hits.get(event.target);
+
+      if (hit !== undefined) return hit;
+    }
+
+    return undefined;
+  }
+
+  private actionRow(
+    id: string,
+    line: Line,
+    paint: Paint,
+    hits: Map<Renderable, Hit>,
+    selectable: boolean,
+  ): BoxRenderable {
+    const row = new this.tui.BoxRenderable(this.renderer, {
+      id: `${id}:actions`,
+      width: "100%",
+      height: 1,
+      flexShrink: 0,
+      flexDirection: "row",
+      overflow: "hidden",
+    });
+
+    for (const [index, part] of line.spans.entries()) {
+      const hit = hitFor(part);
+
+      const width = this.tui.measureEditText(safeText(part.text), {
+        widthMethod: this.renderer.widthMethod,
+      });
+
+      if (width === 0) continue;
+
+      const node = new this.tui.TextRenderable(this.renderer, {
+        id: `${id}:part:${index}`,
+        width,
+        minWidth: 0,
+        height: 1,
+        flexShrink: part.text.trim() === "" && width > 1 ? 1 : 0,
+        selectable: selectable && hit === undefined,
+        selectionBg: this.selectionBackground(paint),
+        wrapMode: "none",
+        content: styled(this.tui, [part], paint.theme, paint.dimmed, paint.background),
+      });
+
+      row.add(node);
+
+      if (hit !== undefined) hits.set(node, hit);
+    }
+
+    return row;
+  }
+
+  private selectionBackground(paint: Paint): RGBA {
+    const style = paint.theme.styles.selected;
+
+    return themeColor(this.tui, style.reverse ? style.fg : style.bg, !style.reverse);
   }
 
   private labeledRule(id: string, line: Line, paint: Paint): BoxRenderable {
@@ -234,7 +330,13 @@ class Item {
   private theme: Theme | undefined;
   private barSignature = "";
 
-  constructor(tui: OpenTui, renderer: RenderContext, id: string) {
+  constructor(
+    tui: OpenTui,
+    renderer: RenderContext,
+    id: string,
+    onClick?: (hit: Hit | undefined) => void,
+    selectionScope?: SelectionScope,
+  ) {
     this.box = new tui.BoxRenderable(renderer, {
       id,
       width: "100%",
@@ -264,6 +366,16 @@ class Item {
     this.rows = new Rows(tui, renderer, body, `${id}:line`);
     this.box.add(this.bar);
     this.box.add(body);
+
+    if (onClick !== undefined) {
+      bindClick(
+        tui,
+        renderer,
+        this.box,
+        (event) => onClick(this.rows.hitAt(event)),
+        selectionScope,
+      );
+    }
   }
 
   update(tui: OpenTui, lines: readonly Line[], paint: Paint, selectable: boolean): void {
@@ -313,11 +425,14 @@ export class WatchPane {
   private selectedKey: string | null | undefined;
   private scrollTop: number | undefined;
   private landingLine: number | undefined;
+  private visibleGroups: Group[] = [];
+  private readonly selectionScope: SelectionScope;
 
   constructor(
     private readonly tui: OpenTui,
-    private readonly renderer: RenderContext,
+    private readonly renderer: CliRenderer,
     private readonly id: string,
+    private readonly pointer?: WatchPanePointer,
   ) {
     this.box = new tui.BoxRenderable(renderer, {
       id,
@@ -345,6 +460,18 @@ export class WatchPane {
       contentOptions: { flexDirection: "column", layoutMode: "list" },
     });
 
+    this.selectionScope = {
+      container: this.scroll,
+      bounds: () => ({
+        x: this.scroll.viewport.screenX,
+        y: this.scroll.viewport.screenY,
+        width: this.scroll.viewport.width,
+        height: this.scroll.viewport.height,
+      }),
+    };
+
+    if (pointer !== undefined) constrainPaneSelections(tui, renderer);
+
     const top = new tui.BoxRenderable(renderer, {
       id: `${id}:header`,
       width: "100%",
@@ -365,6 +492,37 @@ export class WatchPane {
     this.box.add(top);
     this.box.add(this.scroll);
     this.box.add(bottom);
+
+    if (pointer?.onFocus !== undefined || pointer?.onShortcut !== undefined) {
+      bindClick(tui, renderer, this.box, (event) => {
+        const hit = this.header.hitAt(event) ?? this.footer.hitAt(event);
+
+        if (hit?.kind === "shortcut" && pointer.onShortcut !== undefined) {
+          pointer.onShortcut(hit.shortcut);
+        } else {
+          pointer.onFocus?.();
+        }
+      });
+    }
+
+    if (pointer?.onScroll !== undefined) {
+      this.scroll.onMouseScroll = () => {
+        const before = this.scroll.scrollTop;
+
+        this.scroll.afterLayout(() => {
+          const offset = this.scroll.scrollTop;
+
+          if (offset !== before) pointer.onScroll?.(this.visibleKeys(), offset);
+        });
+      };
+
+      this.box.onMouseScroll = (event) => {
+        if (this.overScroll(event.target)) return;
+
+        event.stopPropagation();
+        this.scroll.processMouseEvent(event);
+      };
+    }
   }
 
   update(options: WatchPaneOptions): void {
@@ -384,6 +542,7 @@ export class WatchPane {
 
     const next = groups(content);
     const keys = new Set(next.map(({ key }) => key));
+    this.visibleGroups = next.filter(({ key }) => content.anchors.has(key));
 
     for (const [key, item] of this.items) {
       if (keys.has(key)) continue;
@@ -399,7 +558,27 @@ export class WatchPane {
       let item = this.items.get(group.key);
 
       if (item === undefined) {
-        item = new Item(this.tui, this.renderer, `${this.id}:item:${group.key}`);
+        const { key } = group;
+        const pointer = content.anchors.has(key) ? this.pointer : undefined;
+
+        const onClick =
+          pointer === undefined
+            ? undefined
+            : (hit: Hit | undefined) => {
+                if (hit?.kind === "shortcut" && pointer.onShortcut !== undefined) {
+                  pointer.onShortcut(hit.shortcut, key);
+                } else {
+                  pointer.onItem?.(key, hit?.kind === "reply");
+                }
+              };
+
+        item = new Item(
+          this.tui,
+          this.renderer,
+          `${this.id}:item:${key}`,
+          onClick,
+          this.selectionScope,
+        );
         this.items.set(group.key, item);
       }
 
@@ -416,6 +595,25 @@ export class WatchPane {
     }
 
     this.position(options, next);
+  }
+
+  visibleKeys(): string[] {
+    const top = this.scroll.scrollTop;
+    const bottom = top + this.scroll.viewport.height;
+
+    return this.visibleGroups.flatMap(({ key, start, lines }) =>
+      start < bottom && start + lines.length > top ? [key] : [],
+    );
+  }
+
+  private overScroll(target: Renderable | null): boolean {
+    for (let node = target; node !== null; node = node.parent) {
+      if (node === this.scroll) return true;
+
+      if (node === this.box) break;
+    }
+
+    return false;
   }
 
   private position(options: WatchPaneOptions, groups: readonly Group[]): void {

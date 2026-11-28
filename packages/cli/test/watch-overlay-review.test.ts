@@ -4,11 +4,12 @@ import type { Message, Status, Task } from "@beachside-internal/beachbar-protoco
 
 import { mount } from "../src/watch/app";
 import { cells } from "../src/watch/cells";
-import { WatchController } from "../src/watch/controller";
+import { WatchController, type WatchIntent } from "../src/watch/controller";
 import { type WatchState, initialState } from "../src/watch/model";
 import { loadTheme } from "../src/watch/theme";
 import { WatchOverlay } from "../src/watch/ui/overlay";
 import { frameText, render } from "../src/watch/ui/presentation";
+import { watchBoard } from "./fixtures/watch-board";
 
 const NOW = Date.UTC(2026, 10, 27, 20, 32);
 
@@ -169,11 +170,20 @@ describe("Watch overlay visual review", () => {
   test("scrolls narrow Help with native rows and keeps its footer fixed", async () => {
     const tui = await import("@opentui/core");
     const { createTestRenderer } = await import("@opentui/core/testing");
-    await using setup = await createTestRenderer({ width: 46, height: 12 });
-    const overlay = new WatchOverlay(tui, setup.renderer, () => {});
-    setup.renderer.root.add(overlay.root);
+    await using setup = await createTestRenderer({ width: 46, height: 12, useMouse: true });
     const state = watch();
     const theme = loadTheme("ocean", {});
+
+    const overlay = new WatchOverlay(
+      tui,
+      setup.renderer,
+      () => {},
+      (intent) => {
+        if (intent.kind === "help-scroll") state.helpScroll = intent.top;
+      },
+    );
+
+    setup.renderer.root.add(overlay.root);
     const scroll = overlay.root.findDescendantById("watch-overlay-results");
 
     if (!(scroll instanceof tui.ScrollBoxRenderable))
@@ -186,6 +196,10 @@ describe("Watch overlay visual review", () => {
     expect(first).toBeInstanceOf(tui.BoxRenderable);
     expect(scroll.scrollTop).toBe(0);
 
+    await setup.mockMouse.scroll(scroll.x + 1, scroll.y + 1, "down");
+    expect(state.helpScroll).toBeGreaterThan(0);
+    expect(scroll.scrollTop).toBe(state.helpScroll ?? -1);
+
     state.helpScroll = 100;
     overlay.update(state, theme, undefined, NOW, 46, 12);
     await setup.renderOnce();
@@ -194,6 +208,143 @@ describe("Watch overlay visual review", () => {
     expect(overlay.root.findDescendantById("watch-overlay-row:help:0")).toBe(first);
     expect(setup.captureCharFrame()).toContain("Guard event");
     expect(setup.captureCharFrame()).toContain("esc close · ↑↓ scroll");
+  });
+
+  test.each([true, false])("routes native overlay clicks when mouse is %s", async (useMouse) => {
+    const tui = await import("@opentui/core");
+    const { createTestRenderer, MouseButtons } = await import("@opentui/core/testing");
+    await using setup = await createTestRenderer({ width: 160, height: 30, useMouse });
+    const intents: WatchIntent[] = [];
+    let underlayClicks = 0;
+
+    setup.renderer.root.add(
+      new tui.BoxRenderable(setup.renderer, {
+        width: "100%",
+        height: "100%",
+        onMouseDown: () => {
+          underlayClicks += 1;
+        },
+      }),
+    );
+
+    const overlay = new WatchOverlay(
+      tui,
+      setup.renderer,
+      () => {},
+      (intent) => intents.push(intent),
+    );
+
+    setup.renderer.root.add(overlay.root);
+    const state = watch();
+    const theme = loadTheme("ocean", {});
+    state.jump = {
+      index: 0,
+      query: "",
+      resultsFocused: false,
+      results: [
+        {
+          key: "channel:general",
+          label: "#general",
+          group: "Channels",
+          target: { kind: "channel", name: "general" },
+        },
+      ],
+    };
+
+    overlay.update(state, theme, undefined, NOW, 160, 30);
+    await setup.renderOnce();
+
+    const root = overlay.root;
+    const panel = root.findDescendantById("watch-overlay-panel");
+    const row = root.findDescendantById("watch-overlay-row:channel:general");
+
+    if (panel === undefined || row === undefined) throw new Error("Jump panel did not mount");
+
+    await setup.mockMouse.click(panel.x + 1, panel.y);
+    await setup.mockMouse.click(row.x + 4, row.y, MouseButtons.RIGHT);
+    await setup.mockMouse.click(row.x + 4, row.y, MouseButtons.LEFT, { modifiers: { alt: true } });
+    expect(intents).toEqual([]);
+
+    await setup.mockMouse.click(row.x + 4, row.y);
+    await setup.mockMouse.click(0, 0);
+    expect(underlayClicks).toBe(0);
+
+    state.jump = null;
+    state.action = {
+      kind: "menu",
+      title: "Task menu",
+      index: 0,
+      choices: [{ action: "take", id: 42, label: "Take task" }],
+    };
+    overlay.update(state, theme, undefined, NOW, 160, 30);
+    await setup.renderOnce();
+    const take = root.findDescendantById("watch-overlay-row:action:take");
+
+    if (take === undefined) throw new Error("Task menu did not mount");
+
+    await setup.mockMouse.click(take.x + 4, take.y);
+    expect(intents).toEqual(
+      useMouse
+        ? [
+            { kind: "jump-open", key: "channel:general" },
+            { kind: "overlay-dismiss" },
+            { kind: "overlay-item", key: "action:take" },
+          ]
+        : [],
+    );
+  });
+
+  test("keeps Jump selection visible without undoing wheel scroll", async () => {
+    const tui = await import("@opentui/core");
+    const { createTestRenderer } = await import("@opentui/core/testing");
+    await using setup = await createTestRenderer({ width: 46, height: 12, useMouse: true });
+    const controller = new WatchController(watchBoard().source, { now: () => NOW });
+    await controller.load();
+
+    const results = Array.from({ length: 12 }, (_, index) => ({
+      key: `channel:room-${index}`,
+      label: `#room-${index}`,
+      group: "Channels" as const,
+      target: { kind: "channel" as const, name: `room-${index}` },
+    }));
+
+    const jump = { index: 1, query: "room", resultsFocused: false, results };
+    controller.state.jump = jump;
+    const app = mount(tui, setup.renderer, controller, loadTheme("ocean", {}), null, () => {});
+    await setup.renderOnce();
+
+    const scroller = setup.renderer.root.findDescendantById("watch-overlay-results");
+
+    if (!(scroller instanceof tui.ScrollBoxRenderable))
+      throw new Error("Jump results did not mount");
+
+    const wheel = async (direction: "up" | "down") => {
+      await setup.mockMouse.scroll(scroller.x + 1, scroller.y + 1, direction);
+      await setup.renderOnce();
+    };
+
+    await wheel("down");
+    expect(scroller.scrollTop).toBe(1);
+    expect(jump.index).toBe(1);
+
+    for (let step = 0; step < 3; step += 1) await wheel("down");
+
+    const top = scroller.scrollTop;
+    expect(top).toBeGreaterThan(2);
+    expect(jump.index).toBe(top - 1);
+
+    app.redraw();
+    await setup.renderOnce();
+    expect(scroller.scrollTop).toBe(top);
+
+    jump.index = results.length - 1;
+    app.redraw();
+    await setup.renderOnce();
+    await wheel("up");
+    expect(jump.index).toBe(scroller.scrollTop + scroller.height - 2);
+    expect(jump.index).toBeLessThan(results.length - 1);
+    expect(jump.resultsFocused).toBe(false);
+    expect(setup.renderer.currentFocusedRenderable).toBeInstanceOf(tui.InputRenderable);
   });
 
   test.each(["ocean", "terminal"])(

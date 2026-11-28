@@ -67,15 +67,15 @@ function inset(text: string, role: StyleRole = "muted"): Line {
   return line(span(" "), span(text, role));
 }
 
-function endAligned(left: Line, right: string, width: number): Line {
-  const room = width - cells(right);
+function endAligned(left: Line, right: Span, width: number): Line {
+  const room = width - cells(right.text);
 
   if (room <= 2) return left;
 
   const fitted = fit(left, room - 2).spans;
   const used = fitted.reduce((sum, part) => sum + cells(part.text), 0);
 
-  return line(...fitted, span(" ".repeat(room - used)), span(right, "muted"));
+  return line(...fitted, span(" ".repeat(room - used)), right);
 }
 
 function separate(content: PaneContent): void {
@@ -125,7 +125,12 @@ function identityChip(label: string, name: string): Span {
 }
 
 function actionHint(key: string, label: string): Span[] {
-  return [span(key, "heading"), span(` ${label}`, "muted")];
+  const shortcut = { key: key === "⏎" ? "return" : key };
+
+  return [
+    { ...span(key, "heading"), shortcut },
+    { ...span(` ${label}`, "muted"), shortcut },
+  ];
 }
 
 function taskState(task: Task, snapshot: Snapshot, now: number): StyleRole {
@@ -182,7 +187,7 @@ function taskChips(task: Task, snapshot: Snapshot, now: number, width: number): 
     return line(...labels);
   }
 
-  return endAligned(line(...labels), "t take", width);
+  return endAligned(line(...labels), { ...span("t take", "muted"), shortcut: { key: "t" } }, width);
 }
 
 function taskDetails(

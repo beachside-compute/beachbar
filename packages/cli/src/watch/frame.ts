@@ -8,6 +8,7 @@ export interface Span {
   bold?: boolean;
   dim?: boolean;
   underline?: boolean;
+  shortcut?: { key: string; ctrl?: boolean; shift?: boolean };
 }
 
 /** One screen line. A selected line is drawn in the `selected` style across the full width. */

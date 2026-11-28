@@ -1051,7 +1051,7 @@ function watchTarget(input: Input): WatchTarget {
 
 const watchCommand: CommandSpec = {
   path: ["watch"],
-  usage: `beachbar watch ${WATCH_TARGET_USAGE} [--theme <name|path>] [--once]`,
+  usage: `beachbar watch ${WATCH_TARGET_USAGE} [--theme <name|path>] [--no-mouse] [--once]`,
   summary:
     "Watch channels, threads, pings and tasks in an interactive terminal. Board owners can post and manage tasks.",
   audience: "owner",
@@ -1064,6 +1064,10 @@ const watchCommand: CommandSpec = {
     once: {
       type: "boolean",
       description: "Print one plain-text frame and exit; works on any runtime.",
+    },
+    "no-mouse": {
+      type: "boolean",
+      description: "Use terminal text selection. You can also set BEACHBAR_WATCH_MOUSE=off.",
     },
   },
   run: async (context, input) => {
@@ -1097,7 +1101,7 @@ const watchCommand: CommandSpec = {
 
     if (relaunched !== null) return { data: null, text: "", next: [], exitCode: relaunched };
 
-    await watch(board, theme, context.env, thread, place);
+    await watch(board, theme, context.env, thread, place, flag(input, "no-mouse"));
 
     return { data: null, text: "", next: [], exitCode: 0 };
   },

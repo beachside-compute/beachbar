@@ -7,3 +7,5 @@ Redesign the interactive Beachbar Watch for board owners. Browse channels, threa
 Extend the Rex action pack with Watch navigation, task management, board switching, direct messages, inbox dismissal, and a preview for sending terminal excerpts.
 
 Build the interactive Watch from native OpenTUI panes, scrollable lists, overlays, and editors.
+
+Use mouse navigation and text selection in Watch, copy with `y`, or pass `--no-mouse` for terminal-native selection.

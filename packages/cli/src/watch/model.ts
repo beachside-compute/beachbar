@@ -122,7 +122,7 @@ export interface Jump {
 
 export interface Confirmation {
   label: string;
-  action: "reopen" | "assign" | "delete";
+  action: "take" | "reopen" | "assign" | "delete";
   id: number;
   assignee?: string | null;
 }

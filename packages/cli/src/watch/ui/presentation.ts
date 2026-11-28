@@ -236,10 +236,29 @@ function hintSpans(hints: readonly string[]): Span[] {
     const [key = "", ...label] = hint.split(" ");
     const scroll = key === "↓";
 
+    const shortcut =
+      key === "↑↓"
+        ? { key: "down" }
+        : key === "⏎"
+          ? { key: "return" }
+          : key === "⇧⏎"
+            ? { key: "return", shift: true }
+            : key === "⇥"
+              ? { key: "tab" }
+              : key === "^K"
+                ? { key: "k", ctrl: true }
+                : key === "esc"
+                  ? { key: "escape" }
+                  : scroll
+                    ? { key: "down" }
+                    : { key };
+
     return [
       ...(index === 0 ? [] : [span("  ")]),
-      { ...span(key, scroll ? "ping" : "text"), bold: true },
-      ...(label.length === 0 ? [] : [span(` ${label.join(" ")}`, scroll ? "ping" : "muted")]),
+      { ...span(key, scroll ? "ping" : "text"), bold: true, shortcut },
+      ...(label.length === 0
+        ? []
+        : [{ ...span(` ${label.join(" ")}`, scroll ? "ping" : "muted"), shortcut }]),
     ];
   });
 }

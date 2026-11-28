@@ -1,24 +1,18 @@
-import type {
-  BoxRenderable,
-  CliRenderer,
-  Renderable,
-  TextareaRenderable,
-  TextRenderable,
-} from "@opentui/core";
+import type { BoxRenderable, CliRenderer, Renderable, TextareaRenderable } from "@opentui/core";
 import { channelLabel, isDirectChannel } from "@beachside-internal/beachbar-protocol";
 
 import type { OpenTui } from "../app";
 import { feedContent, pingContent, taskContent, threadContent, type PaneContent } from "../content";
-import type { WatchController } from "../controller";
+import type { WatchController, WatchIntent } from "../controller";
 import { draftKey, writable, type Form } from "../management";
-import { directRecipient, type Screen } from "../model";
+import { directRecipient, type Focus, type Screen } from "../model";
 import type { Theme } from "../theme";
-import { narrowTopBar } from "./chrome";
+import { narrowTopBar, WatchChrome } from "./chrome";
 import { WatchComposer } from "./composer";
 import { WatchOverlay } from "./overlay";
 import { WatchPane } from "./pane";
 import { agentContent, sidebarContent, statusBar, type ThemePicker } from "./presentation";
-import { styled, themeColor } from "./styled";
+import { themeColor } from "./styled";
 
 type Editor = { widget: TextareaRenderable; kind: "composer" | "jump" };
 
@@ -28,9 +22,9 @@ const THREAD_WIDTH = 56;
 export class WatchWorkspace {
   readonly root: BoxRenderable;
   private readonly top: BoxRenderable;
-  private readonly topText: TextRenderable;
+  private readonly topText: WatchChrome;
   private readonly bottom: BoxRenderable;
-  private readonly bottomText: TextRenderable;
+  private readonly bottomText: WatchChrome;
   private readonly sidebarRule: BoxRenderable;
   private readonly threadRule: BoxRenderable;
   private readonly sidebar: WatchPane;
@@ -46,12 +40,28 @@ export class WatchWorkspace {
     private readonly renderer: CliRenderer,
     private readonly controller: WatchController,
     onInput: (value: string) => void,
+    private readonly onIntent: (intent: WatchIntent) => void,
   ) {
     const box = (options: ConstructorParameters<OpenTui["BoxRenderable"]>[1]) =>
       new tui.BoxRenderable(renderer, options);
 
-    const text = (id: string) =>
-      new tui.TextRenderable(renderer, { id, height: 1, width: "100%", wrapMode: "none" });
+    const chrome = (id: string) =>
+      new WatchChrome(tui, renderer, id, (shortcut) => onIntent({ kind: "shortcut", ...shortcut }));
+
+    const pointer = (pane: () => Focus) =>
+      renderer.useMouse
+        ? {
+            onFocus: () => onIntent({ kind: "pane-focus", pane: pane() }),
+            onItem: (key: string, open: boolean) =>
+              onIntent({ kind: "item-click", pane: pane(), key, open }),
+            onScroll: (visible: readonly string[], scroll: number) =>
+              onIntent({ kind: "pane-scroll", pane: pane(), visible, scroll }),
+            onShortcut: (
+              shortcut: { key: string; ctrl?: boolean; shift?: boolean },
+              item?: string,
+            ) => onIntent({ kind: "shortcut", pane: pane(), item, ...shortcut }),
+          }
+        : undefined;
 
     this.root = box({
       id: "beachbar-watch",
@@ -67,8 +77,8 @@ export class WatchWorkspace {
       border: ["bottom"],
       width: "100%",
     });
-    this.topText = text("watch-top-text");
-    this.top.add(this.topText);
+    this.topText = chrome("watch-top-text");
+    this.top.add(this.topText.box);
 
     const body = box({
       id: "watch-body",
@@ -79,9 +89,24 @@ export class WatchWorkspace {
       overflow: "hidden",
     });
 
-    this.sidebar = new WatchPane(tui, renderer, "watch-sidebar");
-    this.main = new WatchPane(tui, renderer, "watch-main");
-    this.thread = new WatchPane(tui, renderer, "watch-thread");
+    this.sidebar = new WatchPane(
+      tui,
+      renderer,
+      "watch-sidebar",
+      pointer(() => "sidebar"),
+    );
+    this.main = new WatchPane(
+      tui,
+      renderer,
+      "watch-main",
+      pointer(() => (controller.state.screen === "sidebar" ? "sidebar" : "feed")),
+    );
+    this.thread = new WatchPane(
+      tui,
+      renderer,
+      "watch-thread",
+      pointer(() => "thread"),
+    );
     this.sidebarRule = box({
       id: "watch-sidebar-rule",
       width: 1,
@@ -108,10 +133,10 @@ export class WatchWorkspace {
     body.add(this.thread.box);
 
     this.bottom = box({ id: "watch-status", width: "100%", height: 1, flexShrink: 0 });
-    this.bottomText = text("watch-status-text");
-    this.bottom.add(this.bottomText);
+    this.bottomText = chrome("watch-status-text");
+    this.bottom.add(this.bottomText.box);
 
-    this.overlay = new WatchOverlay(tui, renderer, onInput);
+    this.overlay = new WatchOverlay(tui, renderer, onInput, onIntent);
 
     this.root.add(this.top);
     this.root.add(body);
@@ -153,15 +178,9 @@ export class WatchWorkspace {
     this.top.visible = !wide && height > 2;
     this.top.backgroundColor = surface;
     this.top.borderColor = color;
-    this.topText.content = styled(tui, narrowTopBar(state, now, width), theme, dimmed, "surface");
+    this.topText.update(narrowTopBar(state, now, width), theme, dimmed);
     this.bottom.backgroundColor = surface;
-    this.bottomText.content = styled(
-      tui,
-      statusBar(state, now, width, height, wide, picker).spans,
-      theme,
-      false,
-      "surface",
-    );
+    this.bottomText.update(statusBar(state, now, width, height, wide, picker).spans, theme);
 
     this.sidebar.box.visible = wide;
     this.sidebarRule.visible = wide;
@@ -306,6 +325,7 @@ export class WatchWorkspace {
 
     this.showComposer(
       this.mainComposer,
+      "feed",
       showComposer ? composer : "",
       hint,
       input,
@@ -351,12 +371,21 @@ export class WatchWorkspace {
       width,
       theme,
       dimmed,
-      header: narrow ? [] : undefined,
+      header: narrow
+        ? []
+        : content.header.map((row) => ({
+            ...row,
+            spans: row.spans.map((part) =>
+              part.text === "×" || part.text === "esc"
+                ? { ...part, shortcut: { key: "escape" } }
+                : part,
+            ),
+          })),
       selectedKey: selected === undefined ? null : `message:${selected.id}`,
       scrollTop: controller.activeFocus() === "thread" ? state.scroll : undefined,
       cursorFill: form === undefined,
     });
-    this.showComposer(this.threadComposer, title, "", form, width, height, theme, dimmed);
+    this.showComposer(this.threadComposer, "thread", title, "", form, width, height, theme, dimmed);
 
     if (!dimmed && controller.activeFocus() === "thread") {
       this.thread.scroll.afterLayout(() =>
@@ -367,6 +396,7 @@ export class WatchWorkspace {
 
   private showComposer(
     composer: WatchComposer,
+    pane: "feed" | "thread",
     title: string,
     hint: string,
     form: Form | undefined,
@@ -377,6 +407,7 @@ export class WatchWorkspace {
   ): void {
     const { state } = this.controller;
     const visible = title !== "" && width >= 9 && height >= 8 && writable(state.snapshot?.status);
+    const click = this.renderer.useMouse;
 
     composer.update(
       visible
@@ -388,6 +419,13 @@ export class WatchWorkspace {
             width,
             height,
             dimmed,
+            onFocus: click
+              ? () => this.onIntent({ kind: "shortcut", pane, key: pane === "thread" ? "r" : "n" })
+              : undefined,
+            onTask:
+              click && hint !== ""
+                ? () => this.onIntent({ kind: "shortcut", pane, key: "N" })
+                : undefined,
           }
         : undefined,
       theme,

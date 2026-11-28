@@ -16,6 +16,8 @@ interface ComposerView {
   width: number;
   height: number;
   dimmed: boolean;
+  onFocus?: () => void;
+  onTask?: () => void;
 }
 
 export class WatchComposer {
@@ -92,6 +94,38 @@ export class WatchComposer {
     this.box.height = fieldHeight + 2;
     this.label.visible = !active;
     this.hint.visible = !active && view.hint !== "";
+    this.box.onMouseDown =
+      active || view.dimmed || view.onFocus === undefined
+        ? undefined
+        : (event) => {
+            if (
+              event.button !== 0 ||
+              event.modifiers.shift ||
+              event.modifiers.alt ||
+              event.modifiers.ctrl
+            )
+              return;
+
+            event.stopPropagation();
+            view.onFocus?.();
+          };
+
+    this.hint.onMouseDown =
+      active || view.dimmed || view.onTask === undefined
+        ? undefined
+        : (event) => {
+            if (
+              event.button !== 0 ||
+              event.modifiers.shift ||
+              event.modifiers.alt ||
+              event.modifiers.ctrl
+            )
+              return;
+
+            event.stopPropagation();
+            view.onTask?.();
+          };
+
     this.label.content = styled(tui, [span(view.title, "muted")], theme, view.dimmed);
     this.hint.content = styled(tui, [span(view.hint, "muted")], theme, view.dimmed);
 

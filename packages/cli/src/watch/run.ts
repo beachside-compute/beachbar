@@ -128,6 +128,7 @@ export async function watch(
   env: Environment,
   thread: number | null = null,
   place?: WatchPlace,
+  noMouse = false,
 ): Promise<void> {
   const bun = process.versions.bun;
 
@@ -147,7 +148,8 @@ export async function watch(
   const renderer = await tui.createCliRenderer({
     exitOnCtrlC: false,
     screenMode: "alternate-screen",
-    useMouse: false,
+    useMouse: !noMouse && env.BEACHBAR_WATCH_MOUSE !== "off",
+    enableMouseMovement: false,
     targetFps: 30,
   });
 

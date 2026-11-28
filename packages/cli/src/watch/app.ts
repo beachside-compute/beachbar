@@ -1,6 +1,7 @@
 import type { CliRenderer } from "@opentui/core";
 
-import type { KeyResult, WatchController } from "./controller";
+import { safeText } from "./cells";
+import type { KeyResult, WatchController, WatchIntent } from "./controller";
 import type { StatusReporter } from "./program-status";
 import { BUILT_IN_THEMES, loadTheme, type Theme } from "./theme";
 import type { ThemePicker } from "./ui/presentation";
@@ -14,6 +15,10 @@ export interface Mounted {
   redraw(): void;
 }
 
+interface MountOptions {
+  copy?: (text: string) => boolean;
+}
+
 export function mount(
   tui: OpenTui,
   renderer: CliRenderer,
@@ -21,6 +26,7 @@ export function mount(
   startupTheme: Theme,
   status: StatusReporter | null,
   onQuit: () => void,
+  options: MountOptions = {},
 ): Mounted {
   let theme = startupTheme;
   let picker: ThemePicker | undefined;
@@ -30,13 +36,37 @@ export function mount(
     ? BUILT_IN_THEMES
     : [...BUILT_IN_THEMES, startupTheme.name];
 
-  const workspace = new WatchWorkspace(tui, renderer, controller, (value) => {
-    controller.updateInput(value);
+  const watchIntent = (intent: WatchIntent): void => {
+    if (
+      picker !== undefined &&
+      (intent.kind === "overlay-dismiss" || (intent.kind === "shortcut" && intent.key === "escape"))
+    ) {
+      picker = undefined;
+      redraw();
 
-    if (workspace.editor?.kind === "jump") redraw();
-  });
+      return;
+    }
+
+    void Promise.resolve(controller.dispatch(intent)).then(handleKeyResult);
+  };
+
+  const workspace = new WatchWorkspace(
+    tui,
+    renderer,
+    controller,
+    (value) => {
+      controller.updateInput(value);
+
+      if (workspace.editor?.kind === "jump") redraw();
+    },
+    watchIntent,
+  );
 
   renderer.setBackgroundColor(themeColor(tui, theme.styles.text.bg, true));
+  renderer.setSelectionColors(
+    themeColor(tui, theme.styles.selected.bg, true),
+    themeColor(tui, theme.styles.selected.fg),
+  );
 
   const redraw = (): void => {
     if (closed) return;
@@ -73,6 +103,10 @@ export function mount(
       if (choice !== undefined && choice !== theme.name) {
         theme = choice === startupTheme.name ? startupTheme : loadTheme(choice, {});
         renderer.setBackgroundColor(themeColor(tui, theme.styles.text.bg, true));
+        renderer.setSelectionColors(
+          themeColor(tui, theme.styles.selected.bg, true),
+          themeColor(tui, theme.styles.selected.fg),
+        );
       }
 
       picker = undefined;
@@ -108,6 +142,33 @@ export function mount(
     }
 
     const editor = workspace.editor;
+    const selected = renderer.getSelection()?.getSelectedText();
+    const { state } = controller;
+
+    const modal =
+      state.confirmation !== null ||
+      state.helpScroll !== null ||
+      state.action !== null ||
+      state.assign !== null ||
+      state.jump !== null;
+
+    const copyKey = editor === undefined && !key.ctrl && !key.meta && name === "y";
+    const copySelection = selected && name.toLowerCase() === "c" && (key.ctrl || key.meta);
+
+    if (!controller.signedOut && !modal && (copyKey || copySelection)) {
+      const text = selected || controller.copyText();
+      key.preventDefault();
+
+      if (
+        text &&
+        (options.copy ?? ((value) => renderer.copyToClipboardOSC52(value)))(safeText(text))
+      ) {
+        controller.state.notice = "copied";
+        redraw();
+      }
+
+      return;
+    }
 
     if (editor !== undefined) {
       const common = name === "escape" || name === "tab" || (key.ctrl && name === "c");

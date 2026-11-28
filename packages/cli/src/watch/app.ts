@@ -114,7 +114,7 @@ export function mount(
     if (!options.followTerminalPalette) return;
 
     renderer.clearPaletteCache();
-    void renderer.getPalette({ size: 16, timeout: 250 }).catch(() => {
+    void renderer.getPalette({ size: 16, timeout: 650 }).then(onPalette, () => {
       // The indexed terminal theme remains usable when palette queries aren't supported.
     });
   };

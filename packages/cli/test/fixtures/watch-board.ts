@@ -443,13 +443,12 @@ export function watchBoard(
           ),
       ),
     agents: async () => structuredClone(agents),
-    agentMessages: async (author, before, limit) =>
+    recentAgentMessages: async (author, limit) =>
       structuredClone(
         messages
           .filter(
             (message) =>
               !message.deleted &&
-              (before === null || message.id < before) &&
               (author.includes("/")
                 ? message.author === author
                 : baseOf(message.author) === author),

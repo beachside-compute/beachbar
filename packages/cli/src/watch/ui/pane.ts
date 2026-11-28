@@ -9,21 +9,22 @@ import type {
   TextRenderable,
 } from "@opentui/core";
 
+import type { WatchCommand } from "../commands";
 import type { PaneContent } from "../content";
 import { cells, safeText } from "../cells";
 import { fit, span, type Line, type Span } from "../frame";
 import type { StyleRole, Theme } from "../theme";
-import { bindClick, constrainPaneSelections, type SelectionScope } from "./pointer";
+import { bindClick, type SelectionScope } from "./pointer";
 import { mutedForeground, styled, themeColor, type OpenTui } from "./styled";
 
 export interface WatchPanePointer {
   onFocus?: () => void;
   onItem?: (key: string, replyLink: boolean) => void;
   onScroll?: (visibleKeys: readonly string[], scrollTop: number) => void;
-  onShortcut?: (shortcut: NonNullable<Span["shortcut"]>, item?: string) => void;
+  onCommand?: (command: WatchCommand, item?: string) => void;
 }
 
-type Hit = { kind: "reply" } | { kind: "shortcut"; shortcut: NonNullable<Span["shortcut"]> };
+type Hit = NonNullable<Span["action"]>;
 
 export interface WatchPaneOptions {
   content: PaneContent;
@@ -60,34 +61,14 @@ interface RowNode {
   hits: Map<Renderable, Hit>;
 }
 
-function isStroke(part: Span): boolean {
-  return (part.role === "rule" || part.role === "ping") && /^─+$/u.test(part.text);
-}
-
 function rowKind(line: Line): RowNode["kind"] {
-  if (line.spans.some(isStroke)) return line.spans.length === 1 ? "rule" : "labeled-rule";
+  if (line.layout === "rule" || line.layout === "labeled-rule") return line.layout;
 
   return line.spans.some(hitFor) ? "actions" : "text";
 }
 
 function hitFor(part: Span): Hit | undefined {
-  if (part.shortcut !== undefined) return { kind: "shortcut", shortcut: part.shortcut };
-
-  if (part.underline && /^\d+ repl(?:y|ies)$/u.test(part.text.trim())) return { kind: "reply" };
-
-  return undefined;
-}
-
-function startsSection(line: Line): boolean {
-  const first = line.spans[0];
-
-  return (
-    line.spans.some(isStroke) ||
-    (!line.selected &&
-      line.bar === undefined &&
-      line.spans.length === 1 &&
-      (first?.text === "" || first?.role === "heading"))
-  );
+  return part.action;
 }
 
 function groups(content: PaneContent): Group[] {
@@ -98,7 +79,7 @@ function groups(content: PaneContent): Group[] {
   for (const [index, line] of content.lines.entries()) {
     const anchor = starts.get(index);
 
-    if (anchor === undefined && (current === undefined || startsSection(line))) {
+    if (anchor === undefined && (current === undefined || line.layout !== undefined)) {
       result.push({ key: `layout:${index}`, start: index, lines: [line] });
       current = undefined;
     } else if (anchor !== undefined) {
@@ -279,7 +260,7 @@ class Rows {
 
       const piece = `${id}:${index}`;
 
-      if (isStroke(part)) {
+      if (part.stroke) {
         box.add(
           new this.tui.BoxRenderable(this.renderer, {
             id: piece,
@@ -482,8 +463,6 @@ export class WatchPane {
       }),
     };
 
-    if (pointer !== undefined) constrainPaneSelections(tui, renderer);
-
     const top = new tui.BoxRenderable(renderer, {
       id: `${id}:header`,
       width: "100%",
@@ -515,13 +494,13 @@ export class WatchPane {
     this.box.add(this.scroll);
     this.box.add(this.footerBox);
 
-    if (pointer?.onFocus !== undefined || pointer?.onShortcut !== undefined) {
+    if (pointer?.onFocus !== undefined || pointer?.onCommand !== undefined) {
       bindClick(tui, renderer, this.box, (event) => {
         const hit =
           this.header.hitAt(event) ?? this.pinned.hitAt(event) ?? this.footer.hitAt(event);
 
-        if (hit?.kind === "shortcut" && pointer.onShortcut !== undefined) {
-          pointer.onShortcut(hit.shortcut);
+        if (hit !== undefined && hit.kind !== "reply-link" && pointer.onCommand !== undefined) {
+          pointer.onCommand(hit);
         } else {
           pointer.onFocus?.();
         }
@@ -590,10 +569,14 @@ export class WatchPane {
           pointer === undefined
             ? undefined
             : (hit: Hit | undefined) => {
-                if (hit?.kind === "shortcut" && pointer.onShortcut !== undefined) {
-                  pointer.onShortcut(hit.shortcut, key);
+                if (
+                  hit !== undefined &&
+                  hit.kind !== "reply-link" &&
+                  pointer.onCommand !== undefined
+                ) {
+                  pointer.onCommand(hit, key);
                 } else {
-                  pointer.onItem?.(key, hit?.kind === "reply");
+                  pointer.onItem?.(key, hit?.kind === "reply-link");
                 }
               };
 

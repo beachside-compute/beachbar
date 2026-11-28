@@ -148,7 +148,7 @@ class FakeSource implements WatchSource {
     return [];
   }
 
-  async agentMessages(_author: string, _before: number | null, _limit: number): Promise<Message[]> {
+  async recentAgentMessages(_author: string, _limit: number): Promise<Message[]> {
     return [];
   }
 
@@ -1075,7 +1075,11 @@ describe("interactive Watch layout and navigation", () => {
     await controller.key("right");
     expect(controller.state.taskFilter).toBe("all");
     expect(taskIds()).toEqual([1, 2, 3]);
-    await controller.dispatch({ kind: "shortcut", key: "2", pane: "feed" });
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "filter", filter: "done" },
+      pane: "feed",
+    });
     expect(controller.state.taskFilter).toBe("done");
     expect(completedReads()).toBe(1);
     await controller.key("return");
@@ -1391,7 +1395,7 @@ describe("interactive Watch layout and navigation", () => {
 
   test("opens an agent's visible messages and keeps the selection when leaving a thread", async () => {
     const source = new FakeSource();
-    const reads: Array<[string, number | null]> = [];
+    const reads: Array<[string, number]> = [];
 
     source.agentsValue.push({
       name: "worker-2",
@@ -1401,8 +1405,8 @@ describe("interactive Watch layout and navigation", () => {
       status: null,
       holding: [],
     });
-    source.agentMessages = async (author, before) => {
-      reads.push([author, before]);
+    source.recentAgentMessages = async (author, limit) => {
+      reads.push([author, limit]);
 
       return [{ ...message(42, "worker-2", "A short DM."), channel: "dm:owner:worker-2" }];
     };
@@ -1414,7 +1418,7 @@ describe("interactive Watch layout and navigation", () => {
     expect(await frame()).toContain("○ worker-2");
     await controller.key("down");
     await controller.key("return");
-    expect(reads).toEqual([["worker-2", null]]);
+    expect(reads).toEqual([["worker-2", 10]]);
     expect(await frame()).toContain("dm owner + worker-2");
     expect(await frame()).toContain("A short DM.");
     await controller.key("return");
@@ -1428,15 +1432,15 @@ describe("interactive Watch layout and navigation", () => {
 
   test("loads ten recent messages for the selected agent and preserves the request scope", async () => {
     const source = new FakeSource();
-    const reads: [string, number | null, number][] = [];
+    const reads: [string, number][] = [];
     let deliver!: (messages: Message[]) => void;
 
     const recent = new Promise<Message[]>((resolve) => {
       deliver = resolve;
     });
 
-    source.agentMessages = async (author, before, limit) => {
-      reads.push([author, before, limit]);
+    source.recentAgentMessages = async (author, limit) => {
+      reads.push([author, limit]);
 
       return recent;
     };
@@ -1448,7 +1452,7 @@ describe("interactive Watch layout and navigation", () => {
     await controller.key("return");
     expect(await liveText(controller, 60, 20)).toContain("Loading messages…");
     await controller.key("f5");
-    expect(reads).toEqual([["worker-1", null, 10]]);
+    expect(reads).toEqual([["worker-1", 10]]);
 
     const finished = new Promise<void>((resolve) => {
       controller.onChange = () => {

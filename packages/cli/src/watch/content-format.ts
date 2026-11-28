@@ -62,11 +62,14 @@ export function rule(
   const after = room - before;
   const stroke = role === "ping" ? role : "rule";
 
-  return line(
-    span("─".repeat(before), stroke),
-    span(shown === "" ? "" : right ? ` ${shown}` : ` ${shown} `, role),
-    span("─".repeat(after), stroke),
-  );
+  return {
+    ...line(
+      { ...span("─".repeat(before), stroke), stroke: true },
+      span(shown === "" ? "" : right ? ` ${shown}` : ` ${shown} `, role),
+      { ...span("─".repeat(after), stroke), stroke: true },
+    ),
+    layout: "labeled-rule",
+  };
 }
 
 export function author(name: string, viewer: string): Span[] {

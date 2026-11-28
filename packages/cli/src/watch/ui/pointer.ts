@@ -26,7 +26,6 @@ interface ActiveSelection {
 
 const presses = new WeakMap<RenderContext, Press>();
 const activeSelections = new WeakMap<RenderContext, ActiveSelection>();
-const constrained = new WeakSet<CliRenderer>();
 
 function modified(event: MouseEvent): boolean {
   return event.modifiers.shift || event.modifiers.alt || event.modifiers.ctrl;
@@ -34,10 +33,6 @@ function modified(event: MouseEvent): boolean {
 
 /** OpenTUI expands a drag's selection container as it crosses renderables. Keep it in its pane. */
 export function constrainPaneSelections(tui: OpenTui, renderer: CliRenderer): void {
-  if (constrained.has(renderer)) return;
-
-  constrained.add(renderer);
-
   const clamp = (event: MouseEvent): void => {
     if (event.button !== tui.MouseButton.LEFT) return;
 

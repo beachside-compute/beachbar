@@ -5,6 +5,7 @@ import type { KeyResult, WatchController, WatchIntent } from "./controller";
 import type { StatusReporter } from "./program-status";
 import { BUILT_IN_THEMES, loadTheme, type Theme } from "./theme";
 import type { ThemePicker } from "./ui/presentation";
+import { constrainPaneSelections } from "./ui/pointer";
 import { themeColor } from "./ui/styled";
 import { WatchWorkspace } from "./ui/workspace";
 
@@ -40,7 +41,8 @@ export function mount(
   const watchIntent = (intent: WatchIntent): void => {
     if (
       picker !== undefined &&
-      (intent.kind === "overlay-dismiss" || (intent.kind === "shortcut" && intent.key === "escape"))
+      (intent.kind === "overlay-dismiss" ||
+        (intent.kind === "command" && intent.command.kind === "escape"))
     ) {
       picker = undefined;
       redraw();
@@ -50,6 +52,8 @@ export function mount(
 
     void Promise.resolve(controller.dispatch(intent)).then(handleKeyResult);
   };
+
+  if (renderer.useMouse) constrainPaneSelections(tui, renderer);
 
   const workspace = new WatchWorkspace(
     tui,

@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { baseOf, isDirectChannel } from "@beachside-internal/beachbar-protocol";
@@ -273,17 +273,18 @@ async function run(update: boolean): Promise<void> {
   if (update) await mkdir(directory, { recursive: true });
 
   const mismatches: string[] = [];
-  let count = 0;
+  const names = new Set<string>();
 
   for (const scene of scenes) {
     for (const [width, height] of dimensions) {
       if (scene.narrow && width >= 100) continue;
 
       const name = `${scene.name}-${width}.txt`;
+      names.add(name);
+
       const actual = await capture(scene, width, height);
       const file = Bun.file(join(directory, name));
       const expected = (await file.exists()) ? await file.text() : null;
-      count += 1;
 
       if (actual === expected) continue;
 
@@ -293,16 +294,26 @@ async function run(update: boolean): Promise<void> {
     }
   }
 
-  if (mismatches.length > 0) {
-    process.stderr.write(
-      `${mismatches.join("\n")}\nTo refresh, run bun run watch:gallery --update.\n`,
-    );
+  const obsolete = (await readdir(directory))
+    .filter((name) => name.endsWith(".txt") && !names.has(name))
+    .sort();
+
+  if (mismatches.length > 0 || obsolete.length > 0) {
+    if (mismatches.length > 0)
+      process.stderr.write(
+        `${mismatches.join("\n")}\nTo refresh, run bun run watch:gallery --update.\n`,
+      );
+
+    for (const name of obsolete) process.stderr.write(`${name}: obsolete gallery snapshot\n`);
+
     process.exitCode = 1;
 
     return;
   }
 
-  process.stdout.write(`${update ? "Generated" : "Verified"} ${count} Watch gallery snapshots.\n`);
+  process.stdout.write(
+    `${update ? "Generated" : "Verified"} ${names.size} Watch gallery snapshots.\n`,
+  );
 }
 
 const args = process.argv.slice(2);

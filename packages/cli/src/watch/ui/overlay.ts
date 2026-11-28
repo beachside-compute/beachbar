@@ -8,6 +8,7 @@ import type {
 } from "@opentui/core";
 
 import { cells, clip, safeText } from "../cells";
+import type { OverlayAction } from "../commands";
 import { windowStart } from "../layout";
 import type { WatchIntent } from "../controller";
 import { fit, span } from "../frame";
@@ -28,6 +29,7 @@ interface Row {
   box: BoxRenderable;
   text: TextRenderable;
   right?: TextRenderable;
+  action?: OverlayAction;
 }
 
 function contains(box: BoxRenderable, { x, y }: MouseEvent): boolean {
@@ -49,7 +51,6 @@ export class WatchOverlay {
   private pendingScroll = false;
   private scroll = 0;
   private scrollAnchor: string | undefined;
-  private jumpKeys = new Set<string>();
   private jumpViewport: { query: string; keys: (string | null)[]; selected: number } | undefined;
 
   editor: InputRenderable | undefined;
@@ -191,7 +192,6 @@ export class WatchOverlay {
     this.scroller.height = view.rowsHeight;
     this.scroller.visible = view.rowsHeight > 0;
     const jump = picker === undefined ? state.jump : null;
-    this.jumpKeys = new Set(jump?.results.map(({ key }) => key));
     this.updateRows(view.rows, theme, bodyWidth);
     this.footer.content = styled(tui, fit(view.footer, bodyWidth).spans, theme, false, "surface");
 
@@ -202,7 +202,7 @@ export class WatchOverlay {
         ? undefined
         : {
             query: jump.query,
-            keys: view.rows.map(({ key }) => (this.jumpKeys.has(key) ? key : null)),
+            keys: view.rows.map(({ action }) => (action?.kind === "jump" ? action.key : null)),
             selected,
           };
 
@@ -299,16 +299,18 @@ export class WatchOverlay {
         });
 
         const text = this.text(`${id}-text`);
+        const added: Row = { box, text };
 
         if (this.renderer.useMouse && this.onIntent !== undefined) {
-          box.onMouseDown = (event) => this.clickRow(event, key);
+          box.onMouseDown = (event) => this.clickRow(event, added.action);
         }
 
         box.add(text);
-        row = { box, text };
+        row = added;
         this.rows.set(key, row);
       }
 
+      row.action = entry.action;
       const current = this.scroller.getChildren()[index];
 
       if (current !== row.box) this.scroller.insertBefore(row.box, current);
@@ -317,22 +319,12 @@ export class WatchOverlay {
     }
   }
 
-  private clickRow(event: MouseEvent, key: string): void {
-    if (!this.isClick(event)) return;
-
-    const kind = this.jumpKeys.has(key) ? "jump-open" : "overlay-item";
-
-    if (
-      kind === "overlay-item" &&
-      !key.startsWith("action:") &&
-      !key.startsWith("agent:") &&
-      key !== "anyone"
-    )
-      return;
+  private clickRow(event: MouseEvent, action: OverlayAction | undefined): void {
+    if (action === undefined || !this.isClick(event)) return;
 
     event.stopPropagation();
     event.preventDefault();
-    this.onIntent?.({ kind, key });
+    this.onIntent?.({ kind: "overlay-activate", action });
   }
 
   private paintRow(

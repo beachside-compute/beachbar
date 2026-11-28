@@ -317,7 +317,8 @@ export function pings(
 
   const staleMinutes = snapshot.status.board.settings.staleMinutes;
 
-  // With takeover off nobody can pick up a silent holder's task, so a human should look.
+  // Interactive Watch includes stale tasks with either takeover setting. Compact Watch only
+  // hints at quiet holders when takeover is off and nobody can take over their tasks.
   if (!compact || staleMinutes === 0) {
     for (const task of snapshot.tasks) {
       if (task.state !== "taken" || task.holder === null) continue;

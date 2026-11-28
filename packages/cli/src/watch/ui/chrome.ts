@@ -1,6 +1,7 @@
 import type { BoxRenderable, CliRenderer, TextRenderable } from "@opentui/core";
 
 import type { OpenTui } from "../app";
+import type { WatchCommand } from "../commands";
 import { cells, clip } from "../cells";
 import { span, type Span } from "../frame";
 import { pingLabel, pings, watchChannelLabel, type WatchState } from "../model";
@@ -45,8 +46,8 @@ export function narrowTopBar(state: WatchState, now: number, width: number): Spa
     CONNECTION[state.connection],
   );
 
-  const tail =
-    badge === "" ? [dot] : [{ ...span(badge, "badge"), shortcut: { key: "p" } }, span(" "), dot];
+  const tail: Span[] =
+    badge === "" ? [dot] : [{ ...span(badge, "badge"), action: { kind: "pings" } }, span(" "), dot];
 
   const available = width - cells(badge) - (badge === "" ? 1 : 2);
 
@@ -56,7 +57,7 @@ export function narrowTopBar(state: WatchState, now: number, width: number): Spa
     return [
       {
         ...span(` ← ${clip(board, Math.max(0, available - 4))} `, "heading"),
-        shortcut: { key: "escape" },
+        action: { kind: "escape" },
       },
       ...tail,
     ];
@@ -83,13 +84,11 @@ export function narrowTopBar(state: WatchState, now: number, width: number): Spa
     span(" "),
     span(title, "muted"),
     span("  "),
-    { ...span(clip(path, placeWidth), "heading"), shortcut: { key: "h" } },
+    { ...span(clip(path, placeWidth), "heading"), action: { kind: "sidebar" } },
     span(" "),
     ...tail,
   ];
 }
-
-type Shortcut = NonNullable<Span["shortcut"]>;
 
 export class WatchChrome {
   readonly box: BoxRenderable;
@@ -99,7 +98,7 @@ export class WatchChrome {
     private readonly tui: OpenTui,
     private readonly renderer: CliRenderer,
     id: string,
-    private readonly onShortcut: (shortcut: Shortcut) => void,
+    private readonly onCommand: (command: WatchCommand) => void,
   ) {
     this.box = new tui.BoxRenderable(renderer, {
       id,
@@ -131,10 +130,10 @@ export class WatchChrome {
 
       node.width = cells(part.text);
       node.content = styled(this.tui, [part], theme, dimmed, "surface");
-      const action = dimmed ? undefined : part.shortcut;
+      const action = dimmed ? undefined : part.action;
 
       node.onMouseDown =
-        action === undefined || !this.renderer.useMouse
+        action === undefined || action.kind === "reply-link" || !this.renderer.useMouse
           ? undefined
           : (event) => {
               if (
@@ -146,7 +145,7 @@ export class WatchChrome {
                 return;
 
               event.stopPropagation();
-              this.onShortcut(action);
+              this.onCommand(action);
             };
     }
 

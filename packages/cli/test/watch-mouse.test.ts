@@ -84,6 +84,25 @@ test("a focused feed item opens only after two left clicks", async () => {
   expect(controller.state.thread?.root.body).toContain("Rate limit notes");
 });
 
+test("a reply link opens on its first focused click and the thread header closes it", async () => {
+  await using watch = await watchWithMouse(170, 45);
+  const { terminal, controller } = watch;
+  const frame = await terminal.waitForFrame((text) => text.includes("4 replies"));
+  const { x, y } = locate(frame, "4 replies");
+
+  await terminal.mockMouse.click(x, y);
+  await terminal.waitFor(() => controller.state.thread?.root.id === 4);
+
+  const opened = await terminal.waitForFrame(
+    (text) => text.includes("Thread") && text.includes("×"),
+  );
+
+  const close = locate(opened, "×");
+
+  await terminal.mockMouse.click(close.x, close.y);
+  await terminal.waitFor(() => controller.state.screen === "channel");
+});
+
 test("wheel scrolls the pane under the pointer without changing focus", async () => {
   await using watch = await watchWithMouse(170, 26);
   const { terminal, controller } = watch;

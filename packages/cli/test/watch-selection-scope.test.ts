@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { line, paneHeader, span } from "../src/watch/frame";
 import { loadTheme } from "../src/watch/theme";
 import { WatchPane } from "../src/watch/ui/pane";
+import { constrainPaneSelections } from "../src/watch/ui/pointer";
 
 test("Watch text selection stays in its starting pane", async () => {
   const tui = await import("@opentui/core");
@@ -20,6 +21,7 @@ test("Watch text selection stays in its starting pane", async () => {
   const theme = loadTheme("ocean", {});
   const activations: string[] = [];
 
+  constrainPaneSelections(tui, terminal.renderer);
   terminal.renderer.root.add(root);
 
   for (const name of ["left", "right"]) {

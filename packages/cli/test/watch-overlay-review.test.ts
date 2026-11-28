@@ -264,9 +264,9 @@ describe("Watch overlay visual review", () => {
     expect(intents).toEqual(
       useMouse
         ? [
-            { kind: "jump-open", key: "channel:general" },
+            { kind: "overlay-activate", action: { kind: "jump", key: "channel:general" } },
             { kind: "overlay-dismiss" },
-            { kind: "overlay-item", key: "action:take" },
+            { kind: "overlay-activate", action: { kind: "task", action: "take", id: 42 } },
           ]
         : [],
     );
@@ -352,7 +352,7 @@ describe("Watch overlay visual review", () => {
           status: async () => status(),
           tasks: async (state) => (state === "taken" ? [taskCard] : []),
           agents: async () => [],
-          agentMessages: async () => [],
+          recentAgentMessages: async () => [],
           channels: async () => [
             { name: "general", visibility: "open", createdBy: "owner", members: [] },
           ],

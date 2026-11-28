@@ -58,7 +58,10 @@ describe("Watch pointer intents", () => {
 
     await controller.key("/");
     controller.updateInput("#4");
-    await controller.dispatch({ kind: "jump-open", key: "task:4" });
+    await controller.dispatch({
+      kind: "overlay-activate",
+      action: { kind: "jump", key: "task:4" },
+    });
     await controller.opened();
 
     expect(controller.state.jump).toBeNull();
@@ -137,30 +140,56 @@ describe("Watch pointer intents", () => {
       },
     });
 
-    await controller.dispatch({ kind: "shortcut", key: "t", pane: "feed", item: "thread:5" });
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "task-action", action: "take" },
+      pane: "feed",
+      item: "thread:5",
+    });
     expect(controller.state.confirmation?.action).toBe("take");
-    expect(await controller.dispatch({ kind: "shortcut", key: "y" })).toBe("none");
+    expect(await controller.dispatch({ kind: "command", command: { kind: "open" } })).toBe("none");
     expect(await controller.key("y", true)).toBe("none");
     expect(writes).toEqual([]);
     await controller.key("y");
 
     controller.openThread(4);
     await controller.opened();
-    await controller.dispatch({ kind: "shortcut", key: "o", pane: "thread" });
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "task-action", action: "reopen" },
+      pane: "thread",
+    });
     expect(controller.state.confirmation?.action).toBe("reopen");
     expect(writes).toEqual(["take:5"]);
     await controller.key("y");
 
-    await controller.dispatch({ kind: "shortcut", key: "A", pane: "thread" });
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "task-action", action: "assign" },
+      pane: "thread",
+    });
     expect(controller.state.assign?.id).toBe(4);
-    await controller.dispatch({ kind: "overlay-item", key: "agent:worker-2" });
+    await controller.dispatch({
+      kind: "overlay-activate",
+      action: { kind: "assignee", name: "worker-2" },
+    });
     expect(controller.state.confirmation?.assignee).toBe("worker-2");
     expect(writes).toEqual(["take:5", "reopen:4"]);
     await controller.key("y");
 
-    await controller.dispatch({ kind: "shortcut", key: "d", pane: "thread", item: "message:4" });
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "delete-message" },
+      pane: "thread",
+      item: "message:4",
+    });
     expect(controller.state.confirmation).toBeNull();
-    await controller.dispatch({ kind: "shortcut", key: "d", pane: "thread", item: "message:22" });
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "delete-message" },
+      pane: "thread",
+      item: "message:22",
+    });
     expect(controller.state.confirmation).toMatchObject({
       action: "delete",
       id: 22,
@@ -174,28 +203,56 @@ describe("Watch pointer intents", () => {
   test("pointer Return opens a body item, but cannot send or trigger a menu take", async () => {
     const { controller } = await pointerFixture();
 
-    await controller.dispatch({ kind: "shortcut", key: "m", pane: "feed", item: "thread:5" });
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "task-menu" },
+      pane: "feed",
+      item: "thread:5",
+    });
     expect(controller.state.action?.kind).toBe("menu");
-    expect(await controller.dispatch({ kind: "shortcut", key: "return" })).toBe("none");
+    expect(await controller.dispatch({ kind: "command", command: { kind: "open" } })).toBe("none");
+    expect(
+      await controller.dispatch({
+        kind: "overlay-activate",
+        action: { kind: "task", action: "take", id: 4 },
+      }),
+    ).toBe("none");
     expect(controller.state.action?.kind).toBe("menu");
-    await controller.dispatch({ kind: "overlay-item", key: "action:take" });
+    await controller.dispatch({
+      kind: "overlay-activate",
+      action: { kind: "task", action: "take", id: 5 },
+    });
     expect(controller.state.confirmation?.action).toBe("take");
     await controller.key("n");
 
     await controller.key("/");
     controller.updateInput("#5");
-    await controller.dispatch({ kind: "shortcut", key: "t", item: "task:5" });
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "task-action", action: "take" },
+      item: "task:5",
+    });
     expect(controller.state.confirmation).toMatchObject({ action: "take", id: 5 });
     await controller.key("n");
 
-    await controller.dispatch({ kind: "shortcut", key: "r", pane: "feed", item: "thread:5" });
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "reply" },
+      pane: "feed",
+      item: "thread:5",
+    });
     controller.updateInput("A safe unsent draft");
-    expect(await controller.dispatch({ kind: "shortcut", key: "return" })).toBe("none");
+    expect(await controller.dispatch({ kind: "command", command: { kind: "open" } })).toBe("none");
     expect(controller.state.action?.kind).toBe("input");
     expect(controller.state.drafts.get("reply:#5")).toBe("A safe unsent draft");
     await controller.dispatch({ kind: "overlay-dismiss" });
 
-    await controller.dispatch({ kind: "shortcut", key: "return", pane: "feed", item: "thread:5" });
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "open" },
+      pane: "feed",
+      item: "thread:5",
+    });
     await controller.opened();
     expect(controller.state.thread?.root.id).toBe(5);
   });

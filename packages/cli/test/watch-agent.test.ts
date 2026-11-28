@@ -10,7 +10,7 @@ for (const width of [46, 120]) {
     const tui = await import("@opentui/core");
     const { createTestRenderer } = await import("@opentui/core/testing");
     const board = watchBoard();
-    const reads: [string, number | null, number][] = [];
+    const reads: [string, number][] = [];
 
     const controller = new WatchController(
       {
@@ -19,10 +19,10 @@ for (const width of [46, 120]) {
           (await board.source.tasks(state, channel)).map((task) =>
             task.id === 5 ? { ...task, assignee: "worker-1" } : task,
           ),
-        agentMessages: async (name, before, limit) => {
-          reads.push([name, before, limit]);
+        recentAgentMessages: async (name, limit) => {
+          reads.push([name, limit]);
 
-          return board.source.agentMessages(name, before, limit);
+          return board.source.recentAgentMessages(name, limit);
         },
       },
       { writer: board.writer, now: () => WATCH_GALLERY_NOW },
@@ -36,12 +36,15 @@ for (const width of [46, 120]) {
 
     await controller.key("/");
     controller.updateInput("@worker-1");
-    await controller.dispatch({ kind: "jump-open", key: "agent:worker-1" });
+    await controller.dispatch({
+      kind: "overlay-activate",
+      action: { kind: "jump", key: "agent:worker-1" },
+    });
     view.redraw();
     await setup.waitFor(() => controller.state.agent?.loading === false);
     const captured = await setup.waitForFrame((frame) => frame.includes("2:30 PM"));
 
-    expect(reads).toEqual([["worker-1", null, 10]]);
+    expect(reads).toEqual([["worker-1", 10]]);
     expect(captured).toContain("WORKER");
     expect(captured).toContain("idle");
     expect(captured).toContain("seen 2m");
@@ -74,8 +77,8 @@ for (const width of [46, 120]) {
     await setup.renderOnce();
     expect(controller.state.agent?.name).toBe("worker-1/reviewer");
     expect(reads).toEqual([
-      ["worker-1", null, 10],
-      ["worker-1/reviewer", null, 10],
+      ["worker-1", 10],
+      ["worker-1/reviewer", 10],
     ]);
 
     await controller.key("escape");

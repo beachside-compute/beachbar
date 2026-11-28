@@ -1,4 +1,5 @@
 import { cells, clip, safeText, take } from "./cells";
+import type { WatchCommand } from "./commands";
 import type { StyleRole } from "./theme";
 
 export interface Span {
@@ -8,7 +9,8 @@ export interface Span {
   bold?: boolean;
   dim?: boolean;
   underline?: boolean;
-  shortcut?: { key: string; ctrl?: boolean; shift?: boolean };
+  stroke?: true;
+  action?: WatchCommand | { kind: "reply-link" };
 }
 
 /** One screen line. A selected line is drawn in the `selected` style across the full width. */
@@ -16,13 +18,14 @@ export interface Line {
   spans: Span[];
   selected: boolean;
   bar?: StyleRole;
+  layout?: "rule" | "labeled-rule" | "section";
 }
 
 export const span = (text: string, role: StyleRole = "text"): Span => ({ text, role });
 
 export const line = (...spans: Span[]): Line => ({ spans, selected: false });
 
-export const blank = (): Line => line(span(""));
+export const blank = (): Line => ({ ...line(span("")), layout: "section" });
 
 /** Cuts a line's spans to `width` terminal cells, removing control characters on the way. */
 export function fit(source: Line, width: number): Line {
@@ -42,23 +45,28 @@ export function fit(source: Line, width: number): Line {
   return { ...source, spans };
 }
 
-export function paneHeader(title: string, width: number, context = "", meta = ""): Line[] {
+export function paneHeader(
+  title: string,
+  width: number,
+  context = "",
+  meta = span("", "muted"),
+): Line[] {
   const inner = Math.max(0, width - 2);
-  const right = clip(meta, inner);
-  const available = inner - cells(right);
+  const shown = clip(meta.text, inner);
+  const available = inner - cells(shown);
   const details = title !== "" && context !== "" ? ` ${context}` : context;
 
   const label = fit(
     line(span(title, "heading"), span(details, "muted")),
-    Math.max(0, available - (right === "" ? 0 : 1)),
+    Math.max(0, available - (shown === "" ? 0 : 1)),
   );
 
   const filled = label.spans.reduce((sum, part) => sum + cells(part.text), 0);
-  const padding = right === "" ? "" : " ".repeat(Math.max(0, available - filled));
+  const padding = shown === "" ? "" : " ".repeat(Math.max(0, available - filled));
 
   return [
-    line(span(" "), ...label.spans, span(padding), span(right, "muted")),
-    line(span("─".repeat(width), "rule")),
+    line(span(" "), ...label.spans, span(padding), { ...meta, text: shown }),
+    { ...line(span("─".repeat(width), "rule")), layout: "rule" },
     blank(),
   ];
 }

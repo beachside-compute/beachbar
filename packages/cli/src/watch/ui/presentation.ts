@@ -8,6 +8,7 @@ import {
 } from "@beachside-internal/beachbar-protocol";
 
 import { cells, clip, flat } from "../cells";
+import type { OverlayAction, WatchCommand } from "../commands";
 import { SIGNED_OUT } from "../compact";
 import { layoutFor, windowStart } from "../layout";
 import { taskDetails, type PaneContent } from "../content";
@@ -74,49 +75,60 @@ const CONNECTION: Record<
   "signed-out": { dot: "×", label: "signed out", role: "error" },
 };
 
-function hintSpans(hints: readonly string[]): Span[] {
-  return hints.flatMap((hint, index) => {
-    const [key = "", ...label] = hint.split(" ");
-    const scroll = key === "↓";
-
-    const shortcut =
-      key === "↑↓"
-        ? { key: "down" }
-        : key === "⏎"
-          ? { key: "return" }
-          : key === "⇧⏎"
-            ? { key: "return", shift: true }
-            : key === "⇥"
-              ? { key: "tab" }
-              : key === "^K"
-                ? { key: "k", ctrl: true }
-                : key === "esc"
-                  ? { key: "escape" }
-                  : scroll
-                    ? { key: "down" }
-                    : { key };
-
-    return [
-      ...(index === 0 ? [] : [span("  ")]),
-      { ...span(key, scroll ? "ping" : "text"), bold: true, shortcut },
-      ...(label.length === 0
-        ? []
-        : [{ ...span(` ${label.join(" ")}`, scroll ? "ping" : "muted"), shortcut }]),
-    ];
-  });
+interface Hint {
+  key: string;
+  label: string;
+  action?: WatchCommand;
+  tone?: StyleRole;
 }
+
+function hintSpans(hints: readonly Hint[]): Span[] {
+  return hints.flatMap(({ key, label, action, tone }, index) => [
+    ...(index === 0 ? [] : [span("  ")]),
+    { ...span(key, tone ?? "text"), bold: true, action },
+    { ...span(` ${label}`, tone ?? "muted"), action },
+  ]);
+}
+
+function hintsWidth(hints: readonly Hint[]): number {
+  return hints.reduce(
+    (total, { key, label }, index) => total + cells(key) + 1 + cells(label) + (index === 0 ? 0 : 2),
+    0,
+  );
+}
+
+const MOVE: Hint = { key: "↑↓", label: "move", action: { kind: "move", step: 1 } };
+const OPEN: Hint = { key: "⏎", label: "open", action: { kind: "open" } };
+const REPLY: Hint = { key: "r", label: "reply", action: { kind: "reply" } };
+const NEW: Hint = { key: "n", label: "new", action: { kind: "compose" } };
+const MESSAGE: Hint = { key: "n", label: "message", action: { kind: "compose" } };
+const TASK: Hint = { key: "m", label: "task", action: { kind: "task-menu" } };
+const JUMP: Hint = { key: "^K", label: "jump", action: { kind: "jump" } };
+const FILTER: Hint = { key: "f", label: "filter", action: { kind: "filter" } };
+const BACK: Hint = { key: "esc", label: "back", action: { kind: "escape" } };
+const CLOSE: Hint = { ...BACK, label: "close" };
+const CANCEL: Hint = { ...BACK, label: "cancel" };
+const HELP: Hint = { key: "?", label: "help", action: { kind: "help" } };
+const MENU: Hint = { key: "h", label: "menu", action: { kind: "sidebar" } };
+const FOCUS: Hint = { key: "tab", label: "focus", action: { kind: "focus", reverse: false } };
 
 const CONTEXT_HINTS = {
   board: [],
-  channel: ["↑↓ move", "⏎ open", "r reply", "n new", "^K jump"],
-  thread: ["↑↓ move", "r reply", "m task", "esc back", "^K jump"],
-  pings: ["↑↓ move", "⏎ open", "r reply", "x dismiss", "^K jump"],
-  tasks: ["↑↓ move", "⏎ open", "f filter", "m task"],
-  sidebar: ["↑↓ move", "⏎ open", "^K jump"],
-  agent: ["↑↓ move", "⏎ open", "n message", "^K jump"],
-} as const;
+  channel: [MOVE, OPEN, REPLY, NEW, JUMP],
+  thread: [MOVE, REPLY, TASK, BACK, JUMP],
+  pings: [
+    MOVE,
+    OPEN,
+    REPLY,
+    { key: "x", label: "dismiss", action: { kind: "dismiss-ping" } },
+    JUMP,
+  ],
+  tasks: [MOVE, OPEN, FILTER, TASK],
+  sidebar: [MOVE, OPEN, JUMP],
+  agent: [MOVE, OPEN, MESSAGE, JUMP],
+} satisfies Record<string, Hint[]>;
 
-function statusHints(state: WatchState, now: number, width: number, readOnly: boolean): string[] {
+function statusHints(state: WatchState, now: number, width: number, readOnly: boolean): Hint[] {
   const wide = layoutFor(width) !== "narrow";
 
   const context =
@@ -129,7 +141,7 @@ function statusHints(state: WatchState, now: number, width: number, readOnly: bo
         ? state.threadFrom
         : state.screen;
 
-  const hints: string[] = [
+  const hints: Hint[] = [
     ...(context === "agents" || context === "channels"
       ? CONTEXT_HINTS.sidebar
       : CONTEXT_HINTS[context]),
@@ -139,7 +151,7 @@ function statusHints(state: WatchState, now: number, width: number, readOnly: bo
   const channel = state.channel?.name;
 
   if (context === "channel" && channel !== undefined && isDirectChannel(channel)) {
-    hints.splice(hints.indexOf("n new"), 1);
+    hints.splice(hints.indexOf(NEW), 1);
   }
 
   if (context === "tasks" && snapshot !== null && !readOnly) {
@@ -157,24 +169,39 @@ function statusHints(state: WatchState, now: number, width: number, readOnly: bo
       const stale = staleByTime(task, snapshot, now);
       const actions = ownerActions({ ...task, stale }, snapshot.status);
 
-      if (actions.includes("take")) hints.splice(3, 0, stale ? "t take over" : "t take");
-      else if (task.state === "done" && actions.includes("reopen")) hints.splice(3, 0, "o reopen");
+      if (actions.includes("take")) {
+        hints.splice(3, 0, {
+          key: "t",
+          label: stale ? "take over" : "take",
+          action: { kind: "task-action", action: "take" },
+        });
+      } else if (task.state === "done" && actions.includes("reopen")) {
+        hints.splice(3, 0, {
+          key: "o",
+          label: "reopen",
+          action: { kind: "task-action", action: "reopen" },
+        });
+      }
     }
   }
 
-  if (wide) hints.splice(2, 0, "tab focus");
+  if (wide) hints.splice(2, 0, FOCUS);
 
   const canMessage = context !== "agent" || agentRecipient(state) !== null;
 
   const visible = hints
     .filter(
-      (hint) => (!readOnly || !/^(r|n|t|m) /.test(hint)) && (canMessage || hint !== "n message"),
+      (hint) =>
+        (!readOnly ||
+          !["reply", "compose", "task-action", "task-menu"].includes(hint.action?.kind ?? "")) &&
+        (canMessage || hint !== MESSAGE),
     )
     .slice(0, 5);
 
   const count = context === "channel" ? (state.channel?.newCount ?? 0) : 0;
 
-  if (count > 0) visible[visible.length - 1] = `↓ ${count} new`;
+  if (count > 0)
+    visible[visible.length - 1] = { ...MOVE, key: "↓", label: `${count} new`, tone: "ping" };
 
   return visible;
 }
@@ -242,9 +269,9 @@ export function statusBar(
     form?.action === "createChannel";
 
   if (overlayOpen) {
-    return available < cells("esc close")
+    return available < hintsWidth([CLOSE])
       ? line(...left)
-      : splitLine(left, hintSpans(["esc close"]), width);
+      : splitLine(left, hintSpans([CLOSE]), width);
   }
 
   if (height < 24) return line(...left);
@@ -253,44 +280,44 @@ export function statusBar(
     form === undefined
       ? statusHints(state, now, width, readOnly)
       : [
-          "⏎ send",
-          "⇧⏎ newline",
-          ...(form.action === "post" || form.action === "new" ? ["⇥ task"] : []),
-          "esc cancel",
+          { key: "⏎", label: "send" },
+          { key: "⇧⏎", label: "newline" },
+          ...(form.action === "post" || form.action === "new"
+            ? [{ key: "⇥", label: "task", action: { kind: "toggle-composer" } } satisfies Hint]
+            : []),
+          CANCEL,
         ];
 
-  const help = form === undefined ? ["? help"] : [];
+  const help = form === undefined ? [HELP] : [];
 
-  if (!wide && form === undefined && cells("h menu  ? help") <= available) help.unshift("h menu");
+  if (!wide && form === undefined && hintsWidth([MENU, HELP]) <= available) help.unshift(MENU);
 
-  const visible: string[] = [];
+  const visible: Hint[] = [];
 
   const prioritized =
-    !wide && form === undefined && hints.includes("f filter")
-      ? ["f filter", ...hints.filter((hint) => hint !== "f filter")]
+    !wide && form === undefined && hints.includes(FILTER)
+      ? [FILTER, ...hints.filter((hint) => hint !== FILTER)]
       : hints;
 
   for (const hint of prioritized) {
-    if (cells([...visible, hint, ...help].join("  ")) > available) continue;
+    if (hintsWidth([...visible, hint, ...help]) > available) continue;
 
     if (visible.length + help.length >= 6) break;
 
     visible.push(hint);
   }
 
-  if (form !== undefined && !visible.includes("esc cancel") && available >= cells("esc cancel")) {
-    while (visible.length > 0 && cells([...visible, "esc cancel"].join("  ")) > available) {
+  if (form !== undefined && !visible.includes(CANCEL) && available >= hintsWidth([CANCEL])) {
+    while (visible.length > 0 && hintsWidth([...visible, CANCEL]) > available) {
       visible.pop();
     }
 
-    visible.push("esc cancel");
+    visible.push(CANCEL);
   }
 
   const right = [...hints.filter((hint) => visible.includes(hint)), ...help];
 
-  return cells(right.join("  ")) > available
-    ? line(...left)
-    : splitLine(left, hintSpans(right), width);
+  return hintsWidth(right) > available ? line(...left) : splitLine(left, hintSpans(right), width);
 }
 
 const AGENT_PRESENCE: Record<Agent["presence"], { dot: string; role: StyleRole }> = {
@@ -371,7 +398,14 @@ export function sidebarContent(
         title,
         width,
         "",
-        filter === undefined ? (status?.board.archived ? "archived" : "") : String(entries.length),
+        span(
+          filter === undefined
+            ? status?.board.archived
+              ? "archived"
+              : ""
+            : String(entries.length),
+          "muted",
+        ),
       );
 
   const body: Line[] = [];
@@ -507,7 +541,7 @@ export function agentContent(
 
     if (content.lines.length > 0) content.lines.push(blank());
 
-    content.lines.push(line(span(` ${title}`, "heading")));
+    content.lines.push({ ...line(span(` ${title}`, "heading")), layout: "section" });
 
     if (kind === "message") {
       if (view?.error) content.lines.push(line(span(` ${view.error}`, "error")));
@@ -762,14 +796,13 @@ function overlayChoice(entry: Line, selected: boolean): Line {
 const JUMP_PLACEHOLDER = "#channel  @agent  #id  or words";
 
 function jumpHints(width: number): Span[] {
-  const close = "esc close";
-  const hints: string[] = [];
+  const hints: Hint[] = [];
 
-  for (const hint of ["↑↓ move", "⇥ group", "⏎ open"]) {
-    if (cells([...hints, hint, close].join("  ")) <= width) hints.push(hint);
+  for (const hint of [MOVE, { ...FOCUS, key: "⇥", label: "group" }, OPEN]) {
+    if (hintsWidth([...hints, hint, CLOSE]) <= width) hints.push(hint);
   }
 
-  return hintSpans([...hints, close]);
+  return hintSpans([...hints, CLOSE]);
 }
 
 function jumpRow(
@@ -877,6 +910,7 @@ function jumpRow(
 export interface OverlayRow {
   key: string;
   line: Line;
+  action?: OverlayAction;
   right?: { leftWidth: number; line: Line };
 }
 
@@ -940,11 +974,11 @@ export function presentOverlay(
   const rows: OverlayRow[] = [];
   let title = "Watch help";
   let cursor = 0;
-  let hints: string[] = [];
+  let hints: Hint[] = [];
 
   if (picker !== undefined) {
     title = "Watch theme";
-    hints = ["↑↓ move", "⏎ apply", "esc close"];
+    hints = [MOVE, { key: "⏎", label: "apply" }, CLOSE];
     cursor = picker.index;
     rows.push(
       ...picker.names.map((name, index) => ({
@@ -973,6 +1007,7 @@ export function presentOverlay(
       if (index === jump.index) cursor = rows.length;
       rows.push({
         key: item.key,
+        action: { kind: "jump", key: item.key },
         line: jumpRow(item, state, jump.query, index === jump.index, now, columns),
       });
     }
@@ -988,10 +1023,10 @@ export function presentOverlay(
     if (rows.length === 0) rows.push({ key: "empty", line: line(span("No matches", "muted")) });
   } else if (create !== null) {
     title = create.title;
-    hints = ["⏎ create", "esc cancel"];
+    hints = [{ key: "⏎", label: "create" }, CANCEL];
   } else if (assign !== null) {
     title = `Reassign #${assign.id}`;
-    hints = ["↑↓ move", "⏎ select", "esc close"];
+    hints = [MOVE, { key: "⏎", label: "select" }, CLOSE];
     const viewer = state.snapshot?.status.me.name ?? "";
     const agents = assignableAgents(state.snapshot?.agents ?? [], viewer);
 
@@ -999,11 +1034,16 @@ export function presentOverlay(
       state.snapshot?.tasks.find(({ id }) => id === assign.id) ??
       (state.thread?.task?.id === assign.id ? state.thread.task : null);
 
-    rows.push({ key: "anyone", line: overlayChoice(line(span("anyone")), assign.index === 0) });
+    rows.push({
+      key: "anyone",
+      action: { kind: "assignee", name: null },
+      line: overlayChoice(line(span("anyone")), assign.index === 0),
+    });
 
     for (const [index, { name }] of agents.entries()) {
       rows.push({
         key: `agent:${name}`,
+        action: { kind: "assignee", name },
         line: overlayChoice(
           line(
             ...author(name, viewer),
@@ -1018,10 +1058,11 @@ export function presentOverlay(
     cursor = assign.index;
   } else if (menu !== null) {
     title = plainSummary(menu.title);
-    hints = ["↑↓ move", "⏎ select", "esc close"];
+    hints = [MOVE, { key: "⏎", label: "select" }, CLOSE];
     rows.push(
       ...menu.choices.map((choice, index) => ({
         key: `action:${choice.action}`,
+        action: { kind: "task", action: choice.action, id: choice.id } as const,
         line: overlayChoice(line(span(choice.label)), index === menu.index),
       })),
     );
@@ -1048,7 +1089,7 @@ export function presentOverlay(
       ...(jump !== null
         ? jumpHints(inner)
         : help !== null
-          ? hintSpans(["↑↓ scroll", "esc close"])
+          ? hintSpans([{ ...MOVE, label: "scroll" }, CLOSE])
           : hintSpans(hints)),
     ),
   };

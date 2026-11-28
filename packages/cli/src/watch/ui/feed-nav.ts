@@ -37,6 +37,6 @@ export function offscreenPings(
 
   return line(span(" "), {
     ...span(`${arrow} ${count} ${noun} ${location}`, "ping"),
-    shortcut: { key: "p" },
+    action: { kind: "pings" },
   });
 }

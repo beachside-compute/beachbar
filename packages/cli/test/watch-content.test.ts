@@ -170,7 +170,12 @@ describe("Watch conversation panes", () => {
     expect(spans).toContainEqual({ text: " OWNER ", role: "chip" });
     expect(spans).toContainEqual({ text: "api/checkout", role: "code" });
     expect(spans).toContainEqual({ text: "@syn", role: "mention" });
-    expect(spans).toContainEqual({ text: "2 replies", role: "heading", underline: true });
+    expect(spans).toContainEqual({
+      text: "2 replies",
+      role: "heading",
+      underline: true,
+      action: { kind: "reply-link" },
+    });
 
     for (const [width, narrow] of [
       [46, true],
@@ -291,7 +296,7 @@ describe("Watch conversation panes", () => {
       expect(tasksTitle?.startsWith("Tasks")).toBe(!narrow);
       expect(
         tasks.header[narrow ? 3 : 0]?.spans
-          .filter((part) => part.shortcut !== undefined)
+          .filter((part) => part.action !== undefined)
           .map(({ text }) => text),
       ).toEqual(
         narrow ? ["active 0", "done 0", "all 0", "f filter"] : ["active 0", "done 0", "all 0"],
@@ -580,12 +585,12 @@ describe("Watch conversation panes", () => {
       role: "heading",
       bold: true,
       underline: true,
-      shortcut: { key: "2" },
+      action: { kind: "filter", filter: "done" },
     });
     expect(done.lines.flatMap((entry) => entry.spans)).toContainEqual({
       text: "o reopen",
       role: "muted",
-      shortcut: { key: "o" },
+      action: { kind: "task-action", action: "reopen" },
     });
     expect(paneText(done, 90)).toContain("result  docs/rate-limits.md");
   });

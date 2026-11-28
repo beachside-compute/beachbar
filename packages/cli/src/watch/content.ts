@@ -10,6 +10,7 @@ import {
   isDirectChannel,
 } from "@beachside-internal/beachbar-protocol";
 
+import type { WatchCommand } from "./commands";
 import { cells, clip, flat } from "./cells";
 import {
   author,
@@ -58,7 +59,7 @@ export interface PaneContent {
   landingLine?: number;
 }
 
-function pane(title: string, width: number, context = "", meta = ""): PaneContent {
+function pane(title: string, width: number, context = "", meta?: Span): PaneContent {
   return {
     header: paneHeader(title, width, context, meta),
     lines: [],
@@ -127,12 +128,10 @@ function identityChip(label: string, name: string): Span {
   return chip(`${label}=${suffix}`);
 }
 
-function actionHint(key: string, label: string): Span[] {
-  const shortcut = { key: key === "⏎" ? "return" : key };
-
+function actionHint(key: string, label: string, action: WatchCommand): Span[] {
   return [
-    { ...span(key), bold: true, shortcut },
-    { ...span(` ${label}`, "muted"), shortcut },
+    { ...span(key), bold: true, action },
+    { ...span(` ${label}`, "muted"), action },
   ];
 }
 
@@ -190,7 +189,11 @@ function taskChips(task: Task, snapshot: Snapshot, now: number, width: number): 
 
   const hint = state === "stale" ? "t take over" : "t take";
 
-  return endAligned(line(...labels), { ...span(hint, "muted"), shortcut: { key: "t" } }, width);
+  return endAligned(
+    line(...labels),
+    { ...span(hint, "muted"), action: { kind: "task-action", action: "take" } },
+    width,
+  );
 }
 
 export function taskDetails(
@@ -342,7 +345,7 @@ export function feedContent(
   const starts: number[] = [];
 
   const content = {
-    ...pane(narrow ? "" : label, width, context, direct ? presence : counts),
+    ...pane(narrow ? "" : label, width, context, span(direct ? presence : counts, "muted")),
     starts,
   };
 
@@ -396,7 +399,9 @@ export function feedContent(
 
       if (channel.landing) content.landingLine = content.lines.length;
 
-      content.lines.push(line(span(" "), ...rule("New", room, "ping", true).spans));
+      const marker = rule("New", room, "ping", true);
+
+      content.lines.push({ ...marker, spans: [span(" "), ...marker.spans] });
       showedNew = true;
     }
 
@@ -412,7 +417,11 @@ export function feedContent(
     if (thread.replies > 0) {
       rows.push(
         line(
-          { ...span(plural(thread.replies, "reply", "replies"), "heading"), underline: true },
+          {
+            ...span(plural(thread.replies, "reply", "replies"), "heading"),
+            underline: true,
+            action: { kind: "reply-link" },
+          },
           span(`  Last reply ${age(thread.lastAt, now)} ago`, "muted"),
         ),
       );
@@ -450,16 +459,29 @@ function threadFooter(
   const available: Span[][] = [];
 
   if (actions.includes("take"))
-    available.push(actionHint("t", task?.state === "taken" ? "take over" : "take"));
+    available.push(
+      actionHint("t", task?.state === "taken" ? "take over" : "take", {
+        kind: "task-action",
+        action: "take",
+      }),
+    );
 
-  if (actions.includes("done")) available.push(actionHint("m", "done or release"));
+  if (actions.includes("done"))
+    available.push(actionHint("m", "done or release", { kind: "task-menu" }));
 
   if (actions.includes("reopen"))
-    available.push(actionHint("o", task?.state === "taken" ? "clear hold" : "reopen"));
+    available.push(
+      actionHint("o", task?.state === "taken" ? "clear hold" : "reopen", {
+        kind: "task-action",
+        action: "reopen",
+      }),
+    );
 
-  if (actions.includes("assign")) available.push(actionHint("A", "reassign"));
+  if (actions.includes("assign"))
+    available.push(actionHint("A", "reassign", { kind: "task-action", action: "assign" }));
 
-  if (deletableMessage(message, task)) available.push(actionHint("d", "delete"));
+  if (deletableMessage(message, task))
+    available.push(actionHint("d", "delete", { kind: "delete-message" }));
 
   return available.length === 0
     ? []
@@ -490,7 +512,10 @@ export function threadContent(
   const title = narrow && location !== "" ? `Thread · ${location}` : "Thread";
   const context = narrow ? "" : [location, label].filter(Boolean).join(" · ");
 
-  const content = pane(title, width, context, inSidePane ? "×" : "esc");
+  const content = pane(title, width, context, {
+    ...span(inSidePane ? "×" : "esc", "muted"),
+    action: { kind: "escape" },
+  });
 
   if (state.threadError !== null) content.lines.push(inset(state.threadError, "error"));
 
@@ -647,7 +672,7 @@ function guardPing(
     return [
       title,
       `${channel}Report mode: it was posted.`,
-      ping.target === null ? [] : actionHint("⏎", "open it"),
+      ping.target === null ? [] : actionHint("⏎", "open it", { kind: "open" }),
     ];
   }
 
@@ -693,11 +718,20 @@ function pingRows(
           snapshot.status,
         );
 
-        if (actions.includes("take")) hints.push(...actionHint("t", "take over"));
+        if (actions.includes("take"))
+          hints.push(...actionHint("t", "take over", { kind: "task-action", action: "take" }));
 
-        if (actions.includes("reopen")) hints.push(span("  "), ...actionHint("o", "clear hold"));
+        if (actions.includes("reopen"))
+          hints.push(
+            span("  "),
+            ...actionHint("o", "clear hold", { kind: "task-action", action: "reopen" }),
+          );
 
-        if (actions.includes("assign")) hints.push(span("  "), ...actionHint("A", "reassign"));
+        if (actions.includes("assign"))
+          hints.push(
+            span("  "),
+            ...actionHint("A", "reassign", { kind: "task-action", action: "assign" }),
+          );
       }
 
       break;
@@ -743,7 +777,7 @@ function pingRows(
     narrow ? 2 : 1,
   );
 
-  const show = hints.length > 0 && (selected || hints.every((part) => part.shortcut === undefined));
+  const show = hints.length > 0 && (selected || hints.every((part) => part.action === undefined));
 
   return show ? [title, ...wrapped, line(...hints)] : [title, ...wrapped];
 }
@@ -757,7 +791,7 @@ export function pingContent(
   const { snapshot } = state;
   const found = snapshot === null ? [] : pings(snapshot, state.cleared, now);
   const meta = snapshot === null ? "" : `${pingLabel(snapshot, found.length)} waiting`;
-  const content = pane(narrow ? "" : "Pings", width, "", meta);
+  const content = pane(narrow ? "" : "Pings", width, "", span(meta, "muted"));
 
   if (snapshot === null) return content;
 
@@ -821,7 +855,7 @@ export function taskContent(
 
     const entry: Span = {
       ...span(label, selected ? "heading" : "muted"),
-      shortcut: { key: String(index + 1) },
+      action: { kind: "filter", filter },
     };
 
     if (selected) {
@@ -836,7 +870,7 @@ export function taskContent(
     content.header.push(
       endAligned(
         line(span(" "), ...filters),
-        { ...span("f filter", "muted"), shortcut: { key: "f" } },
+        { ...span("f filter", "muted"), action: { kind: "filter" } },
         width,
       ),
       blank(),
@@ -869,7 +903,7 @@ export function taskContent(
     const group = taskGroup(task, snapshot, now);
 
     if (state.taskFilter !== "done" && group !== previous)
-      content.lines.push(inset(group, "heading"));
+      content.lines.push({ ...inset(group, "heading"), layout: "section" });
 
     previous = group;
     const details = taskDetails(task, null, snapshot, now, room, narrow);
@@ -882,7 +916,7 @@ export function taskContent(
     ) {
       details[0] = endAligned(
         first,
-        { ...span("o reopen", "muted"), shortcut: { key: "o" } },
+        { ...span("o reopen", "muted"), action: { kind: "task-action", action: "reopen" } },
         room,
       );
     }

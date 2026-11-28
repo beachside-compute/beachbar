@@ -321,6 +321,10 @@ export class BoardClient {
     return z.array(Message).parse(await this.get("/agent-messages", query));
   }
 
+  recentAgentMessages(author: string, limit: number): Promise<Message[]> {
+    return this.agentMessages(author, null, limit);
+  }
+
   async search(words: string, limit: number): Promise<Message[]> {
     const query = new URLSearchParams({ q: words, limit: String(limit) });
 

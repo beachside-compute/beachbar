@@ -18,12 +18,19 @@ import {
 
 import type { BoardClient } from "../client";
 import { safeText } from "./cells";
-import { author, plainSummary } from "./content-format";
+import { commandForKey, type OverlayAction, type WatchCommand } from "./commands";
 import type { WatchPlace } from "./control";
+import {
+  JumpPalette,
+  type JumpQuery,
+  jumpGroupIndex,
+  messageResults,
+  parseJumpQuery,
+  replaceJumpResults,
+} from "./jump";
 import { layoutFor, type WatchLayout } from "./layout";
 import {
   TASK_LABELS,
-  type Choice,
   type Form,
   type OwnerAction,
   assignableAgents,
@@ -50,7 +57,6 @@ import {
   agentRows,
   directRecipient,
   initialState,
-  needsYou,
   pendingFeedTargets,
   pingCount,
   pingLabel,
@@ -70,7 +76,7 @@ export interface WatchSource {
   status(): Promise<Status>;
   tasks(state: string, channel: string | null): Promise<Task[]>;
   agents(): Promise<Agent[]>;
-  agentMessages(author: string, before: number | null, limit: number): Promise<Message[]>;
+  recentAgentMessages(author: string, limit: number): Promise<Message[]>;
   channels(): Promise<Channel[]>;
   threads(channel: string | null, limit: number): Promise<ThreadSummary[]>;
   inbox(peek: boolean, waitSeconds: number, limit?: number): Promise<Inbox>;
@@ -94,11 +100,10 @@ export type WatchIntent =
   | { kind: "item-click"; pane: Focus; key: string; open?: boolean }
   | { kind: "pane-scroll"; pane: Focus; visible: readonly string[]; scroll: number }
   | { kind: "overlay-dismiss" }
-  | { kind: "overlay-item"; key: string }
-  | { kind: "jump-open"; key: string }
+  | { kind: "overlay-activate"; action: OverlayAction }
   | { kind: "jump-scroll"; key: string }
   | { kind: "help-scroll"; top: number }
-  | { kind: "shortcut"; key: string; pane?: Focus; item?: string; ctrl?: boolean; shift?: boolean };
+  | { kind: "command"; command: WatchCommand; pane?: Focus; item?: string };
 
 export type WatchWriter = Pick<
   BoardClient,
@@ -188,15 +193,6 @@ const CHANNEL_THREAD_LIMIT = 50;
 
 const JUMP_DEBOUNCE_MS = 250;
 
-interface RecentJump {
-  entry: JumpResult;
-  channel: string | null;
-}
-
-function jumpNeedsYou(task: Task, snapshot: Snapshot, now: number): boolean {
-  return (task.state === "open" && task.assignee === null) || needsYou(task, snapshot, now);
-}
-
 function stepFor(name: string, page: number): number {
   if (name === "up" || name === "k") return -1;
 
@@ -238,7 +234,7 @@ export class WatchController {
 
   private searchRequest = 0;
 
-  private recent: RecentJump[] = [];
+  private readonly jumpPalette = new JumpPalette();
 
   private pointerItem: { pane: Focus; key: string } | null = null;
 
@@ -502,15 +498,14 @@ export class WatchController {
         return this.clickItem(intent.pane, intent.key, intent.open ?? false);
       case "pane-scroll":
         return this.scrollPane(intent.pane, intent.visible, intent.scroll);
-      case "shortcut":
-        return this.clickShortcut(intent);
-      case "jump-open":
+      case "command":
+        return this.clickCommand(intent);
       case "jump-scroll":
-        return this.selectJump(intent.key, intent.kind === "jump-open");
-      case "overlay-item":
-        return this.clickOverlayItem(intent.key);
+        return this.selectJump(intent.key, false);
+      case "overlay-activate":
+        return this.activateOverlay(intent.action);
       case "overlay-dismiss":
-        return this.pointerBlocked() ? this.key("escape") : "none";
+        return this.dismissOverlay();
       case "help-scroll":
         if (this.state.helpScroll === null) return "none";
 
@@ -645,7 +640,11 @@ export class WatchController {
     this.pointerItem = { pane, key };
 
     if (pane === "sidebar" || repeated || (open && focused)) {
-      return this.key("return").then((result) => (result === "none" ? "redraw" : result));
+      this.pointerItem = null;
+
+      return Promise.resolve(this.runCommand({ kind: "open" }, "pointer")).then((result) =>
+        result === "none" ? "redraw" : result,
+      );
     }
 
     return "redraw";
@@ -681,41 +680,23 @@ export class WatchController {
     return this.selectPaneItem(pane, keys, nearest) ? "redraw" : "none";
   }
 
-  private clickShortcut({
-    key,
+  private clickCommand({
+    command,
     pane,
     item,
-    ctrl,
-    shift,
-  }: Extract<WatchIntent, { kind: "shortcut" }>): KeyResult | Promise<KeyResult> {
-    const { action, assign, confirmation, jump } = this.state;
-    const enter = key === "return" || key === "enter" || key === "kpenter";
-
-    if (key === "y" || (enter && (action !== null || assign !== null || confirmation !== null))) {
-      return "none";
-    }
-
-    if (key === "t" && ctrl) return "none";
-
-    if (key === "t" && jump !== null) {
-      const chosen =
-        item === undefined
-          ? jump.results[jump.index]
-          : jump.results.find(({ key }) => key === item);
-
-      const target = chosen?.target;
-
-      return this.askToTake(target?.kind === "thread" ? target.task : undefined);
-    }
+  }: Extract<WatchIntent, { kind: "command" }>): KeyResult | Promise<KeyResult> {
+    if (this.pointerBlocked()) return this.modalCommand(command, item);
 
     let changed = false;
 
-    if (pane !== undefined && !this.pointerBlocked()) {
+    if (pane !== undefined) {
       if (!this.paneAvailable(pane)) return "none";
 
       const staticRoot = pane === "thread" && item === `message:${this.state.thread?.root.id}`;
 
-      if (key === "d" && staticRoot) return this.askToDelete(this.state.thread?.root);
+      if (command.kind === "delete-message" && staticRoot) {
+        return this.askToDelete(this.state.thread?.root);
+      }
 
       if (item !== undefined && !staticRoot) {
         const keys = this.paneKeys(pane);
@@ -727,15 +708,56 @@ export class WatchController {
       this.state.focus = pane;
     }
 
-    if (key === "t") {
-      const result = this.pointerBlocked() ? "none" : this.askToTake(this.selectedTask());
+    const result = this.runCommand(command, "pointer");
 
-      return result === "none" && changed ? "redraw" : result;
-    }
+    if (!changed) return result;
 
-    return this.key(enter ? "return" : key, ctrl, shift).then((result) =>
+    return Promise.resolve(result).then((result) =>
       result === "none" && changed ? "redraw" : result,
     );
+  }
+
+  private modalCommand(command: WatchCommand, item?: string): KeyResult {
+    if (command.kind === "escape" || command.kind === "back") return this.dismissOverlay();
+
+    const { helpScroll, jump, action } = this.state;
+
+    if (helpScroll !== null && command.kind === "help") return this.dismissOverlay();
+
+    if (helpScroll !== null && command.kind === "move") {
+      this.state.helpScroll = Math.max(0, helpScroll + command.step);
+
+      return "redraw";
+    }
+
+    if (action?.kind === "input" && command.kind === "toggle-composer") {
+      return this.toggleComposer();
+    }
+
+    if (jump !== null && command.kind === "task-action" && command.action === "take") {
+      const target =
+        item === undefined
+          ? jump.results[jump.index]?.target
+          : jump.results.find(({ key }) => key === item)?.target;
+
+      return this.askToTake(target?.kind === "thread" ? target.task : undefined);
+    }
+
+    return "none";
+  }
+
+  private dismissOverlay(): KeyResult {
+    if (!this.pointerBlocked()) return "none";
+
+    if (this.state.confirmation !== null) this.state.confirmation = null;
+    else if (this.state.assign !== null) this.state.assign = null;
+    else if (this.state.action !== null) {
+      this.state.action = null;
+      this.state.actionError = null;
+    } else if (this.state.jump !== null) this.closeJump();
+    else this.state.helpScroll = null;
+
+    return "redraw";
   }
 
   private selectJump(key: string, open: boolean): KeyResult | Promise<KeyResult> {
@@ -748,37 +770,34 @@ export class WatchController {
 
     jump.index = index;
 
-    return open ? this.jumpKey("return", true, false, 0) : "redraw";
+    return open ? this.openJumpSelection() : "redraw";
   }
 
-  private clickOverlayItem(key: string): KeyResult | Promise<KeyResult> {
-    const { action, assign, snapshot } = this.state;
-
-    if (action?.kind === "menu") {
-      const choice = action.choices.find(({ action }) => key === `action:${action}`);
-
-      if (choice === undefined) return "none";
-
-      const task = this.selectedTask();
-
-      if (choice.action === "take")
-        return this.askToTake(task?.id === choice.id ? task : undefined);
-
-      return this.choose(choice, task);
+  private activateOverlay(choice: OverlayAction): KeyResult | Promise<KeyResult> {
+    switch (choice.kind) {
+      case "jump":
+        return this.selectJump(choice.key, true);
+      case "task":
+        return this.chooseMenuAction(choice.action, choice.id, "pointer");
+      case "assignee":
+        return this.chooseAssignee(choice.name);
     }
+  }
 
-    if (assign === null || snapshot === null) return "none";
+  private chooseMenuAction(
+    action: OwnerAction,
+    id: number,
+    source: "keyboard" | "pointer",
+  ): KeyResult | Promise<KeyResult> {
+    const panel = this.state.action;
 
-    const agents = assignableAgents(snapshot.agents, snapshot.status.me.name);
+    if (panel?.kind !== "menu") return "none";
 
-    const position =
-      key === "anyone" ? 0 : agents.findIndex(({ name }) => key === `agent:${name}`) + 1;
+    const choice = panel.choices.find((entry) => entry.action === action && entry.id === id);
 
-    if (key !== "anyone" && position === 0) return "none";
+    if (choice === undefined) return "none";
 
-    assign.index = position;
-
-    return this.assignKey(true, false, 0);
+    return this.runTaskAction(choice.action, this.taskAt(choice.id), source);
   }
 
   private askToTake(task: Task | undefined): KeyResult {
@@ -846,138 +865,166 @@ export class WatchController {
 
     if (this.state.jump !== null) return this.jumpKey(name, enter, shift, step);
 
+    const command =
+      name === "d" ? this.directOrDeleteCommand() : commandForKey(name, ctrl, shift, step);
+
+    this.clearFeedback();
+
+    if (command === undefined) return "none";
+
+    if (this.state.helpScroll !== null) return this.modalCommand(command);
+
+    return this.runCommand(command, "keyboard");
+  }
+
+  private clearFeedback(): void {
     const expired = this.state.notice !== null || this.state.actionError !== null;
     this.state.notice = null;
     this.state.actionError = null;
 
     if (expired) this.onChange();
+  }
 
-    if (name === "?") {
-      this.state.helpScroll = this.state.helpScroll === null ? 0 : null;
+  private directOrDeleteCommand(): WatchCommand | undefined {
+    const focus = this.activeFocus();
 
-      return "redraw";
-    }
+    if (focus === "thread") return { kind: "delete-message" };
 
-    if (this.state.helpScroll !== null) {
-      if (back) this.state.helpScroll = null;
-      else if (step !== 0) this.state.helpScroll = Math.max(0, this.state.helpScroll + step);
-      else return "none";
+    if (focus === "feed" && this.mainScreen() === "agent") return { kind: "direct-message" };
 
-      return "redraw";
-    }
+    return undefined;
+  }
 
-    if (name === "f5" || (ctrl && name === "r")) {
-      if (this.mainScreen() === "tasks" && this.state.doneStatus !== "idle") {
-        this.completedDirty = true;
-      }
+  private runCommand(
+    command: WatchCommand,
+    source: "keyboard" | "pointer",
+  ): KeyResult | Promise<KeyResult> {
+    if (source === "pointer") this.clearFeedback();
 
-      await this.load();
+    switch (command.kind) {
+      case "help":
+        this.state.helpScroll = 0;
 
-      if (this.state.agent !== null && !this.signedOut) {
-        await this.readAgent(this.state.agent);
-      }
-
-      return "redraw";
-    }
-
-    if ((ctrl && name === "k") || name === "/") return this.openJump();
-
-    if (back) {
-      const previous = this.back();
-
-      if (
-        previous === "none" &&
-        name === "escape" &&
-        !this.state.compact &&
-        this.layout === "narrow" &&
-        ["channel", "pings", "tasks", "agents", "channels"].includes(this.state.screen)
-      ) {
-        return this.show("sidebar");
-      }
-
-      return previous;
-    }
-
-    if (name === "tab" && this.layout !== "narrow") return this.cycleFocus(shift);
-
-    switch (name) {
-      case "h":
-        if (this.layout === "narrow") return this.show("sidebar");
-        break;
-      case "p":
+        return "redraw";
+      case "refresh":
+        return this.refresh();
+      case "jump":
+        return this.openJump();
+      case "escape":
+      case "back":
+        return this.leave(command.kind === "escape");
+      case "focus":
+        return this.layout === "narrow" ? "none" : this.cycleFocus(command.reverse);
+      case "sidebar":
+        return this.layout === "narrow" ? this.show("sidebar") : "none";
+      case "pings":
         return this.show("pings");
-      case "T":
+      case "tasks":
         return this.showTasks();
-      case "a":
+      case "agents":
         return this.layout !== "narrow" && !this.state.compact
           ? this.focusSidebarGroup("agent")
           : this.show("agents");
-      case "c":
+      case "channels":
         return this.layout !== "narrow" && !this.state.compact
           ? this.focusSidebarGroup("channel")
           : this.showChannels();
-      case "[":
-      case "]":
-        return this.cycleChannel(name === "[" ? -1 : 1);
+      case "cycle-channel":
+        return this.cycleChannel(command.step);
     }
 
     const focus = this.activeFocus();
     const screen = this.mainScreen();
 
-    if (focus === "feed" && screen === "tasks") {
-      const filtered = this.filterTasks(name);
-
-      if (filtered !== null) return filtered;
+    if (command.kind === "filter") {
+      return focus === "feed" && screen === "tasks"
+        ? this.filterTasks(command.filter, command.step ?? 1)
+        : "none";
     }
 
-    if (this.writer !== undefined && writable(this.state.snapshot?.status)) {
-      switch (name) {
-        case "C":
-          return this.openChannelForm();
-        case "n":
-        case "N":
-          if (focus !== "feed") break;
+    switch (command.kind) {
+      case "open":
+      case "move":
+      case "dismiss-ping":
+      case "next-pending":
+        return this.navigateSelection(command.kind, command.kind === "move" ? command.step : 0);
+    }
 
-          if (name === "n" && screen === "channels") return this.openChannelForm();
+    if (this.writer === undefined || !writable(this.state.snapshot?.status)) return "none";
 
-          if (name === "n" && screen === "agent") return this.messageAgent(false);
+    switch (command.kind) {
+      case "create-channel":
+        return this.openChannelForm();
+      case "compose":
+      case "compose-task": {
+        if (focus !== "feed") return "none";
 
-          if (this.state.channel !== null) {
-            return this.openForm(this.channelForm(this.state.channel.name, name === "N"));
-          }
+        if (command.kind === "compose" && screen === "channels") return this.openChannelForm();
 
-          break;
-        case "r": {
-          const id = this.selectedTarget();
+        if (command.kind === "compose" && screen === "agent") return this.messageAgent(false);
 
-          if (id !== undefined) return this.openReply(id);
-          break;
-        }
+        const channel = this.state.channel;
 
-        case "m":
-          return this.taskMenu();
-        case "t":
-        case "o":
-        case "A": {
-          const task = this.selectedTask();
-          const action = name === "t" ? "take" : name === "o" ? "reopen" : "assign";
-
-          if (task !== undefined && this.allowedActions(task).includes(action)) {
-            return this.choose({ action, id: task.id, label: TASK_LABELS[action] }, task);
-          }
-
-          break;
-        }
-
-        case "d": {
-          if (focus === "feed" && screen === "agent") return this.messageAgent(true);
-
-          if (focus === "thread") return this.askToDelete(this.selectedMessage());
-
-          break;
-        }
+        return channel === null
+          ? "none"
+          : this.openForm(this.channelForm(channel.name, command.kind === "compose-task"));
       }
+
+      case "reply": {
+        const id = this.selectedTarget();
+
+        return id === undefined ? "none" : this.openReply(id);
+      }
+
+      case "task-menu":
+        return this.taskMenu();
+      case "task-action":
+        return this.runTaskAction(command.action, this.selectedTask(), source);
+      case "direct-message":
+        return focus === "feed" && screen === "agent" ? this.messageAgent(true) : "none";
+      case "delete-message":
+        return focus === "thread" ? this.askToDelete(this.selectedMessage()) : "none";
+      default:
+        return "none";
     }
+  }
+
+  private async refresh(): Promise<KeyResult> {
+    if (this.mainScreen() === "tasks" && this.state.doneStatus !== "idle") {
+      this.completedDirty = true;
+    }
+
+    await this.load();
+
+    if (this.state.agent !== null && !this.signedOut) {
+      await this.readAgent(this.state.agent);
+    }
+
+    return "redraw";
+  }
+
+  private leave(escape: boolean): KeyResult {
+    const previous = this.back();
+
+    if (
+      previous === "none" &&
+      escape &&
+      !this.state.compact &&
+      this.layout === "narrow" &&
+      ["channel", "pings", "tasks", "agents", "channels"].includes(this.state.screen)
+    ) {
+      return this.show("sidebar");
+    }
+
+    return previous;
+  }
+
+  private navigateSelection(
+    kind: "open" | "move" | "dismiss-ping" | "next-pending",
+    step: number,
+  ): KeyResult | Promise<KeyResult> {
+    const focus = this.activeFocus();
+    const enter = kind === "open";
 
     if (focus === "sidebar") return this.sidebarKey(enter, step);
 
@@ -994,7 +1041,7 @@ export class WatchController {
     const channel = this.state.channel;
 
     if (channel !== null && (this.state.screen === "channel" || this.state.screen === "thread")) {
-      return this.feedKey(channel, name, enter, step);
+      return this.navigateFeed(channel, kind, step);
     }
 
     const list = this.selectableRows();
@@ -1011,7 +1058,7 @@ export class WatchController {
 
     if (row === undefined) return "none";
 
-    if (row.ping && name === "x") {
+    if (row.ping && kind === "dismiss-ping") {
       this.state.cleared.add(row.key);
 
       return "redraw";
@@ -1045,14 +1092,12 @@ export class WatchController {
     return "feed";
   }
 
-  private filterTasks(name: string): KeyResult | null {
+  private filterTasks(target: WatchState["taskFilter"] | undefined, step: -1 | 1): KeyResult {
     const current = TASK_FILTERS.indexOf(this.state.taskFilter);
     const length = TASK_FILTERS.length;
-    const step = name === "left" ? -1 : name === "right" || name === "f" ? 1 : 0;
-    const index = step === 0 ? Number(name) - 1 : (current + step + length) % length;
-    const filter = TASK_FILTERS[index];
+    const filter = target ?? TASK_FILTERS[(current + step + length) % length];
 
-    if (filter === undefined) return null;
+    if (filter === undefined) return "none";
 
     if (filter === this.state.taskFilter) return "none";
 
@@ -1138,7 +1183,11 @@ export class WatchController {
     }
   }
 
-  private feedKey(channel: ChannelView, name: string, enter: boolean, step: number): KeyResult {
+  private navigateFeed(
+    channel: ChannelView,
+    kind: "open" | "move" | "dismiss-ping" | "next-pending",
+    step: number,
+  ): KeyResult {
     const threads = channel.threads ?? [];
     const last = threads.length - 1;
 
@@ -1149,7 +1198,7 @@ export class WatchController {
 
     const snapshot = this.state.snapshot;
 
-    if (name === "space" && snapshot !== null) {
+    if (kind === "next-pending" && snapshot !== null) {
       const pending = pendingFeedTargets(snapshot, this.state.cleared, this.now(), channel.name);
 
       if (pending.size === 0) return "none";
@@ -1184,7 +1233,7 @@ export class WatchController {
 
     if (thread === undefined) return "none";
 
-    if (name === "x" || enter) {
+    if (kind === "dismiss-ping" || kind === "open") {
       const pending =
         snapshot === null
           ? []
@@ -1195,7 +1244,7 @@ export class WatchController {
                 ping.event !== undefined,
             );
 
-      if (enter) {
+      if (kind === "open") {
         for (const ping of pending) this.state.cleared.add(ping.key);
 
         return this.openThread(thread.root.id);
@@ -1371,7 +1420,7 @@ export class WatchController {
     try {
       this.onChange();
 
-      const messages = await this.source.agentMessages(agent.name, null, AGENT_RECENT_LIMIT);
+      const messages = await this.source.recentAgentMessages(agent.name, AGENT_RECENT_LIMIT);
 
       if (this.signedOut || this.state.agent !== agent) return;
 
@@ -1580,15 +1629,15 @@ export class WatchController {
     }
 
     if (panel.kind === "input") {
-      if (name !== "tab" || !("channel" in panel.form) || panel.form.action === "dm") return "none";
-
-      return this.openForm(this.channelForm(panel.form.channel, panel.form.action === "post"));
+      return name === "tab" ? this.toggleComposer() : "none";
     }
 
     if (enter) {
       const choice = panel.choices[panel.index];
 
-      return choice === undefined ? "none" : this.choose(choice, this.selectedTask());
+      return choice === undefined
+        ? "none"
+        : this.chooseMenuAction(choice.action, choice.id, "keyboard");
     }
 
     if (step === 0) return "none";
@@ -1605,6 +1654,16 @@ export class WatchController {
     this.state.action = { kind: "input", form };
 
     return "redraw";
+  }
+
+  private toggleComposer(): KeyResult {
+    const panel = this.state.action;
+
+    if (panel?.kind !== "input" || !("channel" in panel.form) || panel.form.action === "dm") {
+      return "none";
+    }
+
+    return this.openForm(this.channelForm(panel.form.channel, panel.form.action === "post"));
   }
 
   private openChannelForm(): KeyResult {
@@ -1638,9 +1697,20 @@ export class WatchController {
     };
   }
 
-  private choose({ action, id }: Choice, task?: Task): KeyResult | Promise<KeyResult> {
-    if (this.writer === undefined || !writable(this.state.snapshot?.status)) return "none";
+  private runTaskAction(
+    action: OwnerAction,
+    task: Task | undefined,
+    source: "keyboard" | "pointer",
+  ): KeyResult | Promise<KeyResult> {
+    if (
+      this.writer === undefined ||
+      task === undefined ||
+      !this.allowedActions(task).includes(action)
+    ) {
+      return "none";
+    }
 
+    const { id } = task;
     this.state.action = null;
 
     switch (action) {
@@ -1654,9 +1724,11 @@ export class WatchController {
       }
 
       case "take":
-        return task?.id === id && this.allowedActions(task).includes("take")
-          ? this.takeTask(id)
-          : "none";
+        if (source === "pointer") return this.askToTake(task);
+
+        this.closeJump();
+
+        return this.takeTask(id);
       case "assign":
         this.state.assign = { id, index: 0 };
 
@@ -1705,7 +1777,23 @@ export class WatchController {
 
     if (!enter) return "none";
 
-    const assignee = agents[assign.index - 1]?.name ?? null;
+    return this.chooseAssignee(agents[assign.index - 1]?.name ?? null);
+  }
+
+  private chooseAssignee(assignee: string | null): KeyResult {
+    const { assign, snapshot } = this.state;
+
+    if (assign === null || snapshot === null || !writable(snapshot.status)) return "none";
+
+    if (
+      assignee !== null &&
+      !assignableAgents(snapshot.agents, snapshot.status.me.name).some(
+        ({ name }) => name === assignee,
+      )
+    ) {
+      return "none";
+    }
+
     this.state.assign = null;
     this.state.confirmation = {
       action: "assign",
@@ -2118,7 +2206,7 @@ export class WatchController {
       query: "",
       index: 0,
       resultsFocused: false,
-      results: this.jumpResults(""),
+      results: this.jumpResults({ kind: "empty" }),
     };
 
     void this.ensureCompleted();
@@ -2129,43 +2217,7 @@ export class WatchController {
   private rememberJump(target: JumpResult["target"], label: string, channel: string | null): void {
     if (this.state.compact) return;
 
-    const id = target.kind === "thread" ? target.id : target.name;
-    const key = `recent:${target.kind}:${id}`;
-    const entry: JumpResult = { group: "Recent", key, label, target };
-
-    this.recent = [
-      { entry, channel },
-      ...this.recent.filter((item) => item.entry.key !== key),
-    ].slice(0, 5);
-  }
-
-  private recentJumpResults(snapshot: Snapshot): JumpResult[] {
-    const tasks = new Map(this.knownTasks().map((task) => [task.id, task]));
-
-    return this.recent.flatMap(({ entry, channel }): JumpResult[] => {
-      const { target } = entry;
-
-      if (channel !== null && !snapshot.channels.some(({ name }) => name === channel)) return [];
-
-      if (target.kind === "agent" && !snapshot.agents.some(({ name }) => name === target.name))
-        return [];
-
-      if (target.kind !== "thread") return [entry];
-
-      const task = tasks.get(target.id) ?? target.task;
-
-      if (task?.state === "done") return [];
-
-      return task === undefined
-        ? [entry]
-        : [
-            {
-              ...entry,
-              label: `#${task.id} ${task.brief}`,
-              target: { ...target, task },
-            },
-          ];
-    });
+    this.jumpPalette.remember(target, label, channel);
   }
 
   private closeJump(): void {
@@ -2185,29 +2237,26 @@ export class WatchController {
 
     if (jump === null) return;
 
-    const selected = jump.results[jump.index]?.key;
     const messages = jump.results.filter(({ key }) => key.startsWith("message:"));
-    jump.results = [...this.jumpResults(jump.query), ...messages];
-    jump.index = Math.max(
-      0,
-      jump.results.findIndex(({ key }) => key === selected),
-    );
+
+    replaceJumpResults(jump, [...this.jumpResults(parseJumpQuery(jump.query)), ...messages]);
   }
 
-  private updateJump(jump: Jump, query: string): void {
-    if (query === jump.query) return;
+  private updateJump(jump: Jump, input: string): void {
+    if (input === jump.query) return;
+
+    const query = parseJumpQuery(input);
 
     this.cancelSearch();
-    jump.query = query;
+    jump.query = input;
     jump.results = this.jumpResults(query);
     jump.index = 0;
     jump.resultsFocused = false;
     this.state.actionError = null;
 
-    const words = query.trim();
+    if (query.kind !== "words" || query.search === null) return;
 
-    if (words.length < 3 || words.startsWith("#") || words.startsWith("@")) return;
-
+    const words = query.search;
     const request = this.searchRequest;
     this.searchTimer = setTimeout(() => {
       this.searchTimer = null;
@@ -2223,10 +2272,12 @@ export class WatchController {
 
       if (!current()) return;
 
-      const selected = jump.results[jump.index]?.key;
-      jump.results = [...this.jumpResults(jump.query), ...this.jumpMessages(messages)];
-      const index = jump.results.findIndex((result) => result.key === selected);
-      jump.index = index < 0 ? 0 : index;
+      const viewer = this.state.snapshot?.status.me.name ?? "";
+
+      replaceJumpResults(jump, [
+        ...this.jumpResults(parseJumpQuery(jump.query)),
+        ...messageResults(messages, viewer),
+      ]);
     } catch (cause) {
       if (refused(cause)) this.signOut(message(cause));
       else if (current()) this.state.actionError = message(cause);
@@ -2235,163 +2286,8 @@ export class WatchController {
     this.onChange();
   }
 
-  private jumpMessages(messages: Message[]): JumpResult[] {
-    const viewer = this.state.snapshot?.status.me.name ?? "";
-
-    return messages
-      .filter(({ deleted }) => !deleted)
-      .slice(0, 5)
-      .map((entry) => {
-        const sender = author(entry.author, viewer)
-          .map(({ text }) => text)
-          .join("");
-
-        return {
-          group: "Messages",
-          key: `message:${entry.id}`,
-          label: `${sender} ${channelLabel(entry.channel)} · ${plainSummary(entry.body)}`,
-          target: { kind: "thread", id: entry.root ?? entry.id },
-        };
-      });
-  }
-
-  private jumpResults(query: string): JumpResult[] {
-    const { snapshot } = this.state;
-
-    if (snapshot === null) return [];
-
-    const word = query.trim().toLowerCase();
-    const numeric = /^#([0-9]+)$/.exec(word)?.[1];
-
-    if (numeric !== undefined) return this.jumpId(Number(numeric));
-
-    const places = sidebarRows(this.state);
-    const now = this.now();
-
-    if (word === "") {
-      const needs = this.knownTasks()
-        .filter((task) => jumpNeedsYou(task, snapshot, now))
-        .sort((left, right) => right.id - left.id)
-        .slice(0, 5)
-        .map((task) => this.jumpTask(task, "Needs you"));
-
-      return [
-        ...this.recentJumpResults(snapshot),
-        ...needs,
-        ...this.jumpChannels(places, ""),
-        ...this.jumpAgents(places, ""),
-      ];
-    }
-
-    const tasks =
-      word.startsWith("#") || word.startsWith("@") ? [] : this.jumpTasks(word, snapshot, now);
-
-    const children = word.startsWith("@") ? [] : this.jumpChannels(places, word.replace(/^#/, ""));
-    const agents = word.startsWith("#") ? [] : this.jumpAgents(places, word.replace(/^@/, ""));
-
-    return [...tasks, ...children, ...agents];
-  }
-
-  private knownTasks(): Task[] {
-    const tasks = new Map<number, Task>();
-    const { snapshot, thread } = this.state;
-
-    for (const channel of this.channels.values()) {
-      for (const { task } of channel.threads ?? []) {
-        if (task !== null) tasks.set(task.id, task);
-      }
-    }
-
-    for (const task of snapshot?.tasks ?? []) tasks.set(task.id, task);
-
-    if (thread?.task != null) tasks.set(thread.task.id, thread.task);
-
-    return [...tasks.values()];
-  }
-
-  private jumpTask(task: Task, group: "Tasks" | "Needs you" = "Tasks"): JumpResult {
-    return {
-      group,
-      key: `task:${task.id}`,
-      label: `#${task.id} ${task.brief}`,
-      target: { kind: "thread", id: task.id, task },
-    };
-  }
-
-  private jumpId(id: number): JumpResult[] {
-    if (!Number.isSafeInteger(id) || id < 1) return [];
-    const task = this.knownTasks().find((entry) => entry.id === id);
-
-    if (task !== undefined) return [this.jumpTask(task)];
-
-    return [
-      {
-        group: "Messages",
-        key: `thread:${id}`,
-        label: `#${id} ${this.state.subjects.get(id) ?? "Thread"}`,
-        target: { kind: "thread", id },
-      },
-    ];
-  }
-
-  private jumpTasks(word: string, snapshot: Snapshot, now: number): JumpResult[] {
-    const rank = { open: 1, taken: 2, done: 3 };
-
-    const taskRank = (task: Task): number =>
-      jumpNeedsYou(task, snapshot, now) ? 0 : rank[task.state];
-
-    return this.knownTasks()
-      .filter(({ brief, id }) => brief.toLowerCase().includes(word) || String(id).includes(word))
-      .sort((left, right) => {
-        const order = taskRank(left) - taskRank(right);
-
-        if (order !== 0) return order;
-
-        if (left.state === "done") {
-          return (right.settledAt ?? 0) - (left.settledAt ?? 0) || right.id - left.id;
-        }
-
-        return right.id - left.id;
-      })
-      .slice(0, 5)
-      .map((task) => this.jumpTask(task));
-  }
-
-  private jumpChannels(places: ReturnType<typeof sidebarRows>, word: string): JumpResult[] {
-    return places
-      .flatMap((row): JumpResult[] => {
-        if (row.kind !== "channel" && row.kind !== "direct") return [];
-
-        if (!row.label.toLowerCase().includes(word) && !row.channel.name.includes(word)) return [];
-
-        return [
-          {
-            group: row.kind === "direct" ? "Direct" : "Channels",
-            key: row.key,
-            label: row.label,
-            target: { kind: "channel", name: row.channel.name },
-          },
-        ];
-      })
-      .slice(0, 5);
-  }
-
-  private jumpAgents(places: ReturnType<typeof sidebarRows>, word: string): JumpResult[] {
-    return places
-      .filter((row) => row.kind === "agent")
-      .filter(({ agent }) => agent.name.toLowerCase().includes(word))
-      .sort(
-        (left, right) =>
-          Number(right.agent.presence === "online") - Number(left.agent.presence === "online") ||
-          left.agent.name.localeCompare(right.agent.name),
-      )
-      .slice(0, 5)
-      .map((row) => ({
-        group: "Agents",
-        key: row.key,
-        label: row.label,
-        target: { kind: "agent", name: row.agent.name },
-      }));
+  private jumpResults(query: JumpQuery): JumpResult[] {
+    return this.jumpPalette.results(query, this.state, this.channels.values(), this.now());
   }
 
   private jumpKey(
@@ -2413,7 +2309,7 @@ export class WatchController {
     if (name === "tab" || step !== 0) {
       jump.resultsFocused = true;
 
-      if (name === "tab") this.jumpGroup(jump, reverse);
+      if (name === "tab") jump.index = jumpGroupIndex(jump, reverse);
       else jump.index = clampIndex(jump.index + step, jump.results.length);
 
       return "redraw";
@@ -2421,19 +2317,18 @@ export class WatchController {
 
     const target = jump.results[jump.index]?.target;
 
-    if (target === undefined) return "none";
-
-    if (name === "t" && target.kind === "thread") {
-      const { task } = target;
-
-      if (task === undefined || !this.allowedActions(task).includes("take")) return "none";
-
-      this.closeJump();
-
-      return this.takeTask(task.id);
+    if (name === "t" && target?.kind === "thread") {
+      return this.runTaskAction("take", target.task, "keyboard");
     }
 
-    if (!enter) return "none";
+    return enter ? this.openJumpSelection() : "none";
+  }
+
+  private openJumpSelection(): KeyResult {
+    const { jump } = this.state;
+    const target = jump?.results[jump.index]?.target;
+
+    if (target === undefined) return "none";
 
     this.closeJump();
 
@@ -2445,19 +2340,6 @@ export class WatchController {
       case "agent":
         return this.openAgent(target.name);
     }
-  }
-
-  private jumpGroup(jump: Jump, reverse: boolean): void {
-    const first = jump.results.flatMap((result, index) =>
-      result.group === jump.results[index - 1]?.group ? [] : [index],
-    );
-
-    const group = jump.results[jump.index]?.group;
-    const index = first.findIndex((at) => jump.results[at]?.group === group);
-
-    if (first.length === 0) return;
-
-    jump.index = first[(index + (reverse ? first.length - 1 : 1)) % first.length] ?? 0;
   }
 
   /** Resolves once a thread being opened has arrived or failed; for tests. */

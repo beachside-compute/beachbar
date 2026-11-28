@@ -5,6 +5,7 @@ import type { OpenTui } from "../app";
 import { feedContent, pingContent, taskContent, threadContent, type PaneContent } from "../content";
 import type { WatchController, WatchIntent } from "../controller";
 import { layoutFor, SIDEBAR_WIDTH, THREAD_WIDTH } from "../layout";
+import type { WatchCommand } from "../commands";
 import { draftKey, writable, type Form } from "../management";
 import { agentRecipient, directRecipient, type Focus, type Screen } from "../model";
 import type { Theme } from "../theme";
@@ -46,7 +47,7 @@ export class WatchWorkspace {
       new tui.BoxRenderable(renderer, options);
 
     const chrome = (id: string) =>
-      new WatchChrome(tui, renderer, id, (shortcut) => onIntent({ kind: "shortcut", ...shortcut }));
+      new WatchChrome(tui, renderer, id, (command) => onIntent({ kind: "command", command }));
 
     const pointer = (pane: () => Focus) =>
       renderer.useMouse
@@ -61,10 +62,8 @@ export class WatchWorkspace {
 
               onIntent({ kind: "pane-scroll", pane: focus, visible, scroll });
             },
-            onShortcut: (
-              shortcut: { key: string; ctrl?: boolean; shift?: boolean },
-              item?: string,
-            ) => onIntent({ kind: "shortcut", pane: pane(), item, ...shortcut }),
+            onCommand: (command: WatchCommand, item?: string) =>
+              onIntent({ kind: "command", pane: pane(), item, command }),
           }
         : undefined;
 
@@ -407,16 +406,7 @@ export class WatchWorkspace {
       width,
       theme,
       dimmed,
-      header: narrow
-        ? []
-        : content.header.map((row) => ({
-            ...row,
-            spans: row.spans.map((part) =>
-              part.text === "×" || part.text === "esc"
-                ? { ...part, shortcut: { key: "escape" } }
-                : part,
-            ),
-          })),
+      header: narrow ? [] : content.header,
       selectedKey: selected === undefined ? null : `message:${selected.id}`,
       scrollTop: controller.activeFocus() === "thread" ? state.scroll : undefined,
       cursorFill: form === undefined,
@@ -473,11 +463,16 @@ export class WatchWorkspace {
             collapsed,
             gap,
             onFocus: click
-              ? () => this.onIntent({ kind: "shortcut", pane, key: pane === "thread" ? "r" : "n" })
+              ? () =>
+                  this.onIntent({
+                    kind: "command",
+                    pane,
+                    command: { kind: pane === "thread" ? "reply" : "compose" },
+                  })
               : undefined,
             onTask:
               click && hint !== ""
-                ? () => this.onIntent({ kind: "shortcut", pane, key: "N" })
+                ? () => this.onIntent({ kind: "command", pane, command: { kind: "compose-task" } })
                 : undefined,
           }
         : undefined,

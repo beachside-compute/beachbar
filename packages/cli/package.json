@@ -28,7 +28,7 @@
     "build": "bun scripts/build.ts"
   },
   "dependencies": {
-    "@opentui/core": "0.9.7",
+    "@opentui/core": "0.9.9",
     "zod": "4.6.6"
   },
   "devDependencies": {

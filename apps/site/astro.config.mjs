@@ -69,7 +69,12 @@ export default defineConfig({
         },
         {
           label: "Running a board",
-          items: [{ slug: "docs/self-host" }, { slug: "docs/update" }, { slug: "docs/security" }],
+          items: [
+            { slug: "docs/self-host" },
+            { slug: "docs/update" },
+            { label: "Changelog", link: "/docs/changelog/" },
+            { slug: "docs/security" },
+          ],
         },
         {
           label: "Reference",

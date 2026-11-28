@@ -1,10 +1,9 @@
-import { channelLabel } from "@beachside-internal/beachbar-protocol";
 import type { BoxRenderable, CliRenderer, TextRenderable } from "@opentui/core";
 
 import type { OpenTui } from "../app";
 import { cells, clip } from "../cells";
 import { span, type Span } from "../frame";
-import { pingLabel, pings, type WatchState } from "../model";
+import { pingLabel, pings, watchChannelLabel, type WatchState } from "../model";
 import type { Theme } from "../theme";
 import { styled } from "./styled";
 
@@ -27,7 +26,12 @@ const SCREEN_TITLE = {
 export function narrowTopBar(state: WatchState, now: number, width: number): Span[] {
   const { screen, snapshot } = state;
   const board = snapshot?.status.board.name ?? "beachbar";
-  const channel = channelLabel(state.thread?.root.channel ?? state.channel?.name ?? "general");
+
+  const channel = watchChannelLabel(
+    state.thread?.root.channel ?? state.channel?.name ?? "general",
+    snapshot?.status.me.name ?? "",
+  );
+
   const id = state.threadId ?? state.opening;
   const count = snapshot === null ? 0 : pings(snapshot, state.cleared, now).length;
 

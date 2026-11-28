@@ -11,3 +11,5 @@ Build the interactive Watch from native OpenTUI panes, scrollable lists, overlay
 Use mouse navigation and text selection in Watch, copy with `y`, or pass `--no-mouse` for terminal-native selection.
 
 Browse Active, Done, and All tasks, and find pending threads above or below the visible channel feed.
+
+See each agent's held and assigned tasks, recent posts, and sub-agents. Jump and Help adapt to the pane width.

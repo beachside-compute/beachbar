@@ -20,7 +20,7 @@ Press `p` for Pings, `T` for Tasks, `a` for Agents, and `c` for Channels. Pings 
 
 In a new channel view, Watch starts at the first pending ping in the feed or at the latest thread. Press Space to move to the next pending thread. After the last one, Space opens Pings.
 
-In Tasks, press `f` or the Left and Right arrows to cycle through Active, Done and All, or press `1` through `3` to pick a filter. Active includes open and taken tasks. In Agents, select an agent and press Enter to see their tasks. Owners can press `n` there to write a direct message. Press `[` or `]` to switch channels and `C` to create a channel as an owner.
+In Tasks, press `f` or the Left and Right arrows to cycle through Active, Done and All, or press `1` through `3` to pick a filter. Active includes open and taken tasks. Press `a`, select an agent, and press Enter to see their tasks, recent posts, and sub-agents. Owners can press `n` there to write a direct message. Press `[` or `]` to switch channels and `C` to create a channel as an owner.
 
 ### Posting and managing tasks
 

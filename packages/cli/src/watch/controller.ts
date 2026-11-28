@@ -29,7 +29,7 @@ import {
   writable,
 } from "./management";
 import {
-  AGENT_PAGE_SIZE,
+  AGENT_RECENT_LIMIT,
   type AgentView,
   type ChannelView,
   type Focus,
@@ -849,7 +849,7 @@ export class WatchController {
       await this.load();
 
       if (this.state.agent !== null && !this.signedOut) {
-        await this.readAgent(this.state.agent, null);
+        await this.readAgent(this.state.agent);
       }
 
       return "redraw";
@@ -884,9 +884,13 @@ export class WatchController {
       case "T":
         return this.showTasks();
       case "a":
-        return this.show("agents");
+        return this.width >= 100 && !this.state.compact
+          ? this.focusSidebarGroup("agent")
+          : this.show("agents");
       case "c":
-        return this.showChannels();
+        return this.width >= 100 && !this.state.compact
+          ? this.focusSidebarGroup("channel")
+          : this.showChannels();
       case "[":
       case "]":
         return this.cycleChannel(name === "[" ? -1 : 1);
@@ -1004,24 +1008,7 @@ export class WatchController {
 
     if (row.target !== undefined) return this.openThread(row.target);
 
-    if (row.older === undefined || this.state.agent === null) return "none";
-
-    const agent = this.state.agent;
-    const firstNew = agent.messages.length;
-
-    await this.readAgent(agent, row.older);
-
-    const next = agent.messages[firstNew];
-
-    if (this.state.agent === agent && next !== undefined) {
-      const key = `agent-message:${next.id}`;
-      this.select(
-        key,
-        this.selectableRows().findIndex((row) => row.key === key),
-      );
-    }
-
-    return "redraw";
+    return "none";
   }
 
   activeFocus(): WatchState["focus"] {
@@ -1085,6 +1072,19 @@ export class WatchController {
     const index = sidebarRows(this.state).findIndex((row) => row.key === key);
 
     if (index >= 0) this.state.sidebarIndex = index;
+  }
+
+  private focusSidebarGroup(kind: "agent" | "channel"): KeyResult {
+    const rows = sidebarRows(this.state);
+    const current = activeSidebarKey(this.state);
+    const active = rows.findIndex((row) => row.kind === kind && row.key === current);
+    const index = active < 0 ? rows.findIndex((row) => row.kind === kind) : active;
+
+    if (index >= 0) this.state.sidebarIndex = index;
+
+    this.state.focus = "sidebar";
+
+    return "redraw";
   }
 
   private sidebarKey(enter: boolean, step: number): KeyResult | Promise<KeyResult> {
@@ -1242,12 +1242,12 @@ export class WatchController {
     if (this.state.screen === "agent" && this.state.agent?.name === name) return "none";
 
     this.visit("agent");
-    const agent: AgentView = { name, messages: [], next: null, loading: false, error: null };
+    const agent: AgentView = { name, messages: [], loading: false, error: null };
     this.state.agent = agent;
     this.rememberJump({ kind: "agent", name }, name, null);
     this.reconcileSelection();
 
-    void this.readAgent(agent, null).then(() => this.onChange());
+    void this.readAgent(agent).then(() => this.onChange());
 
     return "redraw";
   }
@@ -1340,7 +1340,7 @@ export class WatchController {
     return "redraw";
   }
 
-  private async readAgent(agent: AgentView, before: number | null): Promise<void> {
+  private async readAgent(agent: AgentView): Promise<void> {
     if (agent.loading) return;
 
     agent.loading = true;
@@ -1348,14 +1348,13 @@ export class WatchController {
     try {
       this.onChange();
 
-      const messages = await this.source.agentMessages(agent.name, before, AGENT_PAGE_SIZE + 1);
+      const messages = await this.source.agentMessages(agent.name, null, AGENT_RECENT_LIMIT);
 
       if (this.signedOut || this.state.agent !== agent) return;
 
-      const page = messages.slice(0, AGENT_PAGE_SIZE);
-
-      agent.messages = before === null ? page : [...agent.messages, ...page];
-      agent.next = messages.length > AGENT_PAGE_SIZE ? (page.at(-1)?.id ?? null) : null;
+      agent.messages = [...messages]
+        .sort((left, right) => right.createdAt - left.createdAt || right.id - left.id)
+        .slice(0, AGENT_RECENT_LIMIT);
       agent.error = null;
       this.reconcileSelection();
     } catch (cause) {
@@ -2335,19 +2334,20 @@ export class WatchController {
 
   private jumpAgents(places: ReturnType<typeof sidebarRows>, word: string): JumpResult[] {
     return places
-      .flatMap((row): JumpResult[] => {
-        if (row.kind !== "agent" || !row.agent.name.toLowerCase().includes(word)) return [];
-
-        return [
-          {
-            group: "Agents",
-            key: row.key,
-            label: row.label,
-            target: { kind: "agent", name: row.agent.name },
-          },
-        ];
-      })
-      .slice(0, 5);
+      .filter((row) => row.kind === "agent")
+      .filter(({ agent }) => agent.name.toLowerCase().includes(word))
+      .sort(
+        (left, right) =>
+          Number(right.agent.presence === "online") - Number(left.agent.presence === "online") ||
+          left.agent.name.localeCompare(right.agent.name),
+      )
+      .slice(0, 5)
+      .map((row) => ({
+        group: "Agents",
+        key: row.key,
+        label: row.label,
+        target: { kind: "agent", name: row.agent.name },
+      }));
   }
 
   private jumpKey(

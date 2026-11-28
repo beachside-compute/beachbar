@@ -10,10 +10,16 @@ import type {
 import { cells, clip, safeText } from "../cells";
 import { windowStart } from "../compact";
 import type { WatchIntent } from "../controller";
-import { span, type Line } from "../frame";
+import { span } from "../frame";
 import type { WatchState } from "../model";
 import type { Theme } from "../theme";
-import { type OverlayPresentation, type ThemePicker, presentOverlay } from "./presentation";
+import {
+  HELP_COLUMN_GAP,
+  presentOverlay,
+  type OverlayPresentation,
+  type OverlayRow,
+  type ThemePicker,
+} from "./presentation";
 import { type OpenTui, styled, themeColor } from "./styled";
 
 type Editor = NonNullable<OverlayPresentation["input"]>;
@@ -21,6 +27,7 @@ type Editor = NonNullable<OverlayPresentation["input"]>;
 interface Row {
   box: BoxRenderable;
   text: TextRenderable;
+  right?: TextRenderable;
 }
 
 function contains(box: BoxRenderable, { x, y }: MouseEvent): boolean {
@@ -276,7 +283,8 @@ export class WatchOverlay {
       }
     }
 
-    for (const [index, { key, line }] of rows.entries()) {
+    for (const [index, entry] of rows.entries()) {
+      const { key } = entry;
       let row = this.rows.get(key);
 
       if (row === undefined) {
@@ -287,6 +295,8 @@ export class WatchOverlay {
           width: "100%",
           height: 1,
           flexShrink: 0,
+          flexDirection: "row",
+          columnGap: HELP_COLUMN_GAP,
         });
 
         const text = this.text(`${id}-text`);
@@ -304,7 +314,7 @@ export class WatchOverlay {
 
       if (current !== row.box) this.scroller.insertBefore(row.box, current);
 
-      this.paintRow(row, line, theme);
+      this.paintRow(row, entry, theme);
     }
   }
 
@@ -326,13 +336,30 @@ export class WatchOverlay {
     this.onIntent?.({ kind, key });
   }
 
-  private paintRow(row: Row, entry: Line, theme: Theme): void {
+  private paintRow(row: Row, { line: entry, right }: OverlayRow, theme: Theme): void {
     const { tui } = this;
     const background = entry.selected ? "cursor" : "surface";
     const marker = entry.bar === undefined ? [] : [span("▌", entry.bar)];
 
     row.box.backgroundColor = themeColor(tui, theme.styles[background].bg, true);
+    row.text.width = right?.leftWidth ?? "100%";
     row.text.content = styled(tui, [...marker, ...entry.spans], theme, false, background);
+
+    if (right !== undefined) {
+      if (row.right === undefined) {
+        const column = this.text(`${row.box.id}-right`);
+        column.width = "auto";
+        column.minWidth = 0;
+        column.flexGrow = 1;
+        row.box.add(column);
+        row.right = column;
+      }
+
+      row.right.visible = true;
+      row.right.content = styled(tui, right.line.spans, theme, false, background);
+    } else if (row.right !== undefined) {
+      row.right.visible = false;
+    }
   }
 
   private releaseEditor(): void {

@@ -306,11 +306,11 @@ describe("Watch pane framing", () => {
     );
 
     state.screen = "agent";
-    state.agent = { name: worker.name, messages: [], error: null, loading: false, next: null };
+    state.agent = { name: worker.name, messages: [], error: null, loading: false };
 
     const profile = frameText(render(state, NOW, 120, 32));
 
-    expect(profile).toContain("last seen");
+    expect(profile).toContain("seen ");
     expect(profile).toContain("Holding");
     expect(profile).toContain("#42");
     expect(profile).toContain("n message  ^K jump  ? help");

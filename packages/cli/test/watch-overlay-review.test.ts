@@ -6,9 +6,11 @@ import { mount } from "../src/watch/app";
 import { cells } from "../src/watch/cells";
 import { WatchController, type WatchIntent } from "../src/watch/controller";
 import { type WatchState, initialState } from "../src/watch/model";
+import { PING_DISPLAY } from "../src/watch/stacked";
 import { loadTheme } from "../src/watch/theme";
 import { WatchOverlay } from "../src/watch/ui/overlay";
 import { frameText, render } from "../src/watch/ui/presentation";
+import { themeColor } from "../src/watch/ui/styled";
 import { watchBoard } from "./fixtures/watch-board";
 
 const NOW = Date.UTC(2026, 10, 27, 20, 32);
@@ -124,7 +126,7 @@ describe("Watch overlay visual review", () => {
 
       const columns = tasks.map((entry) => {
         const row = frame.lines.find(({ spans }) =>
-          spans.some((part) => part.text.includes(`#${entry.id} `)),
+          spans.some((part) => part.text === `#${entry.id}`),
         );
 
         if (row === undefined) throw new Error(`Task #${entry.id} is missing from Jump`);
@@ -157,10 +159,13 @@ describe("Watch overlay visual review", () => {
     const help = frameText(render(state, NOW, 46, 46));
     const labels = ["Mention", "Direct message", "Thread reply", "Task update", "Guard event"];
 
+    const labelColumn =
+      4 + Math.max(...Object.values(PING_DISPLAY).map(({ glyph }) => cells(glyph)));
+
     for (const label of labels) {
       const row = help.split("\n").find((line) => line.includes(label)) ?? "";
 
-      expect(cells(row.split(label)[0] ?? "")).toBe(5);
+      expect(cells(row.split(label)[0] ?? "")).toBe(labelColumn);
     }
 
     expect(help).toContain("↩");
@@ -206,8 +211,86 @@ describe("Watch overlay visual review", () => {
     expect(scroll.scrollTop).toBeGreaterThan(0);
     expect(scroll.scrollTop).toBe(overlay.helpScroll ?? -1);
     expect(overlay.root.findDescendantById("watch-overlay-row:help:0")).toBe(first);
-    expect(setup.captureCharFrame()).toContain("Guard event");
-    expect(setup.captureCharFrame()).toContain("esc close · ↑↓ scroll");
+    expect(setup.captureCharFrame()).toContain("Filter tasks");
+    expect(setup.captureCharFrame()).toContain("↑↓ scroll  esc close");
+  });
+
+  test.each([46, 99, 100, 170])("renders responsive native Help at %i columns", async (width) => {
+    const tui = await import("@opentui/core");
+    const { createTestRenderer } = await import("@opentui/core/testing");
+    const height = 52;
+    await using setup = await createTestRenderer({ width, height });
+    const state = watch();
+    state.helpScroll = 0;
+
+    const theme = loadTheme("ocean", {});
+    const overlay = new WatchOverlay(tui, setup.renderer, () => {});
+    setup.renderer.root.add(overlay.root);
+    overlay.update(state, theme, undefined, NOW, width, height);
+    await setup.renderOnce();
+
+    const root = overlay.root;
+    const panel = root.findDescendantById("watch-overlay-panel");
+    const left = root.findDescendantById("watch-overlay-row:help:0-text");
+    const right = root.findDescendantById("watch-overlay-row:help:0-right");
+    const wide = width >= 100;
+    expect(panel?.width).toBe(wide ? 88 : width);
+    expect(left).toBeInstanceOf(tui.TextRenderable);
+
+    const frame = setup.captureCharFrame();
+    const lines = frame.split("\n");
+    const navigation = lines.findIndex((row) => row.includes("Move and open"));
+    const legend = lines.findIndex((row) => row.includes("Pings legend"));
+    expect(navigation).toBeGreaterThanOrEqual(0);
+    expect(legend).toBeGreaterThanOrEqual(navigation);
+
+    if (wide) {
+      expect(legend).toBe(navigation);
+      expect(right).toBeInstanceOf(tui.TextRenderable);
+      expect(right?.x).toBe((left?.x ?? 0) + (left?.width ?? 0) + 3);
+    } else {
+      expect(right).toBeUndefined();
+      expect(legend).toBeGreaterThan(navigation);
+    }
+
+    for (const label of [
+      "Act",
+      "Screens",
+      "Jump anywhere",
+      "Copy selected message",
+      "Guard event",
+      "Filter tasks",
+    ]) {
+      expect(frame).toContain(label);
+    }
+
+    expect(frame).not.toContain("…");
+    expect(frame).toContain("↑↓ scroll  esc close");
+    const footerWidget = root.findDescendantById("watch-overlay-footer");
+    const footer = setup.captureSpans().lines[footerWidget?.y ?? -1];
+
+    for (const label of ["↑↓", "esc"]) {
+      const key = footer?.spans.find(({ text }) => text === label);
+      expect((key?.attributes ?? 0) & tui.TextAttributes.BOLD).toBe(tui.TextAttributes.BOLD);
+      expect(key?.fg.toInts()).toEqual(themeColor(tui, theme.styles.text.fg).toInts());
+    }
+
+    for (const label of [" scroll", " close"]) {
+      expect(footer?.spans.find(({ text }) => text === label)?.fg.toInts()).toEqual(
+        themeColor(tui, theme.styles.muted.fg).toInts(),
+      );
+    }
+
+    if (width === 100) {
+      setup.resize(46, height);
+      overlay.update(state, theme, undefined, NOW, 46, height);
+      await setup.renderOnce();
+
+      expect(panel?.width).toBe(46);
+      expect(right?.visible).toBe(false);
+      expect(root.findDescendantById("watch-overlay-row:help:0-text")).toBe(left);
+      expect(setup.captureCharFrame()).not.toContain("…");
+    }
   });
 
   test.each([true, false])("routes native overlay clicks when mouse is %s", async (useMouse) => {
@@ -331,7 +414,7 @@ describe("Watch overlay visual review", () => {
 
     const top = scroller.scrollTop;
     expect(top).toBeGreaterThan(2);
-    expect(jump.index).toBe(top - 1);
+    expect(jump.index).toBe(top - 2);
 
     app.redraw();
     await setup.renderOnce();
@@ -341,7 +424,7 @@ describe("Watch overlay visual review", () => {
     app.redraw();
     await setup.renderOnce();
     await wheel("up");
-    expect(jump.index).toBe(scroller.scrollTop + scroller.height - 2);
+    expect(jump.index).toBe(scroller.scrollTop + scroller.height - 3);
     expect(jump.index).toBeLessThan(results.length - 1);
     expect(jump.resultsFocused).toBe(false);
     expect(setup.renderer.currentFocusedRenderable).toBeInstanceOf(tui.InputRenderable);

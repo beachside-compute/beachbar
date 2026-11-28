@@ -1,5 +1,6 @@
 import {
   age,
+  baseOf,
   channelLabel,
   isDirectChannel,
   type Agent,
@@ -8,14 +9,23 @@ import {
 
 import { cells, clip, flat, take } from "../cells";
 import { renderCompact, SIGNED_OUT, windowStart } from "../compact";
-import { feedContent, pingContent, taskContent, threadContent, type PaneContent } from "../content";
-import { author } from "../content-format";
+import {
+  feedContent,
+  pingContent,
+  taskContent,
+  taskDetails,
+  threadContent,
+  type PaneContent,
+} from "../content";
+import { author, clock, messageBody } from "../content-format";
 import { blank, fit, line, paneHeader, span, wrap, type Line, type Span } from "../frame";
 import { draftKey, writable, type Form } from "../management";
 import {
   activeSidebarKey,
+  agentRecipient,
   agentProfile,
   agentRows,
+  directLabel,
   directRecipient,
   holderSeen,
   needsYou,
@@ -26,6 +36,7 @@ import {
   sidebarRows,
   staleByTime,
   type JumpResult,
+  type AgentRow,
   type Snapshot,
   type WatchState,
 } from "../model";
@@ -306,10 +317,13 @@ function statusHints(state: WatchState, width: number, readOnly: boolean): strin
     if (state.screen !== "thread" && state.screen !== "sidebar") hints[hints.length - 1] = "h menu";
   }
 
-  const visible = (readOnly ? hints.filter((hint) => !/^(r|n|t|m) /.test(hint)) : hints).slice(
-    0,
-    5,
-  );
+  const canMessage = context !== "agent" || agentRecipient(state) !== null;
+
+  const visible = hints
+    .filter(
+      (hint) => (!readOnly || !/^(r|n|t|m) /.test(hint)) && (canMessage || hint !== "n message"),
+    )
+    .slice(0, 5);
 
   const count = context === "channel" ? (state.channel?.newCount ?? 0) : 0;
 
@@ -770,71 +784,129 @@ export function agentContent(
 ): PaneContent {
   const view = state.agent;
   const profile = agentProfile(state);
-
-  const detail =
-    profile === undefined
-      ? ""
-      : `${profile.presence} · last seen ${age(profile.lastSeen, now)} ago`;
+  const snapshot = state.snapshot;
 
   const content: PaneContent = {
-    header: paneHeader(narrow ? "" : (view?.name ?? "Agent"), width, detail),
+    header: narrow ? [] : paneHeader(view === null ? "Agent" : `@${view.name}`, width),
     lines: [],
     anchors: new Map(),
   };
 
-  if (view?.error) content.lines.push(line(span(` ${view.error}`, "error")));
+  if (profile !== undefined) {
+    const identity = agentIdentity(profile, now, width, !narrow);
 
-  const rows = agentRows(state);
-  const selected = selectedIndex(state, rows);
-  const focused = narrow || state.focus === "feed";
-  let section = "";
-
-  for (const [index, item] of rows.entries()) {
-    const nextSection = item.kind === "holding" ? "Holding" : "Activity";
-
-    if (section !== nextSection) {
-      content.lines.push(line(span(` ${nextSection}`, "heading")));
-      section = nextSection;
-    }
-
-    const picked = index === selected;
-    const bar = picked ? (focused ? "accent" : "muted") : undefined;
-    let cards: Line[];
-
-    if (item.kind === "holding") {
-      cards = [
-        line(span(`◆ #${item.target} `, "positive"), span(flat(item.task?.brief ?? "Held task"))),
-      ];
-    } else if (item.kind === "message") {
-      const { message } = item;
-
-      cards = [
-        line(span(`#${item.target} `, "accent"), span(flat(message.body))),
-        line(
-          span(`${channelLabel(message.channel)} · ${age(message.createdAt, now)} ago`, "muted"),
-        ),
-      ];
-    } else {
-      cards = [line(span(view?.loading ? "Loading messages…" : "More messages · ⏎ load", "muted"))];
-    }
-
-    content.anchors.set(item.key, content.lines.length);
-    content.lines.push(
-      ...cards.map((card): Line => ({
-        ...card,
-        spans: bar === undefined ? [span(" "), ...card.spans] : card.spans,
-        bar,
-        selected: picked && focused,
-      })),
-    );
+    if (narrow) content.lines.push(identity);
+    else content.header[0] = identity;
   }
 
-  if (view?.loading && view.next === null)
-    content.lines.push(line(span(" Loading messages…", "muted")));
-  else if ((view?.messages.length ?? 0) === 0)
-    content.lines.push(line(span(" No visible messages.", "muted")));
+  const rows = agentRows(state);
+  const selected = rows[selectedIndex(state, rows)]?.key;
+  const focused = narrow || state.focus === "feed";
+  const room = Math.max(1, width - 1);
+
+  const sections = [
+    ["holding", "Holding"],
+    ["assigned", "Assigned"],
+    ["message", "Recent"],
+    ["sub-agent", "Sub-agents"],
+  ] as const;
+
+  for (const [kind, title] of sections) {
+    const section = rows.filter((item) => item.kind === kind);
+
+    if (section.length === 0 && kind !== "message") continue;
+
+    if (content.lines.length > 0) content.lines.push(blank());
+
+    content.lines.push(line(span(` ${title}`, "heading")));
+
+    if (kind === "message") {
+      if (view?.error) content.lines.push(line(span(` ${view.error}`, "error")));
+      else if (view?.loading) content.lines.push(line(span(" Loading messages…", "muted")));
+      else if (section.length === 0)
+        content.lines.push(line(span(" No visible messages.", "muted")));
+    }
+
+    for (const [index, item] of section.entries()) {
+      if (index > 0) content.lines.push(blank());
+
+      const picked = item.key === selected;
+      const bar = picked ? (focused ? "accent" : "muted") : undefined;
+      const cards = agentCard(item, snapshot, now, room, narrow);
+      content.anchors.set(item.key, content.lines.length);
+      content.lines.push(
+        ...cards.map((card): Line => ({
+          ...card,
+          spans: bar === undefined ? [span(" "), ...card.spans] : card.spans,
+          bar,
+          selected: picked && focused,
+        })),
+      );
+    }
+  }
 
   return content;
+}
+
+function agentIdentity(profile: Agent, now: number, width: number, showName: boolean): Line {
+  const { dot, role } = AGENT_PRESENCE[profile.presence];
+
+  const left = [
+    span(` ${profile.role.toUpperCase()} `, "chip"),
+    span(` ${dot}`, role),
+    span(` ${profile.presence}`, "muted"),
+  ];
+
+  const right = [span(`seen ${age(profile.lastSeen, now)}`, "muted")];
+  const metaWidth = [...left, ...right].reduce((total, part) => total + cells(part.text), 0);
+  const name = clip(`@${profile.name}`, Math.max(0, width - metaWidth - 3));
+
+  return splitLine(
+    [span(" "), ...(showName ? [span(name, "heading"), span(" ")] : []), ...left],
+    right,
+    width,
+  );
+}
+
+function agentCard(
+  item: AgentRow,
+  snapshot: Snapshot | null,
+  now: number,
+  width: number,
+  narrow: boolean,
+): Line[] {
+  switch (item.kind) {
+    case "holding":
+    case "assigned":
+      return item.task === undefined || snapshot === null
+        ? [line(span(`◆ #${item.target}`, "accent"))]
+        : taskDetails(item.task, null, snapshot, now, width, narrow);
+    case "message": {
+      const { message } = item;
+      const context = ` · #${item.target}  ${clock(message.createdAt)}`;
+      const channel = clip(channelLabel(message.channel), Math.max(0, width - cells(context)));
+
+      return [
+        line(span(channel + context, "muted")),
+        ...messageBody(message, snapshot?.status.me.name ?? "", width),
+      ];
+    }
+
+    case "sub-agent": {
+      const { profile } = item;
+      const name = profile.name.slice(baseOf(profile.name).length + 1);
+      const { dot, role } = AGENT_PRESENCE[profile.presence];
+      const holding = profile.holding.map((id) => `#${id}`).join(" ");
+
+      return [
+        splitLine(
+          [span(`${dot} `, role), span("└ ", "muted"), span(name, "heading")],
+          holding === "" ? [] : [span(holding, "accent")],
+          width,
+        ),
+      ];
+    }
+  }
 }
 
 function agentPane(
@@ -852,33 +924,106 @@ function agentPane(
   return contentPane(content, state, height, selection, dock);
 }
 
-const HELP: readonly [string, string][] = [
+type HelpEntry = readonly [key: string, label: string, tone?: StyleRole];
+
+const HELP_MOVE: readonly HelpEntry[] = [
   ["↑↓ / j k", "Move or scroll"],
   ["PgUp / PgDn", "Move a page"],
   ["⏎", "Open the selection"],
   ["esc / ⌫", "Back or cancel"],
   ["tab / ⇧tab", "Cycle panes"],
-  ["^K / /", "Jump to a result"],
-  ["h", "Open sidebar"],
-  ["p / T", "Pings / Tasks"],
-  ["f / 1–3 / ←→", "Filter tasks"],
+  ["^K / /", "Jump anywhere"],
   ["space", "Next feed ping"],
   ["[ / ]", "Previous / next channel"],
-  ["a / c", "Agents / Channels"],
-  ["x", "Dismiss a ping"],
   ["F5 / ^R", "Refresh"],
   ["q / ^C", "Quit"],
+];
+
+const HELP_ACT: readonly HelpEntry[] = [
+  ["x", "Dismiss a ping"],
+  ["y", "Copy selected message"],
   ["^T", "Switch theme"],
 ];
 
-const OWNER_HELP: readonly [string, string][] = [
-  ["r / n / N", "Reply / new message / new task"],
+const OWNER_HELP: readonly HelpEntry[] = [
+  ["r / n / N", "Reply / new message / task"],
   ["n / d", "Message agent / open DM"],
   ["C", "Create a channel"],
   ["t / m", "Take task / open task menu"],
   ["o / A / d", "Reopen / reassign / delete"],
-  ["⇧⏎", "Insert a composer newline"],
+  ["⇧⏎", "Composer newline"],
 ];
+
+const HELP_SCREENS: readonly HelpEntry[] = [
+  ["h", "Open sidebar"],
+  ["p / T", "Pings / Tasks"],
+  ["a / c", "Agents / Channels"],
+  ["f / 1–3 / ←→", "Filter tasks"],
+  ["?", "Toggle Help"],
+];
+
+function helpSection(title: string, entries: readonly HelpEntry[], width: number): Line[] {
+  const widest = Math.max(...entries.map(([key]) => cells(key)));
+  const keyColumn = Math.min(widest + 2, Math.max(1, Math.floor(width / 2)));
+
+  return [
+    ...wrap(title, width).map((text) => line(span(text, "heading"))),
+    ...entries.flatMap(([key, label, tone = "accent"]) =>
+      wrap(label, width - keyColumn).map((text, index) =>
+        line(...sized(line(span(index === 0 ? key : "", tone)), keyColumn), span(text)),
+      ),
+    ),
+  ];
+}
+
+export const HELP_COLUMN_GAP = 3;
+
+function helpRows(state: WatchState, width: number, wide: boolean): OverlayRow[] {
+  const status = state.snapshot?.status;
+  const leftWidth = wide ? Math.floor((width - HELP_COLUMN_GAP) / 2) : width;
+  const rightWidth = wide ? width - HELP_COLUMN_GAP - leftWidth : width;
+  const actions = writable(status) ? [...HELP_ACT, ...OWNER_HELP] : HELP_ACT;
+
+  const legend = Object.values(PING_DISPLAY).map(({ glyph, text, tone }): HelpEntry => [
+    glyph,
+    text,
+    tone,
+  ]);
+
+  const left = [
+    ...helpSection("Move and open", HELP_MOVE, leftWidth),
+    blank(),
+    ...helpSection("Act", actions, leftWidth),
+  ];
+
+  const right = [
+    ...helpSection("Pings legend", legend, rightWidth),
+    blank(),
+    ...helpSection("Screens", HELP_SCREENS, rightWidth),
+  ];
+
+  const notice =
+    status === undefined || status.me.role === "owner"
+      ? []
+      : [
+          ...wrap("Use --board <name> to watch as yourself.", width).map((text) =>
+            line(span(text, "warn")),
+          ),
+          blank(),
+        ];
+
+  const body = wide
+    ? Array.from({ length: Math.max(left.length, right.length) }, (_, index) => ({
+        line: left[index] ?? blank(),
+        right: { leftWidth, line: right[index] ?? blank() },
+      }))
+    : [...left, blank(), ...right].map((line) => ({ line }));
+
+  return [...notice.map((line) => ({ line })), ...body].map((row, index) => ({
+    ...row,
+    key: `help:${index}`,
+  }));
+}
 
 function highlighted(label: string, query: string, role: StyleRole = "text"): Span[] {
   const text = flat(label);
@@ -896,9 +1041,12 @@ function highlighted(label: string, query: string, role: StyleRole = "text"): Sp
 
 interface JumpColumns {
   total: number;
+  id: number;
   status: number;
   person: number;
 }
+
+const JUMP_STATUS_WIDTH = 6;
 
 function jumpPerson(task: Task): string {
   const name = (task.holder ?? task.assignee)?.split("/").at(-1);
@@ -909,23 +1057,21 @@ function jumpPerson(task: Task): string {
 }
 
 function jumpColumns(results: readonly JumpResult[], total: number, narrow: boolean): JumpColumns {
-  let brief = 0;
+  let id = 0;
   let person = 0;
 
   for (const { target } of results) {
     if (target.kind !== "thread" || target.task === undefined) continue;
 
-    brief = Math.max(brief, cells(`▌ ◆ #${target.task.id}`) + 4);
+    id = Math.max(id, cells(`#${target.task.id}`));
 
-    if (!narrow) person = Math.max(person, cells(jumpPerson(target.task)) + 2);
+    if (!narrow) person = Math.max(person, cells(jumpPerson(target.task)));
   }
 
-  const status = cells("taken");
-  const room = total - brief - status;
+  // Reserve two cells each for the selection gutter and diamond, then two for the brief.
+  const status = total >= id + 6 + JUMP_STATUS_WIDTH ? JUMP_STATUS_WIDTH : 0;
 
-  if (brief === 0 || room < 0) return { total, status: 0, person: 0 };
-
-  return { total, status, person: Math.min(person, Math.floor(total / 3), room) };
+  return { total, id, status, person: Math.min(person, 16) };
 }
 
 function overlayChoice(entry: Line, selected: boolean): Line {
@@ -977,35 +1123,23 @@ function jumpRow(
   if (target.kind === "agent") {
     const label = author(target.name, snapshot?.status.me.name ?? "");
     const agent = snapshot?.agents.find(({ name }) => name === target.name);
-
-    const quiet =
-      agent !== undefined && agent.holding.length > 0 && now - agent.lastSeen >= 15 * 60_000;
-
-    const online = agent?.presence === "online";
-    const dot = quiet ? "◐" : online ? "●" : "○";
-    const tone = quiet ? "warn" : online ? "positive" : "muted";
+    const { dot, role: tone } = AGENT_PRESENCE[agent?.presence ?? "away"];
 
     const role =
       agent?.role === "owner" || (agent?.role === "lead" && target.name !== "lead")
         ? agent.role.toUpperCase()
         : "";
 
-    const name = label.flatMap((part, index) => [
-      ...(index === 0 ? [] : [span(" ")]),
-      ...highlighted(part.text, query, part.role),
-    ]);
+    const name = label.flatMap((part, index) => {
+      const parts = highlighted(part.text, query, part.role);
 
-    const details = agent?.holding.length
-      ? [
-          span(
-            clip(
-              `holding ${agent.holding.map((id) => `#${id}`).join(" ")}`,
-              Math.floor(columns.total / 2),
-            ),
-            quiet ? "warn" : "muted",
-          ),
-        ]
-      : [];
+      return index === 0 ? parts.map((entry) => ({ ...entry, bold: true })) : [span(" "), ...parts];
+    });
+
+    const holding = agent?.holding[0];
+
+    const details =
+      holding === undefined ? [] : [span("holding ", "muted"), span(`#${holding}`, "accent")];
 
     const heading = [span(`${dot} `, tone), ...name];
 
@@ -1014,17 +1148,29 @@ function jumpRow(
     return overlayChoice(splitLine(heading, details, columns.total - 2), selected);
   }
 
-  if (target.kind === "channel" && snapshot !== null) {
-    const count = pings(snapshot, state.cleared, now).filter(
-      ({ channel }) => channel === target.name,
-    ).length;
+  if (target.kind === "channel") {
+    const direct = isDirectChannel(target.name);
+    const channel = snapshot?.channels.find(({ name }) => name === target.name);
 
-    const badge = count > 0 ? [span(` ${count} `, "badge")] : [];
+    const count =
+      snapshot === null
+        ? 0
+        : pings(snapshot, state.cleared, now).filter(
+            (ping) => ping.event !== undefined && ping.channel === target.name,
+          ).length;
 
-    return overlayChoice(
-      splitLine(highlighted(item.label, query), badge, columns.total - 2),
-      selected,
-    );
+    const badge = count > 0 ? [span(` ${count} `, direct ? "muted" : "badge")] : [];
+
+    const heading = [
+      span(direct ? "» " : "# ", "muted"),
+      ...highlighted(
+        direct ? directLabel(target.name, snapshot?.status.me.name ?? "") : target.name,
+        query,
+      ),
+      ...(direct || channel?.visibility !== "private" ? [] : [span(" private", "muted")]),
+    ];
+
+    return overlayChoice(splitLine(heading, badge, columns.total - 2), selected);
   }
 
   if (target.kind !== "thread" || target.task === undefined)
@@ -1038,16 +1184,18 @@ function jumpRow(
     ? "warn"
     : ({ open: "ping", taken: "positive", done: "info" } as const)[task.state];
 
-  const detailsWidth = columns.status + columns.person;
-  const diamond = span("◆ ", tone);
-  const briefWidth = columns.total - detailsWidth - 2 - cells(diamond.text);
+  const id = `#${task.id}`;
+  const personWidth = columns.person === 0 ? 0 : columns.person + 1;
+  const briefWidth = columns.total - columns.status - personWidth - columns.id - 6;
 
   const label = [
-    diamond,
-    ...highlighted(clip(flat(item.label), Math.max(0, briefWidth - 1)), query),
+    span("◆ ", tone),
+    ...highlighted(id, query, "accent"),
+    span(" ".repeat(columns.id - cells(id) + 1)),
+    ...highlighted(clip(flat(task.brief), Math.max(0, briefWidth)), query),
   ];
 
-  const person = clip(jumpPerson(task), Math.max(0, columns.person - 2));
+  const person = clip(jumpPerson(task), columns.person);
 
   const metadata =
     columns.status === 0
@@ -1055,7 +1203,7 @@ function jumpRow(
       : [
           span(" ".repeat(columns.status - cells(taskStatus))),
           span(taskStatus, tone),
-          span(" ".repeat(columns.person - cells(person)) + person, "muted"),
+          span(" ".repeat(personWidth - cells(person)) + person, "muted"),
         ];
 
   return overlayChoice(splitLine(label, metadata, columns.total - 2), selected);
@@ -1064,6 +1212,7 @@ function jumpRow(
 export interface OverlayRow {
   key: string;
   line: Line;
+  right?: { leftWidth: number; line: Line };
 }
 
 export interface OverlayPresentation {
@@ -1110,7 +1259,9 @@ export function presentOverlay(
 
   if (width < 6 || height < 5) return null;
 
-  const size = Math.min(width, picker !== undefined ? 40 : jump !== null ? 88 : 60);
+  const wide = width >= 100;
+  const panelWidth = jump !== null || help !== null ? (wide ? 88 : width) : 60;
+  const size = Math.min(width, picker === undefined ? panelWidth : 40);
   const top = Math.max(1, Math.floor(height * 0.15));
   const room = Math.max(0, height - top - 3);
   const inner = size - 4;
@@ -1118,7 +1269,7 @@ export function presentOverlay(
   const rows: OverlayRow[] = [];
   let title = "Watch help";
   let cursor = 0;
-  let hints = "esc close · ↑↓ scroll";
+  let hints = "";
 
   if (picker !== undefined) {
     title = "Watch theme";
@@ -1142,7 +1293,10 @@ export function presentOverlay(
     for (const [index, item] of jump.results.entries()) {
       if (item.group !== group) {
         group = item.group;
-        rows.push({ key: `group:${group}`, line: line(span(group, "muted")) });
+        rows.push(
+          { key: `space:${group}`, line: blank() },
+          { key: `group:${group}`, line: line(span(group, "muted")) },
+        );
       }
 
       if (index === jump.index) cursor = rows.length;
@@ -1183,34 +1337,7 @@ export function presentOverlay(
     );
     cursor = menu.index;
   } else {
-    const status = state.snapshot?.status;
-    const writableHelp = writable(status);
-    const helpRows: Line[] = [];
-
-    if (status !== undefined && status.me.role !== "owner") {
-      helpRows.push(
-        ...wrap("Use --board <name> to watch as yourself.", inner).map((text) =>
-          line(span(text, "warn")),
-        ),
-        blank(),
-      );
-    }
-
-    const keyWidth = Math.min(13, Math.max(1, Math.floor(inner / 3)));
-    helpRows.push(
-      ...(writableHelp ? [...HELP, ...OWNER_HELP] : HELP).flatMap(([key, label]) =>
-        wrap(label, Math.max(1, inner - keyWidth)).map((text, index) =>
-          line(...sized(line(span(index === 0 ? key : "", "accent")), keyWidth), span(text)),
-        ),
-      ),
-    );
-    helpRows.push(blank(), line(span("Pings", "heading")));
-    helpRows.push(
-      ...Object.values(PING_DISPLAY).map((entry) =>
-        line(...sized(line(span(entry.glyph, entry.tone)), 3), span(entry.text)),
-      ),
-    );
-    rows.push(...helpRows.map((entry, index) => ({ key: `help:${index}`, line: entry })));
+    rows.push(...helpRows(state, inner, wide));
   }
 
   const bodyRoom = Math.max(0, room - (input ? 2 : 1));
@@ -1227,7 +1354,13 @@ export function presentOverlay(
     rows,
     rowsHeight: Math.min(rows.length, bodyRoom),
     scroll,
-    footer: line(...(jump === null ? [span(hints, "muted")] : jumpHints(inner))),
+    footer: line(
+      ...(jump !== null
+        ? jumpHints(inner)
+        : help !== null
+          ? hintSpans(["↑↓ scroll", "esc close"])
+          : [span(hints, "muted")]),
+    ),
   };
 
   if (jump !== null && input) {
@@ -1282,7 +1415,19 @@ function popover(
 
   const body = card.rows
     .slice(card.scroll, card.scroll + card.rowsHeight)
-    .map((item) => boxRow(item.line, size, "rule"));
+    .map(({ line: left, right }) =>
+      boxRow(
+        right === undefined
+          ? left
+          : line(
+              ...sized(left, right.leftWidth),
+              span(" ".repeat(HELP_COLUMN_GAP)),
+              ...right.line.spans,
+            ),
+        size,
+        "rule",
+      ),
+    );
 
   if (input !== undefined) {
     const jump = input.kind === "jump";

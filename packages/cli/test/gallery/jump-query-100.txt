@@ -6,28 +6,28 @@
  ◆ Tasks                   2  │ ◆ #10  state=taken   holder=syn
       ╭─ Jump to ────────────────────────────────────────────────────────────────────────────╮
  Chann│ rate                                                                                 │
-▌# gen│ Tasks                                                                                │
- # rat│ ▌ ◆ #6 Compare the proposed rate-limit defaults.    open  for rate-limit-integratio… │
-      │   ◆ #12 Check the rate limiter’s retry boundaries. taken                    reviewer │
- Direc│   ◆ #7 Check rate-limit behavior in staging.       taken                worker-quiet │
- » wor│   ◆ #4 Add a rate limiter to `apps/api/checkout`.… taken                    worker-1 │
-      │   ◆ #9 Document the rate limit response headers.    done                    worker-2 │tored
- Agent│ Channels                                                                             │
- ● lea│   #rate-limits                                                                    1  │─ New
- ● wor│ Agents                                                                               │
- ○ rat│   ○ rate-limit-integration-audit-worker-long-name                                    │
- ◐ wor│ Messages                                                                             │
- ● └ r│   worker-1/reviewer #general · @syn the checkout rate test passed in CI.             │
- ○ wor│   worker-2 #general · Approved. Keep the rate bound on each route.                   │
- ◐ wor│   worker-2 #general · docs/rate-limits.md                                            │
- ● syn│   worker-2 #general · Rate limit notes are ready for review.                         │
+▌# gen│                                                                                      │
+ # rat│ Tasks                                                                                │
+      │ ▌ ◆ #6  Compare the proposed rate-limit defaults.              open for rate-limit-… │
+ Direc│   ◆ #12 Check the rate limiter’s retry boundaries.            taken         reviewer │
+ » wor│   ◆ #7  Check rate-limit behavior in staging.                 taken     worker-quiet │
+      │   ◆ #4  Add a rate limiter to `apps/api/checkout`. Done whe…  taken         worker-1 │tored
+ Agent│   ◆ #9  Document the rate limit response headers.              done         worker-2 │
+ ● lea│                                                                                      │─ New
+ ● wor│ Channels                                                                             │
+ ○ rat│   # rate-limits private                                                           1  │
+ ◐ wor│                                                                                      │
+ ● └ r│ Agents                                                                               │
+ ○ wor│   ○ rate-limit-integration-audit-worker-long-name                                    │
+ ◐ wor│                                                                                      │
+ ● syn│ Messages                                                                             │
+      │   worker-1/reviewer #general · @syn the checkout rate test passed in CI.             │
+      │   worker-2 #general · Approved. Keep the rate bound on each route.                   │
+      │   worker-2 #general · docs/rate-limits.md                                            │
+      │   worker-2 #general · Rate limit notes are ready for review.                         │
       │   lead #rate-limits · Check the rate limiter’s retry boundaries.                     │
       │ ↑↓ move  ⇥ group  ⏎ open  esc close                                                  │
       ╰──────────────────────────────────────────────────────────────────────────────────────╯
-                              │
-                              │ · 2:25 PM  worker-2 finished #9: docs/rate-limits.md
-                              │
-                              │ worker-1  2:28 PM
                               │ (deleted)
                               │
                               │▌lead  4:24 PM
@@ -47,28 +47,28 @@
 5 0:26 muted/surface/-  26:3 muted/badge/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:7 muted/text/-  38:13 muted/selected/-  51:1 muted/text/-  52:12 muted/selected/-  64:36 #ffffff/text/-
 6 0:1 muted/surface/-  1:5 #ffffff/surface/-  6:2 rule/surface/-  8:9 text/surface/-  17:77 rule/surface/-  94:6 #ffffff/text/-
 7 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:84 text/selected/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-8 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:5 muted/surface/-  13:80 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-9 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:1 accent/cursor/bold  9:1 text/cursor/-  10:2 ping/cursor/bold  12:24 text/cursor/-  36:4 text/cursor/bold+underline  40:20 text/cursor/-  60:4 ping/cursor/bold  64:28 muted/cursor/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-10 0:1 muted/surface/-  1:5 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:2 accent/surface/bold  12:14 text/surface/-  26:4 text/surface/bold+underline  30:29 text/surface/-  59:5 accent/surface/bold  64:28 muted/surface/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-11 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:2 accent/surface/bold  12:9 text/surface/-  21:4 text/surface/bold+underline  25:34 text/surface/-  59:5 accent/surface/bold  64:28 muted/surface/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-12 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:2 accent/surface/bold  12:9 text/surface/-  21:4 text/surface/bold+underline  25:34 text/surface/-  59:5 accent/surface/bold  64:28 muted/surface/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-13 0:1 muted/surface/-  1:5 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:2 info/surface/bold  12:16 text/surface/-  28:4 text/surface/bold+underline  32:28 text/surface/-  60:4 info/surface/bold  64:28 muted/surface/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:5 muted/text/-  99:1 #ffffff/text/-
-14 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:8 muted/surface/-  16:77 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-15 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:3 text/surface/-  11:4 text/surface/bold+underline  15:74 text/surface/-  89:3 badge/badge/bold  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:5 muted/text/-  99:1 #ffffff/text/-
-16 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:6 muted/surface/-  14:79 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-17 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:2 muted/surface/-  12:4 text/surface/bold+underline  16:41 text/surface/bold  57:36 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-18 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:8 muted/surface/-  16:77 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-19 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:49 text/surface/-  57:4 text/surface/bold+underline  61:19 text/surface/-  80:13 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-20 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:41 text/surface/-  49:4 text/surface/bold+underline  53:21 text/surface/-  74:19 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-21 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:27 text/surface/-  35:4 text/surface/bold+underline  39:10 text/surface/-  49:44 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-22 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:22 text/surface/-  30:4 text/surface/bold+underline  34:34 text/surface/-  68:25 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-23 0:6 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:8 text/surface/-  16:4 text/surface/bold+underline  20:52 text/surface/-  72:21 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-24 0:6 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/bold  10:5 muted/surface/-  15:2 text/surface/-  17:1 text/surface/bold  18:6 muted/surface/-  24:2 text/surface/-  26:1 text/surface/bold  27:5 muted/surface/-  32:2 text/surface/-  34:3 text/surface/bold  37:6 muted/surface/-  43:50 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
-25 0:6 #ffffff/surface/-  6:88 rule/surface/-  94:6 #ffffff/text/-
-26 0:30 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:68 #ffffff/text/-
-27 0:30 #ffffff/surface/-  30:1 rule/text/-  31:53 muted/text/-  84:16 #ffffff/text/-
-28 0:30 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:68 #ffffff/text/-
-29 0:30 #ffffff/surface/-  30:1 rule/text/-  31:18 muted/text/-  49:51 #ffffff/text/-
+8 0:6 muted/surface/-  6:1 rule/surface/-  7:86 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+9 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:5 muted/surface/-  13:80 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+10 0:1 muted/surface/-  1:5 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:1 accent/cursor/bold  9:1 text/cursor/-  10:2 ping/cursor/bold  12:2 accent/cursor/bold  14:23 text/cursor/-  37:4 text/cursor/bold+underline  41:30 text/cursor/-  71:4 ping/cursor/bold  75:17 muted/cursor/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+11 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:5 accent/surface/bold  15:11 text/surface/-  26:4 text/surface/bold+underline  30:40 text/surface/-  70:5 accent/surface/bold  75:17 muted/surface/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+12 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:4 accent/surface/bold  14:8 text/surface/-  22:4 text/surface/bold+underline  26:44 text/surface/-  70:5 accent/surface/bold  75:17 muted/surface/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+13 0:1 muted/surface/-  1:5 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:4 accent/surface/bold  14:8 text/surface/-  22:4 text/surface/bold+underline  26:44 text/surface/-  70:5 accent/surface/bold  75:17 muted/surface/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:5 muted/text/-  99:1 #ffffff/text/-
+14 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:2 info/surface/bold  12:2 accent/surface/bold  14:15 text/surface/-  29:4 text/surface/bold+underline  33:38 text/surface/-  71:4 info/surface/bold  75:17 muted/surface/-  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+15 0:6 muted/surface/-  6:1 rule/surface/-  7:86 #ffffff/surface/-  93:1 rule/surface/-  94:5 muted/text/-  99:1 #ffffff/text/-
+16 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:8 muted/surface/-  16:77 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+17 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:2 muted/surface/-  12:4 text/surface/bold+underline  16:7 text/surface/-  23:8 muted/surface/-  31:58 text/surface/-  89:3 badge/badge/bold  92:1 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+18 0:6 muted/surface/-  6:1 rule/surface/-  7:86 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+19 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:6 muted/surface/-  14:79 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+20 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/-  10:2 muted/surface/-  12:4 text/surface/bold+underline  16:41 text/surface/bold  57:36 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+21 0:6 muted/surface/-  6:1 rule/surface/-  7:86 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+22 0:6 muted/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:8 muted/surface/-  16:77 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+23 0:6 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:49 text/surface/-  57:4 text/surface/bold+underline  61:19 text/surface/-  80:13 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+24 0:6 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:41 text/surface/-  49:4 text/surface/bold+underline  53:21 text/surface/-  74:19 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+25 0:6 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:27 text/surface/-  35:4 text/surface/bold+underline  39:10 text/surface/-  49:44 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+26 0:6 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:22 text/surface/-  30:4 text/surface/bold+underline  34:34 text/surface/-  68:25 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+27 0:6 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:8 text/surface/-  16:4 text/surface/bold+underline  20:52 text/surface/-  72:21 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+28 0:6 #ffffff/surface/-  6:1 rule/surface/-  7:1 #ffffff/surface/-  8:2 text/surface/bold  10:5 muted/surface/-  15:2 text/surface/-  17:1 text/surface/bold  18:6 muted/surface/-  24:2 text/surface/-  26:1 text/surface/bold  27:5 muted/surface/-  32:2 text/surface/-  34:3 text/surface/bold  37:6 muted/surface/-  43:50 #ffffff/surface/-  93:1 rule/surface/-  94:6 #ffffff/text/-
+29 0:6 #ffffff/surface/-  6:88 rule/surface/-  94:6 #ffffff/text/-
 30 0:30 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:59 #ffffff/text/-
 31 0:30 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:68 #ffffff/text/-
 32 0:30 #ffffff/surface/-  30:1 rule/text/-  31:14 muted/text/-  45:55 #ffffff/text/-

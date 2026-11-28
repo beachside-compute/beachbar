@@ -5,6 +5,7 @@ import { createTestRenderer } from "@opentui/core/testing";
 
 import { mount } from "../src/watch/app";
 import { WatchController } from "../src/watch/controller";
+import { sidebarRows } from "../src/watch/model";
 import { loadTheme } from "../src/watch/theme";
 import { WATCH_GALLERY_NOW, watchBoard } from "./fixtures/watch-board";
 
@@ -53,6 +54,15 @@ test("native Watch keeps pane dividers and retained items through resizing", asy
     terminal.mockInput.pressTab();
     await terminal.waitFor(() => controller.state.focus === "sidebar");
     expect(terminal.renderer.currentFocusedRenderable?.id).toBe("watch-sidebar");
+
+    const selectedSidebar = () => sidebarRows(controller.state)[controller.state.sidebarIndex];
+
+    terminal.mockInput.pressKey("a");
+    await terminal.waitFor(() => selectedSidebar()?.kind === "agent");
+    expect(controller.state.screen).toBe("channel");
+    terminal.mockInput.pressKey("c");
+    await terminal.waitFor(() => selectedSidebar()?.key === "channel:general");
+    expect(controller.state.focus).toBe("sidebar");
 
     terminal.mockInput.pressKey("t", { ctrl: true });
     await terminal.waitForFrame((frame) => frame.includes("Watch theme"));

@@ -131,17 +131,16 @@ export interface Confirmation {
 export interface AgentView {
   name: string;
   messages: Message[];
-  next: number | null;
   loading: boolean;
   error: string | null;
 }
 
 export type AgentRow =
-  | { kind: "holding"; key: string; target: number; task: Task | undefined }
+  | { kind: "holding" | "assigned"; key: string; target: number; task: Task | undefined }
   | { kind: "message"; key: string; target: number; message: Message }
-  | { kind: "older"; key: string; older: number };
+  | { kind: "sub-agent"; key: string; agent: string; profile: Agent };
 
-export const AGENT_PAGE_SIZE = 50;
+export const AGENT_RECENT_LIMIT = 10;
 
 /** `signed-out` is final: the token was refused, and the watch stops reading the board. */
 export type Connection = "connecting" | "live" | "reconnecting" | "signed-out";
@@ -424,11 +423,21 @@ export function agentProfile(state: WatchState): Agent | undefined {
 
 export function agentRows(state: WatchState): AgentRow[] {
   const agent = state.agent;
+  const snapshot = state.snapshot;
 
-  if (agent === null) return [];
+  if (agent === null || snapshot === null) return [];
 
   const holding = agentProfile(state)?.holding ?? [];
-  const tasks = new Map(state.snapshot?.tasks.map((task) => [task.id, task]));
+  const held = new Set(holding);
+  const tasks = new Map(snapshot.tasks.map((task) => [task.id, task]));
+
+  const assigned = snapshot.tasks.filter(
+    (task) => task.state === "open" && task.assignee === agent.name && !held.has(task.id),
+  );
+
+  const children = orderedAgents(snapshot.agents).filter(
+    (entry) => entry.name !== agent.name && baseOf(entry.name) === agent.name,
+  );
 
   return [
     ...holding.map((id): AgentRow => ({
@@ -437,15 +446,24 @@ export function agentRows(state: WatchState): AgentRow[] {
       target: id,
       task: tasks.get(id),
     })),
+    ...assigned.map((task): AgentRow => ({
+      kind: "assigned",
+      key: `agent-task:${task.id}`,
+      target: task.id,
+      task,
+    })),
     ...agent.messages.map((message): AgentRow => ({
       kind: "message",
       key: `agent-message:${message.id}`,
       target: message.root ?? message.id,
       message,
     })),
-    ...(agent.next === null
-      ? []
-      : [{ kind: "older", key: "agent-older", older: agent.next } as const]),
+    ...children.map((profile): AgentRow => ({
+      kind: "sub-agent",
+      key: `agent:${profile.name}`,
+      agent: profile.name,
+      profile,
+    })),
   ];
 }
 
@@ -472,6 +490,10 @@ export function directRecipient(channel: string, me: string): string | null {
 
 export function directLabel(channel: string, me: string): string {
   return directRecipient(channel, me) ?? channel.split(":").slice(1).join(" + ");
+}
+
+export function watchChannelLabel(channel: string, viewer: string): string {
+  return isDirectChannel(channel) ? `» ${directLabel(channel, viewer)}` : channelLabel(channel);
 }
 
 function presenceOrder(agent: Agent): number {

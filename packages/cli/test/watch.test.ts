@@ -143,7 +143,7 @@ class FakeSource implements WatchSource {
     return [];
   }
 
-  async agentMessages(_author: string, _before: number | null): Promise<Message[]> {
+  async agentMessages(_author: string, _before: number | null, _limit: number): Promise<Message[]> {
     return [];
   }
 
@@ -1405,7 +1405,8 @@ describe("interactive Watch layout and navigation", () => {
 
     expect(spans).toContainEqual(expect.objectContaining({ text: "● ", role: "positive" }));
     expect(spans).toContainEqual(expect.objectContaining({ text: " LEAD ", role: "chip" }));
-    expect(spans).toContainEqual(expect.objectContaining({ text: "holding #6", role: "muted" }));
+    expect(spans).toContainEqual(expect.objectContaining({ text: "holding ", role: "muted" }));
+    expect(spans).toContainEqual(expect.objectContaining({ text: "#6", role: "accent" }));
 
     await controller.key("escape");
   });
@@ -1447,44 +1448,43 @@ describe("interactive Watch layout and navigation", () => {
     expect(controller.state.selected).toBe("agent:worker-2");
   });
 
-  test("loads older agent messages once and shows progress", async () => {
+  test("loads ten recent messages for the selected agent and preserves the request scope", async () => {
     const source = new FakeSource();
-    const reads: Array<number | null> = [];
+    const reads: [string, number | null, number][] = [];
     let deliver!: (messages: Message[]) => void;
 
-    const older = new Promise<Message[]>((resolve) => {
+    const recent = new Promise<Message[]>((resolve) => {
       deliver = resolve;
     });
 
-    source.agentMessages = async (_author, before) => {
-      reads.push(before);
+    source.agentMessages = async (author, before, limit) => {
+      reads.push([author, before, limit]);
 
-      return before === null
-        ? Array.from({ length: 51 }, (_, index) => message(60 - index, "worker-1", "Recent"))
-        : older;
+      return recent;
     };
 
     const { controller } = await loaded(source, false);
+    controller.resize(60);
 
     await controller.key("a");
     await controller.key("return");
-
-    for (let page = 0; page < 11; page += 1) await controller.key("pagedown");
-
-    expect(controller.state.selected).toBe("agent-older");
-    expect(frameText(controller.frame(60, 20))).toContain("More messages · ⏎ load");
-
-    const request = controller.key("return");
-
-    await controller.key("return");
     expect(frameText(controller.frame(60, 20))).toContain("Loading messages…");
-    expect(reads).toEqual([null, 11]);
+    await controller.key("f5");
+    expect(reads).toEqual([["worker-1", null, 10]]);
 
-    deliver([message(10, "worker-1", "Older")]);
-    await request;
-    expect(controller.state.agent?.messages).toHaveLength(51);
-    expect(controller.state.selected).toBe("agent-message:10");
-    expect(frameText(controller.frame(60, 20))).not.toContain("More messages · ⏎ load");
+    const finished = new Promise<void>((resolve) => {
+      controller.onChange = () => {
+        if (controller.state.agent?.loading === false) resolve();
+      };
+    });
+
+    deliver(Array.from({ length: 12 }, (_, index) => message(49 + index, "worker-1", "Recent")));
+    await finished;
+
+    expect(controller.state.agent?.messages.map(({ id }) => id)).toEqual([
+      60, 59, 58, 57, 56, 55, 54, 53, 52, 51,
+    ]);
+    expect(frameText(controller.frame(60, 20))).not.toContain("Older messages");
   });
 
   test("browses private channels using the board's scoped thread read", async () => {

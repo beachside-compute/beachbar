@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
+import { baseOf, isDirectChannel } from "@beachside-internal/beachbar-protocol";
 import * as tui from "@opentui/core";
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
@@ -105,6 +106,17 @@ async function tasks(
 
 const scenes: Scene[] = [
   { name: "feed" },
+  {
+    name: "direct",
+    show: async ({ controller, board, terminal }) => {
+      const channel = (await board.source.channels()).find(({ name }) => isDirectChannel(name));
+
+      if (channel === undefined) throw new Error("The gallery fixture has no direct channel");
+
+      controller.navigate(null, { channel: channel.name });
+      await terminal.waitFor(() => controller.state.channel?.threads != null);
+    },
+  },
   { name: "thread", show: thread },
   { name: "pings", show: (context) => screen(context, "p", "pings") },
   ...TASK_FILTERS.map((filter) => ({
@@ -120,8 +132,10 @@ const scenes: Scene[] = [
     name: "agent",
     show: async ({ controller, board, terminal }) => {
       await key(controller, "/");
-      controller.updateInput(`@${board.agentName}`);
-      await key(controller, "return");
+      const agent = baseOf(board.agentName);
+
+      controller.updateInput(`@${agent}`);
+      await controller.dispatch({ kind: "jump-open", key: `agent:${agent}` });
       await terminal.waitFor(() => controller.state.agent?.loading === false);
     },
   },

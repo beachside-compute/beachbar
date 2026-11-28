@@ -5,7 +5,7 @@ import type { OpenTui } from "../app";
 import { feedContent, pingContent, taskContent, threadContent, type PaneContent } from "../content";
 import type { WatchController, WatchIntent } from "../controller";
 import { draftKey, writable, type Form } from "../management";
-import { directRecipient, type Focus, type Screen } from "../model";
+import { agentRecipient, directRecipient, type Focus, type Screen } from "../model";
 import type { Theme } from "../theme";
 import { narrowTopBar, WatchChrome } from "./chrome";
 import { WatchComposer } from "./composer";
@@ -286,9 +286,15 @@ export class WatchWorkspace {
           display === "sidebar" ? state.sidebarIndex : state.selectedIndex
         ];
         break;
-      case "agent":
+      case "agent": {
         content = agentContent(state, now, paneWidth, narrow);
+        const agent = agentRecipient(state);
+
+        if (agent !== null) composer ||= `Message ${agent}`;
+
         break;
+      }
+
       case "pings":
         content = pingContent(state, now, paneWidth, narrow);
         break;

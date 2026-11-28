@@ -6,8 +6,8 @@ import {
   type ThreadSummary,
   age,
   baseOf,
-  channelLabel,
   guardFindings,
+  isDirectChannel,
 } from "@beachside-internal/beachbar-protocol";
 
 import { cells, clip, flat } from "./cells";
@@ -33,6 +33,7 @@ import {
   TASK_FILTERS,
   activityFrom,
   canShowWatchEvent,
+  directRecipient,
   holderSeen,
   pendingFeedTargets,
   pingLabel,
@@ -41,6 +42,7 @@ import {
   staleByTime,
   taskGroup,
   taskRows,
+  watchChannelLabel,
 } from "./model";
 import { PING_DISPLAY } from "./stacked";
 import type { StyleRole } from "./theme";
@@ -190,7 +192,7 @@ function taskChips(task: Task, snapshot: Snapshot, now: number, width: number): 
   return endAligned(line(...labels), { ...span("t take", "muted"), shortcut: { key: "t" } }, width);
 }
 
-function taskDetails(
+export function taskDetails(
   task: Task,
   message: Message | null,
   snapshot: Snapshot,
@@ -301,7 +303,10 @@ export function feedContent(
   narrow: boolean,
 ): PaneContent {
   const { channel, snapshot } = state;
-  const label = channelLabel(channel?.name ?? "general");
+  const name = channel?.name ?? "general";
+  const viewer = snapshot?.status.me.name ?? "";
+  const label = watchChannelLabel(name, viewer);
+  const direct = isDirectChannel(name);
   const threads = channel?.threads ?? [];
   const tasks = threads.filter((thread) => thread.task !== null).length;
 
@@ -315,8 +320,21 @@ export function feedContent(
       ? ""
       : `${plural(threads.length, "thread")} · ${plural(tasks, "task")}`;
 
+  const recipient = direct ? directRecipient(name, viewer) : null;
+
+  const presence =
+    recipient === null
+      ? ""
+      : (snapshot?.agents.find((agent) => agent.name === recipient)?.presence ?? "");
+
+  const privacy = snapshot?.channels.find((entry) => entry.name === name)?.visibility;
+  const context = direct ? "direct message" : privacy === "private" ? "private" : "";
   const starts: number[] = [];
-  const content = { ...pane(narrow ? "" : label, width, "", counts), starts };
+
+  const content = {
+    ...pane(narrow ? "" : label, width, context, direct ? presence : counts),
+    starts,
+  };
 
   if (narrow) content.header.shift();
 
@@ -331,8 +349,6 @@ export function feedContent(
 
     return content;
   }
-
-  const viewer = snapshot.status.me.name;
 
   const pending = pendingFeedTargets(snapshot, state.cleared, now, channel.name);
 
@@ -451,7 +467,10 @@ export function threadContent(
   const { thread, threadId, snapshot } = state;
   const id = thread?.root.id ?? threadId ?? state.opening;
   const channel = thread?.root.channel ?? state.channel?.name;
-  const location = channel === undefined ? "" : channelLabel(channel);
+
+  const location =
+    channel === undefined ? "" : watchChannelLabel(channel, snapshot?.status.me.name ?? "");
+
   const label = id === null ? "" : `#${id}`;
 
   const title = narrow && location !== "" ? `Thread · ${location}` : "Thread";

@@ -32,7 +32,6 @@ export interface SelectableRow {
   more?: BoardSection;
   channel?: string;
   agent?: string;
-  older?: number;
   ping?: PingKind;
 }
 
@@ -139,14 +138,6 @@ export function stackedGroups(state: WatchState, now: number): Group[] {
       ].join(" · "),
       target: message.root ?? message.id,
     }));
-
-    if (agent.next !== null) {
-      rows.push({
-        key: "agent-older",
-        title: agent.loading ? "Loading older messages…" : "↓  Older messages…",
-        older: agent.next,
-      });
-    }
 
     return [
       {

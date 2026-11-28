@@ -3,7 +3,7 @@ import type { CliRenderer } from "@opentui/core";
 import { safeText } from "./cells";
 import type { KeyResult, WatchController, WatchIntent } from "./controller";
 import type { StatusReporter } from "./program-status";
-import { BUILT_IN_THEMES, loadTheme, type Theme } from "./theme";
+import { BUILT_IN_THEMES, loadTheme, terminalTheme, type Theme } from "./theme";
 import type { ThemePicker } from "./ui/presentation";
 import { constrainPaneSelections } from "./ui/pointer";
 import { themeColor } from "./ui/styled";
@@ -19,6 +19,7 @@ export interface Mounted {
 interface MountOptions {
   copy?: (text: string) => boolean;
   onControllerChange?: () => void;
+  followTerminalPalette?: boolean;
 }
 
 export function mount(
@@ -67,11 +68,16 @@ export function mount(
     watchIntent,
   );
 
-  renderer.setBackgroundColor(themeColor(tui, theme.styles.text.bg, true));
-  renderer.setSelectionColors(
-    themeColor(tui, theme.styles.selected.bg, true),
-    themeColor(tui, theme.styles.selected.fg),
-  );
+  const applyTheme = (next: Theme): void => {
+    theme = next;
+    renderer.setBackgroundColor(themeColor(tui, next.styles.text.bg, true));
+    renderer.setSelectionColors(
+      themeColor(tui, next.styles.selected.bg, true),
+      themeColor(tui, next.styles.selected.fg),
+    );
+  };
+
+  applyTheme(startupTheme);
 
   const redraw = (): void => {
     if (closed || renderer.isDestroyed) return;
@@ -93,6 +99,26 @@ export function mount(
     }
   };
 
+  const onPalette = (colors: Awaited<ReturnType<CliRenderer["getPalette"]>>): void => {
+    if (closed || renderer.isDestroyed || theme.name !== "terminal") return;
+
+    const resolved = terminalTheme(colors);
+
+    if (resolved === null) return;
+
+    applyTheme(resolved);
+    redraw();
+  };
+
+  const readPalette = (): void => {
+    if (!options.followTerminalPalette) return;
+
+    renderer.clearPaletteCache();
+    void renderer.getPalette({ size: 16, timeout: 250 }).catch(() => {
+      // The indexed terminal theme remains usable when palette queries aren't supported.
+    });
+  };
+
   const themeKey = (name: string, toggle: boolean): void => {
     if (picker === undefined) {
       const editor = workspace.editor;
@@ -105,14 +131,10 @@ export function mount(
     } else if (name === "return") {
       const choice = names[picker.index];
 
-      if (choice !== undefined && choice !== theme.name) {
-        theme = choice === startupTheme.name ? startupTheme : loadTheme(choice, {});
-        renderer.setBackgroundColor(themeColor(tui, theme.styles.text.bg, true));
-        renderer.setSelectionColors(
-          themeColor(tui, theme.styles.selected.bg, true),
-          themeColor(tui, theme.styles.selected.fg),
-        );
-      }
+      if (choice !== undefined && choice !== theme.name)
+        applyTheme(choice === startupTheme.name ? startupTheme : loadTheme(choice, {}));
+
+      if (choice === "terminal") readPalette();
 
       picker = undefined;
     } else if (name === "up" || name === "k") {
@@ -216,13 +238,19 @@ export function mount(
 
   controller.onChange = controllerChanged;
   renderer.on("resize", redraw);
+
+  if (options.followTerminalPalette) renderer.on("palette", onPalette);
+
   renderer.once("destroy", () => {
     closed = true;
     renderer.off("resize", redraw);
+    renderer.off("palette", onPalette);
 
     if (controller.onChange === controllerChanged) controller.onChange = previousChange;
   });
   redraw();
+
+  if (startupTheme.name === "terminal") readPalette();
 
   return { redraw };
 }

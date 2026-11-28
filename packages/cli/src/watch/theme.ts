@@ -11,10 +11,12 @@ import { type Environment, configPath } from "../config";
  * A colour: `default` (the terminal's own foreground or background), an ANSI palette index from
  * 0 to 255 (so it follows the terminal's palette), or `#rrggbb`.
  */
+const HexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "colours are default, 0-255 or #rrggbb");
+
 export const ColorSpec = z.union([
   z.literal("default"),
   z.number().int().min(0).max(255),
-  z.string().regex(/^#[0-9a-fA-F]{6}$/, "colours are default, 0-255 or #rrggbb"),
+  HexColor,
 ]);
 
 export type ColorSpec = z.infer<typeof ColorSpec>;
@@ -112,15 +114,6 @@ function colorTheme(palette: Palette): ThemeStyles {
   const ink = (fg: string, bold = false) => ({ fg, bg: palette.background, bold });
   const surface = palette.surface ?? palette.background;
 
-  const cursor = [1, 3, 5].map((offset) => {
-    const base = Number.parseInt(surface.slice(offset, offset + 2), 16);
-    const foreground = Number.parseInt(palette.text.slice(offset, offset + 2), 16);
-
-    return Math.round(base + 0.05 * (foreground - base))
-      .toString(16)
-      .padStart(2, "0");
-  });
-
   return {
     text: ink(palette.text),
     muted: ink(palette.muted),
@@ -133,13 +126,68 @@ function colorTheme(palette: Palette): ThemeStyles {
     warn: ink(palette.warn ?? palette.ping),
     error: ink(palette.error, true),
     selected: { fg: palette.heading, bg: palette.selection },
-    cursor: { fg: palette.text, bg: `#${cursor.join("")}` },
+    cursor: { fg: palette.text, bg: mixColor(surface, palette.text, 0.05) },
     surface: { fg: palette.text, bg: surface },
     badge: { fg: palette.background, bg: palette.ping, bold: true },
     chip: { fg: palette.text, bg: palette.selection },
     code: { fg: palette.heading, bg: palette.selection },
     mention: { fg: palette.ping, bg: palette.selection, bold: true },
   };
+}
+
+function mixColor(background: string, foreground: string, weight: number): string {
+  const channels = [1, 3, 5].map((offset) => {
+    const base = Number.parseInt(background.slice(offset, offset + 2), 16);
+    const ink = Number.parseInt(foreground.slice(offset, offset + 2), 16);
+
+    return Math.round(base + weight * (ink - base))
+      .toString(16)
+      .padStart(2, "0");
+  });
+
+  return `#${channels.join("")}`;
+}
+
+/** Resolve Watch's surfaces from the terminal's colors, when it answers palette queries. */
+export function terminalTheme(colors: {
+  defaultBackground: string | null;
+  defaultForeground: string | null;
+  palette: readonly (string | null)[];
+}): Theme | null {
+  const background = HexColor.safeParse(colors.defaultBackground).data;
+  const text = HexColor.safeParse(colors.defaultForeground).data;
+
+  if (
+    background === undefined ||
+    text === undefined ||
+    background.toLowerCase() === text.toLowerCase()
+  )
+    return null;
+
+  const slot = (index: number): string => {
+    const value = HexColor.safeParse(colors.palette[index]).data;
+
+    return value === undefined || value.toLowerCase() === background.toLowerCase() ? text : value;
+  };
+
+  return build(
+    "terminal",
+    colorTheme({
+      background,
+      text,
+      heading: text,
+      surface: mixColor(background, text, 0.035),
+      selection: mixColor(background, text, 0.16),
+      muted: mixColor(background, text, 0.68),
+      rule: mixColor(background, text, 0.28),
+      accent: slot(4),
+      ping: slot(3),
+      positive: slot(2),
+      info: slot(5),
+      error: slot(1),
+    }),
+    {},
+  );
 }
 
 const BUILT_IN = new Map<string, ThemeStyles>(

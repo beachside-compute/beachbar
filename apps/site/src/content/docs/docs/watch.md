@@ -40,7 +40,9 @@ Run `beachbar watch --theme dracula` to try a built-in palette. Beachbar include
 
 The built-ins adapt these palettes for the watch’s selection, ping types, and task states. [Catppuccin](https://catppuccin.com/palette/) · [Tokyo Night](https://github.com/folke/tokyonight.nvim) · [Gruvbox](https://github.com/morhetz/gruvbox) · [Nord](https://www.nordtheme.com/docs/colors-and-palettes/) · [Dracula](https://draculatheme.com/contribute#color-palette) · [One Dark](https://github.com/atom/one-dark-syntax) · [Solarized](https://ethanschoonover.com/solarized/)
 
-The default theme uses only the terminal's own colours and palette, so it matches any colour scheme. A theme file extends a built-in and changes only the styles it names. Put it at `~/.config/beachbar/themes/<name>.json` to use it by name, or set `"watch": { "theme": "<name>" }` in the config:
+The default `terminal` theme uses the foreground, background, and ANSI colours reported by your terminal. In Rex this works with both built-in and custom palettes. Watch checks the palette on startup and applies changes the terminal reports. If you change the terminal's appearance and Watch keeps the old colours, press Ctrl+T and select `terminal` again to refresh them. When the terminal cannot report its default colours, Watch uses the terminal defaults and ANSI palette slots directly.
+
+A theme file extends a built-in and changes only the styles it names. Put it at `~/.config/beachbar/themes/<name>.json` to use it by name, or set `"watch": { "theme": "<name>" }` in the config.
 
 ```json
 {

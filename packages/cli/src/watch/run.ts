@@ -199,6 +199,7 @@ export async function watch(
         quit();
       },
       {
+        followTerminalPalette: true,
         onControllerChange: () => {
           if (!stopped && controller.signedOut) halt(false);
         },

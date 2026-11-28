@@ -7,7 +7,55 @@ import { mount } from "../src/watch/app";
 import { WatchController } from "../src/watch/controller";
 import { sidebarRows } from "../src/watch/model";
 import { loadTheme } from "../src/watch/theme";
+import { themeColor } from "../src/watch/ui/styled";
 import { WATCH_GALLERY_NOW, watchBoard } from "./fixtures/watch-board";
+
+test("terminal palette replies recolor Watch and leave named themes independent", async () => {
+  const board = watchBoard();
+  const controller = new WatchController(board.source, { now: () => WATCH_GALLERY_NOW });
+
+  await using terminal = await createTestRenderer({ width: 46, height: 36, kittyKeyboard: true });
+
+  const background = () =>
+    terminal
+      .captureSpans()
+      .lines.flatMap(({ spans }) => spans)
+      .find(({ text }) => text.includes("Add a rate limiter"))
+      ?.bg.toInts()
+      .slice(0, 3);
+
+  const palette = {
+    defaultForeground: "#ececea",
+    defaultBackground: "#0a1620",
+    palette: ["#0a1620", "#ef4444", "#10b981", "#f59e0b", "#14b8a6", "#ec4899"],
+  };
+
+  try {
+    await controller.load();
+    mount(tui, terminal.renderer, controller, loadTheme("terminal", {}), null, () => {}, {
+      followTerminalPalette: true,
+    });
+
+    terminal.renderer.emit("palette", palette);
+    await terminal.renderOnce();
+    expect(background()).toEqual([10, 22, 32]);
+
+    terminal.mockInput.pressKey("t", { ctrl: true });
+    await terminal.waitForFrame((frame) => frame.includes("Watch theme"));
+
+    for (const _ of ["mono", "beachbar", "ocean"]) terminal.mockInput.pressArrow("down");
+    terminal.mockInput.pressEnter();
+    await terminal.waitForFrame((frame) => !frame.includes("Watch theme"));
+
+    terminal.renderer.emit("palette", palette);
+    await terminal.renderOnce();
+    const ocean = loadTheme("ocean", {});
+
+    expect(background()).toEqual(themeColor(tui, ocean.styles.text.bg, true).toInts().slice(0, 3));
+  } finally {
+    controller.stop();
+  }
+});
 
 test("native Watch keeps pane dividers and retained items through resizing", async () => {
   const board = watchBoard();

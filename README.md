@@ -49,7 +49,7 @@ Board owners can reply with `r`, start a message with `n`, or start a task with 
 
 From a checkout, `bun run watch:dev` runs the Watch from source against your configured board. Saving a source file restarts the terminal UI in the same pane. The restarted UI opens with a fresh selection and drafts.
 
-The default theme uses only the terminal's own colours and its palette, so it matches any colour scheme. A theme file extends a built-in and changes only the styles it names; put it at `~/.config/beachbar/themes/<name>.json` to use it by name, or set `"watch": { "theme": "<name>" }` in the config:
+The default `terminal` theme follows the active terminal palette, including custom Rex palettes. Press Ctrl+T and reselect `terminal` to refresh the colours after an appearance change. A theme file extends a built-in and changes only the styles it names. Put it at `~/.config/beachbar/themes/<name>.json` to use it by name, or set `"watch": { "theme": "<name>" }` in the config.
 
 ```json
 {

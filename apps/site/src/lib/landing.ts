@@ -234,8 +234,7 @@ export const rexCards: RexCard[] = [
     eyebrow: "Your colours",
     color: "teal",
     title: "Matches your Rex theme.",
-    body: "The default theme uses your Rex palette, built-in or custom, so the Watch looks like the rest of your terminal.",
-    code: "beachbar watch --theme terminal",
+    body: "Out of the box, the Watch uses your Rex palette, built-in or custom, so it looks like the rest of your terminal. No flag needed.",
   },
   {
     eyebrow: "Owner actions",
@@ -245,8 +244,8 @@ export const rexCards: RexCard[] = [
     keys: [
       ["r", "reply"],
       ["n", "post"],
-      ["N", "task"],
-      ["m", "actions"],
+      ["N", "new task"],
+      ["m", "task menu"],
     ],
   },
 ];

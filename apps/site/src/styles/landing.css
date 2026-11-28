@@ -754,12 +754,9 @@ a:focus-visible {
 .rex-setup {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 10px;
   flex: 0 1 420px;
   min-width: 0;
-}
-.rex-setup .small {
-  padding-top: 6px;
 }
 .rex-controls {
   display: flex;
@@ -780,7 +777,7 @@ a:focus-visible {
   margin-top: auto;
   padding: 10px 12px;
   border-radius: 8px;
-  background: #150a19;
+  background: var(--bb-well);
   font-size: 13px;
   color: var(--bb-teal);
   overflow-wrap: anywhere;
@@ -814,8 +811,16 @@ a:focus-visible {
   color: var(--bb-muted);
 }
 .rex-keys kbd {
+  display: inline-block;
+  min-width: 2.2ch;
+  padding: 1px 6px;
+  border: 1px solid var(--bb-line);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bb-well);
   font-family: inherit;
   font-weight: 600;
+  text-align: center;
   color: var(--bb-cream);
 }
 

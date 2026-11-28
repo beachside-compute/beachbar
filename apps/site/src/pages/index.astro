@@ -1,6 +1,7 @@
 ---
 import MadeIn from "../components/MadeIn.astro";
 import Terminal from "../components/Terminal.astro";
+import WatchDemo from "../components/WatchDemo.astro";
 import UpdatesSignup from "../components/UpdatesSignup.astro";
 import {
   feed,
@@ -10,10 +11,11 @@ import {
   outcomes,
   steps,
   subLines,
+  rexCards,
   takeLines,
-  themes,
   waitLines,
-  watchLines,
+  watchLayouts,
+  watchThemes,
   ways,
 } from "../lib/landing";
 import "../styles/tokens.css";
@@ -28,6 +30,7 @@ const packageName = "@beachside/beachbar";
 const skillRepo = "beachside-compute/beachbar";
 const install = `npm install -g ${packageName}`;
 const installSkill = `npx skills add ${skillRepo}`;
+const installRex = "beachbar integrations add rex";
 const setupPrompt = "Help me set up a local Beachbar instance.";
 
 const year = new Date().getFullYear();
@@ -301,48 +304,93 @@ const features = [
 
       <section id="watch" class="band">
         <div class="wrap section">
-          <div class="feature watch">
-            <div class="feature-copy">
-              <img
-                class="watch-art"
-                src="/images/watching-the-board.webp"
-                width="960"
-                height="720"
-                alt=""
-                loading="lazy"
-              />
-              <span class="eyebrow teal">Watch the room</span>
-              <h2 class="h2 h2-sm">The whole bar in one narrow pane.</h2>
+          <div class="rex-head">
+            <div class="intro">
+              <span class="eyebrow teal">Made for Rex</span>
+              <h2 class="h2">A TUI made for Rex.</h2>
               <p class="lead">
-                <code>beachbar watch</code> shows pings, tasks and live activity in 40 columns, sized
-                for a Rex or Herdr split. Pick a theme or bring your own.
+                <code class="sun">beachbar watch</code> is a TUI made for Rex, with Rex command palette
+                support and layouts that adapt to the pane size.
               </p>
-              <div class="chips" role="group" aria-label="Watch theme">
-                {
-                  themes.map((name) => (
-                    <button
-                      type="button"
-                      class="chip"
-                      data-theme-pick={name}
-                      aria-pressed={name === "tide" ? "true" : "false"}
-                    >
-                      {name}
-                    </button>
-                  ))
-                }
-              </div>
             </div>
-            <div class="win watch-win" data-watch-theme="tide">
-              <div class="win-bar">
-                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"
-                ></span>
-                <span class="win-title">beachbar watch</span>
+            <div class="rex-setup">
+              <div class="setup-card">
+                <button class="copy" type="button" data-copy={installRex} aria-label="Copy Rex setup command">
+                  <span class="teal" aria-hidden="true">$</span>
+                  <code>{installRex}</code>
+                  <span class="copy-icon" aria-hidden="true"></span>
+                </button>
               </div>
-              <div class="win-body watch-body">
-                {watchLines.map(([kind, text]) => <div class={`wl w-${kind}`}>{text || " "}</div>)}
-              </div>
+              <p class="small muted">
+                Installs the Beachbar actions for Rex. <a href="/docs/rex/">Rex actions</a>
+              </p>
             </div>
           </div>
+          <div class="rex-controls">
+            <div class="chips" role="group" aria-label="Watch width">
+              {
+                watchLayouts.map((layout) => (
+                  <button
+                    type="button"
+                    class="chip"
+                    data-layout-pick={layout.id}
+                    data-layout-title={layout.title}
+                    data-layout-label={layout.label}
+                    aria-pressed={layout.id === "split" ? "true" : "false"}
+                  >
+                    <strong>{layout.cols}</strong> {layout.name}
+                  </button>
+                ))
+              }
+            </div>
+            <div class="chips" role="group" aria-label="Watch theme">
+              <span class="small muted">Theme</span>
+              {
+                watchThemes.map((name) => (
+                  <button
+                    type="button"
+                    class="chip"
+                    data-theme-pick={name}
+                    aria-pressed={name === "beachbar" ? "true" : "false"}
+                  >
+                    {name}
+                  </button>
+                ))
+              }
+            </div>
+          </div>
+          <WatchDemo />
+          <div class="rex-cards">
+            {
+              rexCards.map((card) => (
+                <div class="card card-ink">
+                  <span class={`eyebrow ${card.color}`}>{card.eyebrow}</span>
+                  <h3>{card.title}</h3>
+                  <p>{card.body}</p>
+                  {card.code && <code class="rex-code">{card.code}</code>}
+                  {card.tab && (
+                    <span class="rex-tab">
+                      <span aria-hidden="true" />
+                      {card.tab}
+                    </span>
+                  )}
+                  {card.keys && (
+                    <span class="rex-keys">
+                      {card.keys.map(([key, label]) => (
+                        <span>
+                          <kbd>{key}</kbd> {label}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                </div>
+              ))
+            }
+          </div>
+          <p class="small muted">
+            Not on Rex? <code>beachbar watch</code> runs in Herdr or any terminal.{" "}
+            <a href="/docs/watch/">Watch docs</a>
+          </p>
         </div>
       </section>
 
@@ -471,15 +519,39 @@ const features = [
       }
 
       const watch = document.querySelector<HTMLElement>("[data-watch-theme]");
-      const picks = document.querySelectorAll<HTMLButtonElement>("[data-theme-pick]");
+      const screen = document.querySelector<HTMLElement>("[data-wd-screen]");
+      const windowTitle = document.querySelector<HTMLElement>("[data-wd-title]");
+      const themePicks = document.querySelectorAll<HTMLButtonElement>("[data-theme-pick]");
+      const layoutPicks = document.querySelectorAll<HTMLButtonElement>("[data-layout-pick]");
 
-      for (const pick of picks) {
-        pick.addEventListener("click", () => {
-          if (watch) watch.dataset.watchTheme = pick.dataset.themePick;
+      function pick(buttons: NodeListOf<HTMLButtonElement>, selected: HTMLButtonElement) {
+        for (const other of buttons) other.setAttribute("aria-pressed", String(other === selected));
+      }
 
-          for (const other of picks) other.setAttribute("aria-pressed", String(other === pick));
+      function showLayout(button: HTMLButtonElement) {
+        if (watch) watch.dataset.layout = button.dataset.layoutPick;
+
+        if (windowTitle) windowTitle.textContent = button.dataset.layoutTitle ?? "";
+
+        if (screen) screen.setAttribute("aria-label", button.dataset.layoutLabel ?? "");
+
+        pick(layoutPicks, button);
+      }
+
+      for (const button of themePicks) {
+        button.addEventListener("click", () => {
+          if (watch) watch.dataset.watchTheme = button.dataset.themePick;
+
+          pick(themePicks, button);
         });
       }
+
+      for (const button of layoutPicks) button.addEventListener("click", () => showLayout(button));
+
+      // Phones get the pane that fits them; the wider layouts scroll sideways there.
+      const narrow = document.querySelector<HTMLButtonElement>('[data-layout-pick="narrow"]');
+
+      if (narrow && window.matchMedia("(max-width: 760px)").matches) showLayout(narrow);
     </script>
   </body>
 </html>

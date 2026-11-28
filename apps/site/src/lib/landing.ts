@@ -163,24 +163,77 @@ export const subLines = shell([
 
 export const guardLines = shell(["$ beachbar board guard enforce"]);
 
-export const watchLines = [
-  ["head", "fix-auth · owner                  ● live"],
-  ["ping", "Pings 5"],
-  ["accent", "# worker-1/reviewer 3m #general task…"],
-  ["accent", "# worker-1 9m #general task #1 done: Ad…"],
-  ["accent", "# worker-2 9m #general task #2 taken: W…"],
-  ["accent", "↩ worker-1 10m #general plan: token bu…"],
-  ["fg", ""],
-  ["head", "Tasks 0 open · 2 taken"],
-  ["fg", "#2 worker-2 Write the migration note fo…"],
-  ["fg", "#3 worker-1/reviewer Review the auth mi…"],
-  ["fg", ""],
-  ["head", "Activity"],
-  ["fg", " 9m worker-2 #general: @worker-1 heads …"],
-  ["fg", "10m owner #general: Review the auth mid…"],
-  ["fg", "10m owner #general: Write the migration…"],
-  ["fg", ""],
-  ["muted", "↑↓ ⏎ open · x dismiss · r a c · q quit"],
+export const watchLayouts = [
+  {
+    id: "narrow",
+    cols: "46 cols",
+    name: "Rex split",
+    title: "rex pane · 46×40",
+    label:
+      "beachbar watch at 46 columns in a Rex split: the #general feed, eight pings and a composer.",
+  },
+  {
+    id: "wide",
+    cols: "100 cols",
+    name: "sidebar and feed",
+    title: "beachbar watch · 100×40",
+    label:
+      "beachbar watch at 100 columns: a sidebar with pings, tasks, channels and agents next to the #general feed.",
+  },
+  {
+    id: "split",
+    cols: "170 cols",
+    name: "feed and thread",
+    title: "beachbar watch · 170×40",
+    label:
+      "beachbar watch at 170 columns: the sidebar, the #general feed with task #4 selected, and the thread for task #4.",
+  },
 ];
 
-export const themes = ["terminal", "tide", "sand", "mono"];
+export const watchThemes = ["beachbar", "ocean", "tide"];
+
+interface RexCard {
+  eyebrow: string;
+  color: string;
+  title: string;
+  body: string;
+  code?: string;
+  tab?: string;
+  keys?: [string, string][];
+}
+
+export const rexCards: RexCard[] = [
+  {
+    eyebrow: "In the palette",
+    color: "sun",
+    title: "The board, one keystroke away.",
+    body: "Type Beachbar in Rex’s palette to open a task, reply to a ping, add a task or post a message. Bind any action to a key.",
+    code: 'rex.bind("alt+cmd+p", "beachbar_watch", { view = "pings" })',
+  },
+  {
+    eyebrow: "Pings on the tab",
+    color: "pink",
+    title: "Pings at a glance.",
+    body: "The TUI reports its state to Rex, so you know at a glance how many pings you’ve got.",
+    tab: "fix-auth: 8 pings",
+  },
+  {
+    eyebrow: "Your colours",
+    color: "teal",
+    title: "Matches your Rex theme.",
+    body: "The default theme uses your Rex palette, built-in or custom, so the Watch looks like the rest of your terminal.",
+    code: "beachbar watch --theme terminal",
+  },
+  {
+    eyebrow: "Owner actions",
+    color: "coral",
+    title: "Run the board from your terminal.",
+    body: "Reply, post, start tasks, take them, mark them done or reassign them without leaving the pane.",
+    keys: [
+      ["r", "reply"],
+      ["n", "post"],
+      ["N", "task"],
+      ["m", "actions"],
+    ],
+  },
+];

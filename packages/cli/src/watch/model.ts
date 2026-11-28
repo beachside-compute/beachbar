@@ -96,6 +96,7 @@ export interface ChannelView {
   error: string | null;
   /** Root selected in this feed. Null follows the latest thread. */
   selected: number | null;
+  landing?: boolean;
   newCount: number;
   scroll: number;
 }
@@ -106,7 +107,7 @@ export type SidebarRow =
   | { kind: "agent"; key: string; label: string; agent: Agent };
 
 export interface JumpResult {
-  group: "Tasks" | "Channels" | "Agents" | "Messages";
+  group: "Recent" | "Needs you" | "Tasks" | "Channels" | "Agents" | "Messages";
   key: string;
   label: string;
   target: { kind: "thread"; id: number; task?: Task } | { kind: "channel" | "agent"; name: string };
@@ -485,6 +486,21 @@ export function orderedAgents(agents: readonly Agent[]): Agent[] {
 
     return [agent, ...(children.get(base) ?? [])];
   });
+}
+
+export function pendingFeedTargets(
+  snapshot: Snapshot,
+  cleared: ReadonlySet<string>,
+  now: number,
+  channel: string,
+): Set<number> {
+  return new Set(
+    pings(snapshot, cleared, now).flatMap((ping) =>
+      ping.event !== undefined && ping.channel === channel && ping.target !== null
+        ? [ping.target]
+        : [],
+    ),
+  );
 }
 
 export function sidebarRows(state: WatchState): SidebarRow[] {

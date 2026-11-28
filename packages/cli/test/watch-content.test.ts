@@ -325,7 +325,7 @@ describe("Watch conversation panes", () => {
       scroll: 0,
       newCount: 0,
       error: null,
-      threads: [{ root, task: null, replies: 0, lastAt: NOW }],
+      threads: [{ root, task: null, replies: 0, lastAt: root.createdAt }],
     };
     state.activity = addActivity(
       addActivity([], [took, refused, { ...flagged, detail: JSON.stringify(detail) }]),

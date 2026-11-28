@@ -505,6 +505,56 @@ describe("beachbar watch: hostile and wide text", () => {
 });
 
 describe("beachbar watch: pings and selection", () => {
+  test("lands on the first pending thread by activity, then restores the chosen position", async () => {
+    const threads = Array.from({ length: 22 }, (_, index) => ({
+      root: message(index + 1, "worker-1", `Thread ${index + 1} body`),
+      task: null,
+      replies: 0,
+      lastAt: index === 1 ? NOW : NOW - (22 - index) * MINUTE,
+    }));
+
+    class PendingSource extends FakeSource {
+      override async threads(): Promise<ThreadSummary[]> {
+        return [...threads].reverse();
+      }
+    }
+
+    const source = new PendingSource();
+    source.pending = [18, 12].map((id) => ({
+      ...mention,
+      seq: id,
+      message: message(id + 100, "worker-1", "@lead review", id),
+    }));
+
+    const { controller } = await loaded(source, false);
+    const frame = controller.frame(80, 36);
+    const rows = frameText(frame).split("\n");
+    const newRule = rows.findIndex((row) => row.endsWith(" New"));
+
+    expect(controller.state.channel?.selected).toBe(12);
+    expect(newRule).toBeGreaterThan(1);
+    expect(newRule).toBeLessThan(15);
+    expect(rows).toContain("▌Thread 12 body");
+    expect(await controller.key("space")).toBe("redraw");
+    expect(controller.state.channel?.selected).toBe(18);
+    controller.frame(80, 36);
+    const savedScroll = controller.state.channel?.scroll;
+
+    await controller.key("space");
+    expect(controller.state.screen).toBe("pings");
+    await controller.key("escape");
+    controller.frame(80, 36);
+    expect(controller.state.channel?.selected).toBe(18);
+    expect(controller.state.channel?.scroll).toBe(savedScroll);
+
+    source.pending = [];
+    const unpinged = await loaded(source, false);
+    const bottom = frameText(unpinged.controller.frame(80, 36));
+
+    expect(unpinged.controller.state.channel?.selected).toBeNull();
+    expect(bottom).toContain("▌Thread 2 body");
+  });
+
   test("reads up to 200 inbox events and shows them all", async () => {
     const source = new FakeSource();
 
@@ -1258,10 +1308,74 @@ describe("interactive Watch layout and navigation", () => {
 
     const { controller } = await loaded(source, false);
     await controller.key("/");
+    controller.updateInput("task");
 
     const jump = controller.state.jump?.results.filter((entry) => entry.group === "Tasks");
 
     expect(jump?.map((entry) => entry.key)).toEqual(["task:5", "task:6", "task:3", "task:7"]);
+    await controller.key("escape");
+  });
+
+  test("empty Jump lists the last five unique destinations before places needing attention", async () => {
+    const source = new FakeSource();
+
+    const tasks = [
+      task(5, "open", "Ready to pick up"),
+      task(6, "taken", "In progress", "worker-1"),
+      task(7, "done", "Already finished"),
+    ];
+
+    source.tasks = async (state) => tasks.filter((entry) => entry.state === state);
+    source.channels = async () =>
+      ["general", "alpha", "beta", "gamma"].map((name) => ({
+        name,
+        visibility: "open",
+        createdBy: "owner",
+        members: [],
+      }));
+    source.agentsValue[0] = {
+      name: "worker-1",
+      role: "lead",
+      presence: "online",
+      holding: [6],
+      lastSeen: NOW - MINUTE,
+      status: null,
+    };
+
+    const { controller } = await loaded(source, false);
+    controller.openThread(21);
+    await controller.opened();
+    controller.navigate(null, { channel: "alpha" });
+    controller.navigate(null, { channel: "beta" });
+    await controller.key("/");
+    controller.updateInput("@worker-1");
+    await controller.key("return");
+    controller.navigate(null, { channel: "gamma" });
+    controller.navigate(null, { channel: "alpha" });
+    await controller.key("/");
+
+    const results = controller.state.jump?.results;
+    const recent = results?.filter(({ group }) => group === "Recent").map(({ key }) => key);
+    const needs = results?.filter(({ group }) => group === "Needs you").map(({ key }) => key);
+
+    expect(results?.[0]?.group).toBe("Recent");
+    expect(recent).toEqual([
+      "recent:channel:alpha",
+      "recent:channel:gamma",
+      "recent:agent:worker-1",
+      "recent:channel:beta",
+      "recent:thread:21",
+    ]);
+    expect(needs).toEqual(["task:5"]);
+    expect(results?.some(({ key }) => key === "task:7")).toBe(false);
+
+    const spans = controller.frame(160, 36).lines.flatMap((entry) => entry.spans);
+
+    expect(spans).toContainEqual(expect.objectContaining({ text: "● ", role: "positive" }));
+    expect(spans).toContainEqual(expect.objectContaining({ text: " LEAD ", role: "chip" }));
+    expect(spans).toContainEqual(expect.objectContaining({ text: "holding #6", role: "muted" }));
+
+    await controller.key("escape");
   });
 
   test("opens an agent's visible messages and keeps the selection when leaving a thread", async () => {

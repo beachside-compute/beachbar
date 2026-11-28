@@ -155,6 +155,39 @@ function ownerPreview(): WatchState {
 }
 
 describe("Watch pane framing", () => {
+  test("uses the context hint table and bold keys on surface chrome", () => {
+    const state = ownerPreview();
+
+    if (state.snapshot === null) throw new Error("Expected a board snapshot");
+
+    state.snapshot.status.me.name = "syn";
+    state.snapshot.pending = [];
+
+    const wide = render(state, NOW, 170, 36);
+    const footer = wide.lines.at(-1)?.spans ?? [];
+
+    expect(frameText(wide).split("\n").at(-1)).toMatch(
+      /^ ● live syn on my-local-board +↑↓ move  ⏎ open  r reply  n new  \^K jump  \? help$/,
+    );
+    expect(footer.every(({ background }) => background === "surface")).toBe(true);
+    expect(footer).toContainEqual(expect.objectContaining({ text: "⏎", role: "text", bold: true }));
+    expect(footer).toContainEqual(expect.objectContaining({ text: " open", role: "muted" }));
+
+    const narrow = frameText(render(state, NOW, 46, 36))
+      .split("\n")
+      .at(-1);
+
+    expect(narrow).toMatch(/^ ● syn +↑↓  ⏎ open  r reply  n new  \? help$/);
+
+    state.helpScroll = 0;
+
+    const overlay = frameText(render(state, NOW, 170, 36))
+      .split("\n")
+      .at(-1);
+
+    expect(overlay).toMatch(/^ ● live syn on my-local-board +esc close$/);
+  });
+
   test("groups the singular ping badge with the narrow header and uses an in-card cursor", () => {
     const state = ownerPreview();
     state.threadId = null;
@@ -210,7 +243,7 @@ describe("Watch pane framing", () => {
       columns.filter(({ text }) => text === "│").every(({ background }) => background !== "cursor"),
     ).toBe(true);
     expect(frameText(frame)).not.toContain("Message #general");
-    expect(frameText(frame).split("\n").at(-1)).toMatch(/^● live owner /);
+    expect(frameText(frame).split("\n").at(-1)).toMatch(/^ ● live owner on my-local-board /);
 
     state.focus = "feed";
     const focused = render(state, NOW, width, 36).lines.flatMap((entry) => entry.spans);
@@ -231,7 +264,12 @@ describe("Watch pane framing", () => {
 
     expect(sidebar).toBeDefined();
     expect(rows.some((row) => row.trimStart().startsWith("@1"))).toBe(false);
-    expect(rows.some((row) => row.includes("◆ Tasks") && row.includes(" 0 "))).toBe(true);
+    expect(
+      rows
+        .find((row) => row.includes("◆ Tasks"))
+        ?.split("│")[0]
+        ?.trim(),
+    ).toBe("◆ Tasks");
   });
 
   test("renders task filters, agent history controls, and a one-line channel form", () => {
@@ -264,7 +302,7 @@ describe("Watch pane framing", () => {
     expect(profile).toContain("last seen");
     expect(profile).toContain("Holding");
     expect(profile).toContain("#42");
-    expect(profile).toContain("n message · d DM");
+    expect(profile).toContain("n message  ^K jump  ? help");
 
     state.screen = "channels";
     state.action = { kind: "input", form: { action: "createChannel", title: "New channel" } };
@@ -368,9 +406,8 @@ describe("Watch visual feedback", () => {
       .at(-1);
 
     expect(status).toContain("read-only (worker)");
-    expect(status).toContain("↑↓ move");
-    expect(status).toContain("⏎ open");
-    expect(status).toEndWith("?");
+    expect(status).toContain(width === 46 ? "↑↓  ? help" : "↑↓ move  ⏎ open");
+    expect(status).toEndWith("? help");
     expect(status).not.toContain("--board");
     expect(status).not.toContain("r reply");
 
@@ -414,7 +451,7 @@ describe("Watch visual feedback", () => {
       expect(taskRow?.spans.some((part) => part.text === "▌")).toBe(true);
       expect(text).toContain("reviewer via worker-1");
       expect(text).not.toContain("worker-1/reviewer");
-      expect(text.match(/tab group/g)).toHaveLength(1);
+      expect(text.match(/↑↓ move  ⇥ group  ⏎ open  esc close/g)).toHaveLength(1);
       expect(text.split("\n").at(-1)).not.toContain("↑↓");
       expect(frame.lines[0]?.spans.filter((part) => part.dim)).not.toHaveLength(0);
       expect(taskRow?.spans.find((part) => part.text === "taken")?.dim).toBeUndefined();

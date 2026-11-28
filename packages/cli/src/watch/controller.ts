@@ -43,7 +43,9 @@ import {
   agentRows,
   directRecipient,
   initialState,
+  needsYou,
   orderedAgents,
+  pendingFeedTargets,
   pingCount,
   pingLabel,
   pings,
@@ -168,6 +170,15 @@ const CHANNEL_THREAD_LIMIT = 50;
 
 const JUMP_DEBOUNCE_MS = 250;
 
+interface RecentJump {
+  entry: JumpResult;
+  channel: string | null;
+}
+
+function jumpNeedsYou(task: Task, snapshot: Snapshot, now: number): boolean {
+  return (task.state === "open" && task.assignee === null) || needsYou(task, snapshot, now);
+}
+
 function stepFor(name: string, page: number): number {
   if (name === "up" || name === "k") return -1;
 
@@ -206,6 +217,8 @@ export class WatchController {
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   private searchRequest = 0;
+
+  private recent: RecentJump[] = [];
 
   private readonly writer: WatchWriter | undefined;
 
@@ -340,6 +353,7 @@ export class WatchController {
 
     if (!this.state.compact && this.state.channel === null && this.state.screen === "channel") {
       this.state.channel = this.channel(GENERAL);
+      this.rememberJump({ kind: "channel", name: GENERAL }, channelLabel(GENERAL), GENERAL);
     }
 
     const channel = this.state.channel;
@@ -631,7 +645,7 @@ export class WatchController {
   private filterTasks(name: string): KeyResult | null {
     const current = TASK_FILTERS.indexOf(this.state.taskFilter);
     const length = TASK_FILTERS.length;
-    const step = name === "left" ? -1 : name === "right" ? 1 : 0;
+    const step = name === "left" ? -1 : name === "right" || name === "f" ? 1 : 0;
     const index = step === 0 ? Number(name) - 1 : (current + step + length) % length;
     const filter = TASK_FILTERS[index];
 
@@ -714,10 +728,32 @@ export class WatchController {
         ? last
         : threads.findIndex(({ root }) => root.id === channel.selected);
 
+    const snapshot = this.state.snapshot;
+
+    if (name === "space" && snapshot !== null) {
+      const pending = pendingFeedTargets(snapshot, this.state.cleared, this.now(), channel.name);
+
+      if (pending.size === 0) return "none";
+
+      const next = threads.find(
+        ({ root, task }, at) =>
+          at > index && (pending.has(root.id) || (task !== null && pending.has(task.id))),
+      );
+
+      if (next === undefined) return this.show("pings");
+
+      channel.landing = false;
+      channel.selected = next.root.id;
+
+      return "redraw";
+    }
+
     if (index < 0) return "none";
 
     if (step !== 0) {
       const next = clampIndex(index + step, threads.length);
+
+      channel.landing = false;
       channel.selected = next === last ? null : (threads[next]?.root.id ?? null);
 
       if (next === last) channel.newCount = 0;
@@ -730,8 +766,6 @@ export class WatchController {
     if (thread === undefined) return "none";
 
     if (name === "x" || enter) {
-      const snapshot = this.state.snapshot;
-
       const pending =
         snapshot === null
           ? []
@@ -814,6 +848,7 @@ export class WatchController {
     this.visit("agent");
     const agent: AgentView = { name, messages: [], next: null, loading: false, error: null };
     this.state.agent = agent;
+    this.rememberJump({ kind: "agent", name }, name, null);
     this.reconcileSelection();
 
     void this.readAgent(agent, null).then(() => this.onChange());
@@ -902,6 +937,7 @@ export class WatchController {
 
     this.state.channel = channel;
     this.state.focus = "feed";
+    this.rememberJump({ kind: "channel", name }, channelLabel(name), name);
 
     if (options.refresh !== false) void this.readChannel(channel).then(() => this.onChange());
 
@@ -946,12 +982,22 @@ export class WatchController {
       if (!current()) return;
 
       const ordered = [...threads].sort(
-        (left, right) => left.root.createdAt - right.root.createdAt || left.root.id - right.root.id,
+        (left, right) => left.lastAt - right.lastAt || left.root.id - right.root.id,
       );
 
-      if (channel.selected !== null && channel.threads !== null) {
-        const latest = channel.threads.at(-1)?.root.id ?? 0;
+      const snapshot = this.state.snapshot;
 
+      if (channel.threads === null && snapshot !== null) {
+        const pending = pendingFeedTargets(snapshot, this.state.cleared, this.now(), channel.name);
+
+        const first = ordered.find(
+          ({ root, task }) => pending.has(root.id) || (task !== null && pending.has(task.id)),
+        );
+
+        channel.selected = first?.root.id ?? null;
+        channel.landing = first !== undefined;
+      } else if (channel.selected !== null && channel.threads !== null) {
+        const latest = channel.threads.reduce((largest, { root }) => Math.max(largest, root.id), 0);
         channel.newCount += ordered.filter(({ root }) => root.id > latest).length;
 
         if (!ordered.some(({ root }) => root.id === channel.selected)) {
@@ -1531,6 +1577,16 @@ export class WatchController {
 
       if (!current()) return;
 
+      if (this.state.opening !== null) {
+        const { root, task } = thread;
+
+        this.rememberJump(
+          { kind: "thread", id: root.id, task: task ?? undefined },
+          `#${root.id} ${root.deleted ? "(deleted)" : (task?.brief ?? root.body)}`,
+          root.channel,
+        );
+      }
+
       const selected = this.selectedMessage()?.id;
       this.state.thread = thread;
       this.state.threadError = null;
@@ -1562,6 +1618,48 @@ export class WatchController {
     };
 
     return "redraw";
+  }
+
+  private rememberJump(target: JumpResult["target"], label: string, channel: string | null): void {
+    if (this.state.compact) return;
+
+    const id = target.kind === "thread" ? target.id : target.name;
+    const key = `recent:${target.kind}:${id}`;
+    const entry: JumpResult = { group: "Recent", key, label, target };
+
+    this.recent = [
+      { entry, channel },
+      ...this.recent.filter((item) => item.entry.key !== key),
+    ].slice(0, 5);
+  }
+
+  private recentJumpResults(snapshot: Snapshot): JumpResult[] {
+    const tasks = new Map(this.knownTasks().map((task) => [task.id, task]));
+
+    return this.recent.flatMap(({ entry, channel }): JumpResult[] => {
+      const { target } = entry;
+
+      if (channel !== null && !snapshot.channels.some(({ name }) => name === channel)) return [];
+
+      if (target.kind === "agent" && !snapshot.agents.some(({ name }) => name === target.name))
+        return [];
+
+      if (target.kind !== "thread") return [entry];
+
+      const task = tasks.get(target.id) ?? target.task;
+
+      if (task?.state === "done") return [];
+
+      return task === undefined
+        ? [entry]
+        : [
+            {
+              ...entry,
+              label: `#${task.id} ${task.brief}`,
+              target: { ...target, task },
+            },
+          ];
+    });
   }
 
   private closeJump(): void {
@@ -1639,8 +1737,27 @@ export class WatchController {
 
     if (numeric !== undefined) return this.jumpId(Number(numeric));
 
-    const tasks = word.startsWith("#") || word.startsWith("@") ? [] : this.jumpTasks(word);
     const places = sidebarRows(this.state);
+    const now = this.now();
+
+    if (word === "") {
+      const needs = this.knownTasks()
+        .filter((task) => jumpNeedsYou(task, snapshot, now))
+        .sort((left, right) => right.id - left.id)
+        .slice(0, 5)
+        .map((task) => this.jumpTask(task, "Needs you"));
+
+      return [
+        ...this.recentJumpResults(snapshot),
+        ...needs,
+        ...this.jumpChannels(places, ""),
+        ...this.jumpAgents(places, ""),
+      ];
+    }
+
+    const tasks =
+      word.startsWith("#") || word.startsWith("@") ? [] : this.jumpTasks(word, snapshot, now);
+
     const children = word.startsWith("@") ? [] : this.jumpChannels(places, word.replace(/^#/, ""));
     const agents = word.startsWith("#") ? [] : this.jumpAgents(places, word.replace(/^@/, ""));
 
@@ -1664,9 +1781,9 @@ export class WatchController {
     return [...tasks.values()];
   }
 
-  private jumpTask(task: Task): JumpResult {
+  private jumpTask(task: Task, group: "Tasks" | "Needs you" = "Tasks"): JumpResult {
     return {
-      group: "Tasks",
+      group,
       key: `task:${task.id}`,
       label: `#${task.id} ${task.brief}`,
       target: { kind: "thread", id: task.id, task },
@@ -1689,13 +1806,16 @@ export class WatchController {
     ];
   }
 
-  private jumpTasks(word: string): JumpResult[] {
-    const rank = { open: 0, taken: 1, done: 2 };
+  private jumpTasks(word: string, snapshot: Snapshot, now: number): JumpResult[] {
+    const rank = { open: 1, taken: 2, done: 3 };
+
+    const taskRank = (task: Task): number =>
+      jumpNeedsYou(task, snapshot, now) ? 0 : rank[task.state];
 
     return this.knownTasks()
       .filter(({ brief, id }) => brief.toLowerCase().includes(word) || String(id).includes(word))
       .sort((left, right) => {
-        const order = rank[left.state] - rank[right.state];
+        const order = taskRank(left) - taskRank(right);
 
         if (order !== 0) return order;
 
@@ -1703,7 +1823,7 @@ export class WatchController {
           return (right.settledAt ?? 0) - (left.settledAt ?? 0) || right.id - left.id;
         }
 
-        return left.id - right.id;
+        return right.id - left.id;
       })
       .slice(0, 5)
       .map((task) => this.jumpTask(task));
@@ -1842,6 +1962,7 @@ export class WatchController {
 
     if (this.state.channel !== null && frame.channelScroll !== undefined) {
       this.state.channel.scroll = frame.channelScroll;
+      this.state.channel.landing = false;
     }
 
     this.state.scroll = frame.scroll;

@@ -35,6 +35,7 @@ import {
   canShowWatchEvent,
   needsYou,
   holderSeen,
+  pendingFeedTargets,
   pingLabel,
   pings,
   selectedIndex,
@@ -51,6 +52,7 @@ export interface PaneContent {
   starts?: number[];
   footer?: Line[];
   end?: boolean;
+  landingLine?: number;
 }
 
 function pane(title: string, width: number, context = "", meta = ""): PaneContent {
@@ -255,7 +257,7 @@ function feedItems(
   channel: string,
   snapshot: Snapshot,
 ): FeedItem[] {
-  const entries: FeedItem[] = threads.map((thread) => ({ at: thread.root.createdAt, thread }));
+  const entries: FeedItem[] = threads.map((thread) => ({ at: thread.lastAt, thread }));
   const shown = new Set<number>();
   const role = snapshot.status.me.role;
 
@@ -327,13 +329,7 @@ export function feedContent(
 
   const viewer = snapshot.status.me.name;
 
-  const pending = new Set(
-    pings(snapshot, state.cleared, now).flatMap((ping) =>
-      ping.event !== undefined && ping.channel === channel.name && ping.target !== null
-        ? [ping.target]
-        : [],
-    ),
-  );
+  const pending = pendingFeedTargets(snapshot, state.cleared, now, channel.name);
 
   const newest = items.reduce<number | undefined>(
     (latest, item) => item.thread?.root.id ?? latest,
@@ -366,6 +362,8 @@ export function feedContent(
 
     if (!showedNew && hasPending) {
       if (showDate) separate(content);
+
+      if (channel.landing) content.landingLine = content.lines.length;
 
       content.lines.push(line(span(" "), ...rule("New", room, "ping", true).spans));
       showedNew = true;

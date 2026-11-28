@@ -97,7 +97,7 @@ function toChunks(
           // Inverse cells swap the displayed ink and fill.
           fg: span.dim && !reverse ? muted : style.fg,
           bg: span.dim && reverse ? muted : backdrop.bg,
-          bold: !span.dim && style.bold,
+          bold: !span.dim && (span.bold ?? style.bold),
           dim: span.dim === undefined ? style.dim : span.dim && muted === "default",
           reverse,
           underline: span.underline ?? style.underline,
@@ -184,9 +184,12 @@ export function mount(
       const field = theme.styles[kind === "jump" ? "chip" : "text"];
       const baseBackground = color(tui, field.bg, true);
       const baseForeground = color(tui, field.fg);
-      const bg = field.reverse ? baseForeground : baseBackground;
-      const fg = field.reverse ? baseBackground : baseForeground;
-      const cursor = field.reverse ? fg : color(tui, theme.styles.ping.fg);
+      const jump = kind === "jump";
+      // The frame paints the field, including ANSI inverse on terminal and mono themes.
+      // Swapping default colors in an opaque widget would still emit the terminal's default fill.
+      const bg = jump ? "transparent" : field.reverse ? baseForeground : baseBackground;
+      const fg = !jump && field.reverse ? baseBackground : baseForeground;
+      const cursor = field.reverse ? baseBackground : color(tui, theme.styles.ping.fg);
       const muted = mutedForeground(theme);
 
       const options = {
@@ -199,8 +202,9 @@ export function mount(
         focusedBackgroundColor: bg,
         textColor: fg,
         focusedTextColor: fg,
+        attributes: jump && field.reverse ? tui.TextAttributes.INVERSE : tui.TextAttributes.NONE,
         placeholderColor: muted === "default" ? fg : color(tui, muted),
-        placeholder: safeText(input.placeholder),
+        placeholder: jump ? "" : safeText(input.placeholder),
         selectable: false,
         showCursor: true,
         cursorColor: cursor,
@@ -244,7 +248,7 @@ export function mount(
     widget.left = left;
     widget.width = width;
     widget.height = height;
-    widget.placeholder = safeText(input.placeholder);
+    widget.placeholder = kind === "jump" ? "" : safeText(input.placeholder);
   };
 
   const redraw = (): void => {

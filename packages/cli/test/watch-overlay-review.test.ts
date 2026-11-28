@@ -96,6 +96,7 @@ describe("Watch overlay visual review", () => {
         expect.objectContaining({ text: ` ${title} `, role: "heading" }),
       );
       expect(spans.find((part) => part.text === ` ${title} `)?.dim).toBeUndefined();
+      expect(spans.some((part) => part.dim && part.background === "cursor")).toBe(false);
     },
   );
 
@@ -273,7 +274,7 @@ describe("Watch overlay visual review", () => {
 
       expect(finds("overlay-board")?.bg.toInts()).toEqual(original?.bg.toInts());
       expect(finds("Watch help")?.fg.toInts()).toEqual(original?.fg.toInts());
-      expect(finds("Jump to…")?.bg.toInts()).toEqual(originalSelection?.bg.toInts());
+      expect(finds("Jump to…")?.bg.toInts()).not.toEqual(originalSelection?.bg.toInts());
 
       await controller.key("escape");
       await controller.key("k", true);
@@ -289,6 +290,7 @@ describe("Watch overlay visual review", () => {
       expect(widget.showCursor).toBe(true);
       expect(widget.cursorStyle.style).toBe("line");
       expect(setup.captureSpans().cursor).toEqual([input.left + 1, input.top + 1]);
+      expect(setup.captureCharFrame()).toContain("#channel  @agent  #id  or words");
 
       const row = setup.captureSpans().lines[input.top];
 
@@ -304,6 +306,8 @@ describe("Watch overlay visual review", () => {
 
         if (size > 0) {
           expect(part.bg.toInts().slice(0, 3)).toEqual(jumpBackground);
+          const reverse = theme === "terminal" ? tui.TextAttributes.INVERSE : 0;
+          expect(part.attributes & tui.TextAttributes.INVERSE).toBe(reverse);
           field += size;
         }
 
@@ -311,6 +315,18 @@ describe("Watch overlay visual review", () => {
       }
 
       expect(field).toBe(input.width);
+
+      await setup.mockInput.typeText("gen");
+      await setup.renderOnce();
+
+      const typed = setup
+        .captureSpans()
+        .lines[input.top]?.spans.find(({ text }) => text.includes("gen"));
+
+      expect(typed?.bg.toInts().slice(0, 3)).toEqual(jumpBackground);
+      expect((typed?.attributes ?? 0) & tui.TextAttributes.INVERSE).toBe(
+        theme === "terminal" ? tui.TextAttributes.INVERSE : 0,
+      );
 
       await controller.key("escape");
       controller.state.action = {

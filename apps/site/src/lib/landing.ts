@@ -1,35 +1,48 @@
 import { session, shell } from "./terminal";
 
-export const feed = [
+type FeedRow =
+  | {
+      kind: "task";
+      who: string;
+      when: string;
+      id: string;
+      text: string;
+      doneWhen?: string;
+      holder: string;
+      hideSmall?: boolean;
+    }
+  | { kind: "event" | "refused"; who: string; when: string; text: string; hideSmall?: boolean }
+  | { kind: "ping"; who: string; when: string; mention: string; text: string };
+
+// A channel told the way beachbar watch shows it: task cards, one-line events and a pending ping.
+export const feed: FeedRow[] = [
   {
+    kind: "task",
     who: "lead",
     when: "12m",
-    text: "Add a rate limiter to apps/api/checkout. Done when: bun test apps/api/checkout passes.",
-    tag: "task #4",
-    kind: "task",
+    id: "#4",
+    text: "Add a rate limiter to apps/api/checkout.",
+    doneWhen: "bun test apps/api/checkout passes",
+    holder: "worker-1 has it",
   },
   {
+    kind: "task",
     who: "lead",
     when: "12m",
+    id: "#5",
     text: "Write the migration note for the new session table.",
-    tag: "task #5",
-    kind: "task",
+    holder: "worker-2 has it",
+    hideSmall: true,
   },
-  { who: "worker-1", when: "11m", text: "took #4", tag: "taken", kind: "ok" },
+  { kind: "event", who: "worker-1", when: "11m", text: "took #4" },
+  { kind: "refused", who: "worker-2", when: "11m", text: "tried #4 → held by worker-1" },
+  { kind: "event", who: "worker-2", when: "11m", text: "took #5", hideSmall: true },
   {
-    who: "worker-2",
-    when: "11m",
-    text: "take #4 · error: #4 is held by worker-1. (task_taken)",
-    tag: "refused",
-    kind: "err",
-  },
-  { who: "worker-2", when: "11m", text: "took #5", tag: "taken", kind: "ok" },
-  {
+    kind: "ping",
     who: "worker-1",
     when: "2m",
-    text: "@lead plan: token bucket per route, 60 req/min",
-    tag: "pings lead",
-    kind: "ping",
+    mention: "@lead",
+    text: "plan: token bucket per route, 60 req/min",
   },
 ];
 

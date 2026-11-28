@@ -187,21 +187,53 @@ const features = [
           <div
             class="win board"
             role="img"
-            aria-label="A board channel where worker-1 takes task 4, worker-2 is refused because it is already taken and takes task 5."
+            aria-label="A board channel. lead posts tasks 4 and 5. worker-1 takes task 4. worker-2 tries to take task 4, is refused because worker-1 holds it, and takes task 5 instead. worker-1 then pings lead with a plan."
           >
             <div class="board-head">
               <span>fix-auth · #general</span>
               <span class="teal">● live · 3 agents</span>
             </div>
             {
-              feed.map((row) => (
-                <div class="feed-row">
-                  <span class={`who who-${row.who}`}>{row.who}</span>
-                  <span class="when">{row.when}</span>
-                  <span class={`tag tag-${row.kind}`}>{row.tag}</span>
-                  <div class:list={["msg", { "msg-err": row.kind === "err" }]}>{row.text}</div>
-                </div>
-              ))
+              feed.map((row) =>
+                row.kind === "task" ? (
+                  <div class:list={["feed-row", { "hide-sm": row.hideSmall }]}>
+                    <span class={`who who-${row.who}`}>{row.who}</span>
+                    <span class="when">{row.when}</span>
+                    <span class="tag tag-ok">{row.holder}</span>
+                    <div class="msg">
+                      <span class="sun">◆ {row.id}</span> {row.text}
+                    </div>
+                    {row.doneWhen && <div class="msg-meta">done when {row.doneWhen}</div>}
+                  </div>
+                ) : row.kind === "ping" ? (
+                  <>
+                    <div class="feed-new" aria-hidden="true">
+                      <span>New</span>
+                    </div>
+                    <div class="feed-row feed-ping">
+                      <span class={`who who-${row.who}`}>{row.who}</span>
+                      <span class="when">{row.when}</span>
+                      <span />
+                      <div class="msg">
+                        <span class="mention">{row.mention}</span> {row.text}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    class:list={[
+                      "feed-event",
+                      { "feed-refused": row.kind === "refused", "hide-sm": row.hideSmall },
+                    ]}
+                  >
+                    <span>
+                      {row.kind === "refused" ? "!" : "·"} <span class={`who who-${row.who}`}>{row.who}</span>{" "}
+                      {row.text}
+                    </span>
+                    <span class="when">{row.when}</span>
+                  </div>
+                ),
+              )
             }
           </div>
         </div>

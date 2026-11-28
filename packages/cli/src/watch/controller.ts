@@ -58,7 +58,7 @@ import {
 } from "./model";
 import type { ProgramState } from "./program-status";
 import { type SelectableRow, stackedGroups } from "./stacked";
-import { type Frame, type ThemePicker, render } from "./view";
+import { type Frame, type ThemePicker, render } from "./ui/presentation";
 
 /** The reads the watch needs. `BoardClient` has them all. */
 export interface WatchSource {
@@ -104,6 +104,13 @@ export interface ControllerOptions {
   now?: () => number;
   /** How long live events gather before the board is read again. */
   debounceMs?: number;
+}
+
+export interface WatchViewport {
+  scroll?: number;
+  channelScroll?: number;
+  helpScroll?: number;
+  selection?: { key: string; index: number; line: number } | null;
 }
 
 function message(cause: unknown): string {
@@ -204,6 +211,8 @@ export class WatchController {
   /** Called after a load the controller started itself, such as one after live events. */
   onChange: () => void = () => {};
 
+  readonly now: () => number;
+
   private readonly trail: Location[] = [];
 
   private threadRequest = 0;
@@ -221,8 +230,6 @@ export class WatchController {
   private recent: RecentJump[] = [];
 
   private readonly writer: WatchWriter | undefined;
-
-  private readonly now: () => number;
 
   private readonly debounceMs: number;
 
@@ -630,7 +637,7 @@ export class WatchController {
     return "redraw";
   }
 
-  private activeFocus(): WatchState["focus"] {
+  activeFocus(): WatchState["focus"] {
     const { focus, screen, threadFrom } = this.state;
 
     if (screen === "sidebar" || (this.width >= 100 && focus === "sidebar")) return "sidebar";
@@ -1938,40 +1945,50 @@ export class WatchController {
     }
   }
 
-  frame(width: number, height: number, picker?: ThemePicker): Frame {
-    this.width = width;
+  resize(width: number): void {
+    this.width = Math.max(1, width);
 
     if (width >= 100 && this.state.screen === "sidebar") {
       this.back();
       this.state.focus = "sidebar";
     }
+  }
 
-    const frame = render(this.state, this.now(), width, height, picker);
-
-    if (picker !== undefined) return frame;
-
+  /** Records layout offsets without depending on the renderer used to measure a pane. */
+  syncViewport({ scroll, channelScroll, helpScroll, selection }: WatchViewport): void {
     if (this.state.helpScroll !== null) {
-      this.state.helpScroll = frame.scroll;
+      if (helpScroll !== undefined) this.state.helpScroll = helpScroll;
 
-      return frame;
+      return;
     }
 
-    if (this.state.action !== null || this.state.jump !== null || this.state.assign !== null) {
-      return frame;
-    }
+    if (this.state.action !== null || this.state.jump !== null || this.state.assign !== null)
+      return;
 
-    if (this.state.channel !== null && frame.channelScroll !== undefined) {
-      this.state.channel.scroll = frame.channelScroll;
+    if (this.state.channel !== null && channelScroll !== undefined) {
+      this.state.channel.scroll = channelScroll;
       this.state.channel.landing = false;
     }
 
-    this.state.scroll = frame.scroll;
+    if (scroll !== undefined) this.state.scroll = scroll;
 
-    const { selection } = frame;
-
-    if (selection !== null && this.activeFocus() === "feed" && this.mainScreen() !== "channel") {
+    if (selection != null && this.activeFocus() === "feed" && this.mainScreen() !== "channel") {
       this.state.anchor = { key: selection.key, line: selection.line };
       this.select(selection.key, selection.index);
+    }
+  }
+
+  frame(width: number, height: number, picker?: ThemePicker): Frame {
+    this.resize(width);
+    const frame = render(this.state, this.now(), width, height, picker);
+
+    if (picker === undefined) {
+      this.syncViewport({
+        scroll: frame.scroll,
+        channelScroll: frame.channelScroll,
+        helpScroll: frame.scroll,
+        selection: frame.selection,
+      });
     }
 
     return frame;

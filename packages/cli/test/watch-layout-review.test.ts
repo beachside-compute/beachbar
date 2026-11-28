@@ -4,7 +4,7 @@ import type { Task } from "@beachside-internal/beachbar-protocol";
 
 import { cells } from "../src/watch/cells";
 import { type WatchState, initialState } from "../src/watch/model";
-import { frameText, render } from "../src/watch/view";
+import { frameText, render } from "../src/watch/ui/presentation";
 
 const NOW = Date.UTC(2026, 10, 27, 20, 32);
 

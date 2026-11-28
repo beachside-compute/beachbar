@@ -25,7 +25,7 @@ import { watchOnce } from "../src/watch/run";
 import { programStatus, sequence } from "../src/watch/program-status";
 import { BUILT_IN_THEMES, loadTheme } from "../src/watch/theme";
 import { agentProfile, agentRows, pingCount, rows, taskRows } from "../src/watch/model";
-import { frameText, wrap } from "../src/watch/view";
+import { frameText, wrap } from "../src/watch/ui/presentation";
 
 const NOW = 1_800_000_000_000;
 
@@ -1566,8 +1566,8 @@ describe("on OpenTUI", () => {
       },
     );
 
-    const input = () => setup.renderer.root.getRenderable("watch-composer");
-    const jump = () => setup.renderer.root.getRenderable("watch-jump");
+    const input = () => setup.renderer.root.findDescendantById("watch-thread-composer-editor");
+    const jump = () => setup.renderer.root.findDescendantById("watch-jump");
 
     // A lone Esc can reach the app after the parser's escape-sequence timeout.
     const until = async (predicate: () => boolean): Promise<void> => {
@@ -1592,7 +1592,7 @@ describe("on OpenTUI", () => {
     expect(editor).not.toBeInstanceOf(tui.InputRenderable);
     expect(setup.captureCharFrame()).toContain("Reply as syn");
 
-    const narrowLeft = editor.left;
+    const narrowLeft = editor.x;
 
     await setup.mockInput.typeText("first line");
     setup.mockInput.pressEnter({ shift: true });
@@ -1604,7 +1604,7 @@ describe("on OpenTUI", () => {
     expect(replies).toEqual([]);
 
     setup.resize(160, 30);
-    await until(() => editor.left !== narrowLeft);
+    await until(() => editor.x !== narrowLeft);
     expect(input()).toBe(editor);
     expect(editor.plainText).toBe(draft);
 

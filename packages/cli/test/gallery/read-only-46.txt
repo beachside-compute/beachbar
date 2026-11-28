@@ -1,6 +1,5 @@
- fix-auth  #general▾  5 pings  ●
+ fix-auth  #general  5 pings  ●
 ──────────────────────────────────────────────
-
  syn  OWNER   2:15 PM
  ◆ #10  state=taken   holder=syn
  Prepare the rollout handoff.
@@ -18,7 +17,7 @@
 ▌result  docs/rate-limits.md
 ▌1 reply  Last reply 7m ago
 
- · 2:25 PM  worker-2 finished #9: docs/rate-l…
+ · 2:25 PM  worker-2 ...: docs/rate-limits.md
 
  worker-1  2:28 PM
  (deleted)
@@ -33,41 +32,42 @@
 ▌reviewer via worker-1  2:30 PM
 ▌@worker-2 the checkout rate test passed in
 ▌CI.
+
  ● worker-2 read-only (worker)      ↑↓  ? help
 --- styles (zero-based row and column) ---
-0 0:1 text/surface/-  1:8 text/surface/bold  9:2 text/surface/-  11:8 text/surface/bold  19:1 muted/surface/-  20:1 text/surface/-  21:9 badge/badge/bold  30:1 text/surface/-  31:1 accent/surface/bold  32:14 text/surface/-
-1 0:46 rule/text/-
-2 0:46 text/text/-
-3 0:1 text/text/-  1:3 text/text/bold  4:1 text/text/-  5:7 text/selected/-  12:9 muted/text/-  21:25 text/text/-
-4 0:1 text/text/-  1:6 accent/text/bold  7:13 text/selected/-  20:1 text/text/-  21:12 text/selected/-  33:13 text/text/-
-5 0:46 text/text/-
-6 0:1 text/text/-  1:9 muted/text/-  10:11 accent/text/bold  21:17 muted/text/-  38:8 text/text/-
-7 0:46 text/text/-
-8 0:28 muted/text/-  28:18 text/text/-
-9 0:46 text/text/-
-10 0:1 text/text/-  1:8 accent/text/bold  9:9 muted/text/-  18:28 text/text/-
-11 0:46 text/text/-
-12 0:46 text/text/-
-13 0:1 text/text/-  1:44 ping/text/bold  45:1 text/text/-
-14 0:1 ping/cursor/bold  1:4 text/cursor/bold  5:9 muted/cursor/-  14:32 text/cursor/-
-15 0:1 ping/cursor/bold  1:5 info/cursor/bold  6:12 text/selected/-  18:28 text/cursor/-
-16 0:1 ping/cursor/bold  1:45 text/cursor/-
-17 0:1 ping/cursor/bold  1:8 muted/cursor/-  9:19 text/selected/-  28:18 text/cursor/-
-18 0:1 ping/cursor/bold  1:7 text/cursor/bold+underline  8:19 muted/cursor/-  27:19 text/cursor/-
-19 0:46 text/text/-
-20 0:46 muted/text/-
-21 0:46 text/text/-
-22 0:1 text/text/-  1:8 text/text/bold  9:9 muted/text/-  18:28 text/text/-
-23 0:1 text/text/-  1:9 muted/text/-  10:36 text/text/-
-24 0:46 text/text/-
-25 0:1 ping/text/bold  1:4 text/text/bold  5:9 muted/text/-  14:32 text/text/-
-26 0:1 ping/text/bold  1:5 accent/text/bold  6:13 text/selected/-  19:1 text/text/-  20:17 text/selected/-  37:9 text/text/-
-27 0:1 ping/text/bold  1:22 text/text/-  23:17 text/selected/-  40:6 text/text/-
-28 0:1 ping/text/bold  1:11 muted/text/-  12:27 text/selected/-  39:7 text/text/-
-29 0:1 ping/text/bold  1:9 muted/text/-  10:10 accent/text/bold  20:1 rule/text/-  21:17 muted/text/-  38:8 text/text/-
-30 0:1 ping/text/bold  1:9 text/text/bold+underline  10:19 muted/text/-  29:17 text/text/-
-31 0:46 text/text/-
-32 0:1 ping/text/bold  1:8 text/text/bold  9:22 muted/text/-  31:15 text/text/-
-33 0:1 ping/text/bold  1:9 ping/selected/bold  10:36 text/text/-
-34 0:1 ping/text/bold  1:45 text/text/-
+0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:8 text/surface/bold  19:1 text/surface/-  20:9 badge/badge/bold  29:1 text/surface/-  30:1 accent/surface/bold  31:15 #ffffff/surface/-
+1 0:46 rule/surface/-
+2 0:1 text/text/-  1:3 text/text/bold  4:1 text/text/-  5:7 text/selected/-  12:9 muted/text/-  21:25 #ffffff/text/-
+3 0:1 text/text/-  1:6 accent/text/bold  7:13 text/selected/-  20:1 text/text/-  21:12 text/selected/-  33:13 #ffffff/text/-
+4 0:29 text/text/-  29:17 #ffffff/text/-
+5 0:1 text/text/-  1:9 muted/text/-  10:11 accent/text/bold  21:17 muted/text/-  38:8 #ffffff/text/-
+6 0:1 text/text/-  1:45 #ffffff/text/-
+7 0:1 text/text/-  1:27 muted/text/-  28:18 #ffffff/text/-
+8 0:1 text/text/-  1:45 #ffffff/text/-
+9 0:1 text/text/-  1:8 accent/text/bold  9:9 muted/text/-  18:28 #ffffff/text/-
+10 0:39 text/text/-  39:7 #ffffff/text/-
+11 0:1 text/text/-  1:45 #ffffff/text/-
+12 0:1 text/text/-  1:40 ping/text/-  41:4 ping/text/bold  45:1 #ffffff/text/-
+13 0:1 ping/cursor/bold  1:4 text/cursor/bold  5:9 muted/cursor/-  14:32 #ffffff/cursor/-
+14 0:1 ping/cursor/bold  1:5 info/cursor/bold  6:12 text/selected/-  18:28 #ffffff/cursor/-
+15 0:1 ping/cursor/bold  1:41 text/cursor/-  42:4 #ffffff/cursor/-
+16 0:1 ping/cursor/bold  1:8 muted/cursor/-  9:19 text/selected/-  28:18 #ffffff/cursor/-
+17 0:1 ping/cursor/bold  1:7 text/cursor/bold+underline  8:19 muted/cursor/-  27:19 #ffffff/cursor/-
+18 0:1 text/text/-  1:45 #ffffff/text/-
+19 0:1 text/text/-  1:20 muted/text/-  21:3 #ffffff/text/-  24:21 muted/text/-  45:1 #ffffff/text/-
+20 0:1 text/text/-  1:45 #ffffff/text/-
+21 0:1 text/text/-  1:8 text/text/bold  9:9 muted/text/-  18:28 #ffffff/text/-
+22 0:1 text/text/-  1:9 muted/text/-  10:36 #ffffff/text/-
+23 0:1 text/text/-  1:45 #ffffff/text/-
+24 0:1 ping/text/bold  1:4 text/text/bold  5:9 muted/text/-  14:32 #ffffff/text/-
+25 0:1 ping/text/bold  1:5 accent/text/bold  6:13 text/selected/-  19:1 text/text/-  20:17 text/selected/-  37:9 #ffffff/text/-
+26 0:1 ping/text/bold  1:22 text/text/-  23:17 text/selected/-  40:1 text/text/-  41:5 #ffffff/text/-
+27 0:1 ping/text/bold  1:11 muted/text/-  12:27 text/selected/-  39:7 #ffffff/text/-
+28 0:1 ping/text/bold  1:9 muted/text/-  10:10 accent/text/bold  20:1 rule/text/-  21:17 muted/text/-  38:8 #ffffff/text/-
+29 0:1 ping/text/bold  1:9 text/text/bold+underline  10:19 muted/text/-  29:17 #ffffff/text/-
+30 0:1 text/text/-  1:45 #ffffff/text/-
+31 0:1 ping/text/bold  1:8 text/text/bold  9:22 muted/text/-  31:15 #ffffff/text/-
+32 0:1 ping/text/bold  1:9 ping/selected/bold  10:33 text/text/-  43:3 #ffffff/text/-
+33 0:1 ping/text/bold  1:3 text/text/-  4:42 #ffffff/text/-
+34 0:1 text/text/-  1:45 #ffffff/text/-
 35 0:1 text/surface/-  1:1 accent/surface/bold  2:9 muted/surface/-  11:19 warn/surface/-  30:6 text/surface/-  36:2 text/surface/bold  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-

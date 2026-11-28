@@ -718,7 +718,12 @@ export function pingContent(
   }
 
   if (narrow) {
-    content.footer = bodyLines("@ mention » DM ↩ reply # task ~ stale ! guard", "", width, "muted");
+    content.footer = bodyLines(
+      "@ mention » DM ↩ reply # task ~ stale ! guard",
+      "",
+      room,
+      "muted",
+    ).map((row) => ({ ...row, spans: [span(" "), ...row.spans] }));
   }
 
   return content;

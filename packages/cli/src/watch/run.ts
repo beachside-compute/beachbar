@@ -9,7 +9,7 @@ import { type WatchPlace, listenForNavigation } from "./control";
 import { WatchController, type WatchSource } from "./controller";
 import { programStatus } from "./program-status";
 import type { Theme } from "./theme";
-import { frameText } from "./view";
+import { frameText, render } from "./view";
 
 const REFRESH_MS = 30_000;
 
@@ -98,7 +98,7 @@ export async function watchOnce(
 
   controller.connection("live");
 
-  const lines = frameText(controller.frame(width, height)).split("\n");
+  const lines = frameText(render(controller.state, controller.now(), width, height)).split("\n");
   const footer = lines.pop() ?? "";
 
   while (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();

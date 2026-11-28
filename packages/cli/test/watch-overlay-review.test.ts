@@ -7,7 +7,8 @@ import { cells } from "../src/watch/cells";
 import { WatchController } from "../src/watch/controller";
 import { type WatchState, initialState } from "../src/watch/model";
 import { loadTheme } from "../src/watch/theme";
-import { frameText, render } from "../src/watch/view";
+import { WatchOverlay } from "../src/watch/ui/overlay";
+import { frameText, render } from "../src/watch/ui/presentation";
 
 const NOW = Date.UTC(2026, 10, 27, 20, 32);
 
@@ -165,6 +166,36 @@ describe("Watch overlay visual review", () => {
     expect(help).toContain("Reopen / reassign / delete");
   });
 
+  test("scrolls narrow Help with native rows and keeps its footer fixed", async () => {
+    const tui = await import("@opentui/core");
+    const { createTestRenderer } = await import("@opentui/core/testing");
+    await using setup = await createTestRenderer({ width: 46, height: 12 });
+    const overlay = new WatchOverlay(tui, setup.renderer, () => {});
+    setup.renderer.root.add(overlay.root);
+    const state = watch();
+    const theme = loadTheme("ocean", {});
+    const scroll = overlay.root.findDescendantById("watch-overlay-results");
+
+    if (!(scroll instanceof tui.ScrollBoxRenderable))
+      throw new Error("Help scroller did not mount");
+
+    state.helpScroll = 0;
+    overlay.update(state, theme, undefined, NOW, 46, 12);
+    await setup.renderOnce();
+    const first = overlay.root.findDescendantById("watch-overlay-row:help:0");
+    expect(first).toBeInstanceOf(tui.BoxRenderable);
+    expect(scroll.scrollTop).toBe(0);
+
+    state.helpScroll = 100;
+    overlay.update(state, theme, undefined, NOW, 46, 12);
+    await setup.renderOnce();
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+    expect(scroll.scrollTop).toBe(overlay.helpScroll ?? -1);
+    expect(overlay.root.findDescendantById("watch-overlay-row:help:0")).toBe(first);
+    expect(setup.captureCharFrame()).toContain("Guard event");
+    expect(setup.captureCharFrame()).toContain("esc close · ↑↓ scroll");
+  });
+
   test.each(["ocean", "terminal"])(
     "renders %s overlays and can switch themes without losing a draft",
     async (theme) => {
@@ -274,18 +305,25 @@ describe("Watch overlay visual review", () => {
 
       expect(finds("overlay-board")?.bg.toInts()).toEqual(original?.bg.toInts());
       expect(finds("Watch help")?.fg.toInts()).toEqual(original?.fg.toInts());
-      expect(finds("Jump to…")?.bg.toInts()).not.toEqual(originalSelection?.bg.toInts());
+      const dimmedSelection = finds("Jump to…");
+
+      if (theme === "ocean") {
+        expect(dimmedSelection?.bg.toInts()).not.toEqual(originalSelection?.bg.toInts());
+      } else {
+        expect(dimmedSelection?.fg.slot).toBe(8);
+        expect(dimmedSelection?.bg.intent).toBe("default");
+      }
 
       await controller.key("escape");
       await controller.key("k", true);
       app.redraw();
       await setup.renderOnce();
 
-      const input = controller.frame(160, 30).input;
-      const widget = setup.renderer.root.getRenderable("watch-jump");
+      const widget = setup.renderer.root.findDescendantById("watch-jump");
 
-      if (input === undefined || !(widget instanceof tui.InputRenderable))
-        throw new Error("Jump input did not mount");
+      if (!(widget instanceof tui.InputRenderable)) throw new Error("Jump input did not mount");
+
+      const input = { left: widget.x, top: widget.y, width: widget.width };
 
       expect(widget.showCursor).toBe(true);
       expect(widget.cursorStyle.style).toBe("line");
@@ -336,7 +374,7 @@ describe("Watch overlay visual review", () => {
       app.redraw();
       await setup.renderOnce();
 
-      const composer = setup.renderer.root.getRenderable("watch-composer");
+      const composer = setup.renderer.root.findDescendantById("watch-main-composer-editor");
 
       if (!(composer instanceof tui.TextareaRenderable))
         throw new Error("Composer did not mount after closing Jump");
@@ -351,7 +389,7 @@ describe("Watch overlay visual review", () => {
       await setup.renderOnce();
 
       expect(setup.captureCharFrame()).toContain("Watch theme");
-      expect(setup.renderer.root.getRenderable("watch-composer")).toBeUndefined();
+      expect(setup.renderer.root.findDescendantById("watch-main-composer-editor")).toBeUndefined();
 
       setup.mockInput.pressArrow("down");
 
@@ -360,7 +398,7 @@ describe("Watch overlay visual review", () => {
       setup.mockInput.pressEnter();
       await setup.renderOnce();
 
-      const resumed = setup.renderer.root.getRenderable("watch-composer");
+      const resumed = setup.renderer.root.findDescendantById("watch-main-composer-editor");
       const changedBackground = theme === "ocean" ? [20, 32, 43] : [30, 15, 36];
 
       if (!(resumed instanceof tui.TextareaRenderable)) throw new Error("Composer did not resume");
@@ -376,7 +414,7 @@ describe("Watch overlay visual review", () => {
       setup.mockInput.pressKey("t", { ctrl: true });
       await setup.renderOnce();
 
-      const restored = setup.renderer.root.getRenderable("watch-composer");
+      const restored = setup.renderer.root.findDescendantById("watch-main-composer-editor");
 
       if (!(restored instanceof tui.TextareaRenderable))
         throw new Error("Cancel did not resume the composer");
@@ -392,7 +430,7 @@ describe("Watch overlay visual review", () => {
       setup.mockInput.pressEnter();
       await setup.renderOnce();
 
-      const originalComposer = setup.renderer.root.getRenderable("watch-composer");
+      const originalComposer = setup.renderer.root.findDescendantById("watch-main-composer-editor");
 
       if (!(originalComposer instanceof tui.TextareaRenderable))
         throw new Error("Switching back did not resume the composer");

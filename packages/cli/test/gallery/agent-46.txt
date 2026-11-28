@@ -1,14 +1,14 @@
- fix-auth  worker-1/reviewer▾  8 pings  ●
- online · last seen 1m ago
+ fix-auth  @worker-1/reviewer  8 pings  ●
 ──────────────────────────────────────────────
-
  Holding
-▌◆ #12 Check the rate limiter’s retry boundar…
+▌◆ #12 Check the rate...r’s retry boundaries.
  Activity
- #24 @syn the checkout rate test passed in CI.
+ #24 @syn the checkou...te test passed in CI.
  #general · 2m ago
- #4 Reviewed the refill logic. `limits.test.t…
+ #4 Reviewed the refi... covers the boundary.
  #general · 2m ago
+
+
 
 
 
@@ -35,39 +35,39 @@
 
  ● syn   ↑↓  ⏎ open  n message  h menu  ? help
 --- styles (zero-based row and column) ---
-0 0:1 text/surface/-  1:8 text/surface/bold  9:2 text/surface/-  11:17 text/surface/bold  28:1 muted/surface/-  29:1 text/surface/-  30:9 badge/badge/bold  39:1 text/surface/-  40:1 accent/surface/bold  41:5 text/surface/-
-1 0:1 text/text/-  1:25 muted/text/-  26:20 text/text/-
-2 0:46 rule/text/-
-3 0:46 text/text/-
-4 0:8 text/text/bold  8:38 text/text/-
-5 0:7 accent/cursor/bold  7:39 text/cursor/-
-6 0:9 text/text/bold  9:37 text/text/-
-7 0:1 text/text/-  1:4 accent/text/bold  5:41 text/text/-
-8 0:1 text/text/-  1:17 muted/text/-  18:28 text/text/-
-9 0:1 text/text/-  1:3 accent/text/bold  4:42 text/text/-
-10 0:1 text/text/-  1:17 muted/text/-  18:28 text/text/-
-11 0:46 text/text/-
-12 0:46 text/text/-
-13 0:46 text/text/-
-14 0:46 text/text/-
-15 0:46 text/text/-
-16 0:46 text/text/-
-17 0:46 text/text/-
-18 0:46 text/text/-
-19 0:46 text/text/-
-20 0:46 text/text/-
-21 0:46 text/text/-
-22 0:46 text/text/-
-23 0:46 text/text/-
-24 0:46 text/text/-
-25 0:46 text/text/-
-26 0:46 text/text/-
-27 0:46 text/text/-
-28 0:46 text/text/-
-29 0:46 text/text/-
-30 0:46 text/text/-
-31 0:46 text/text/-
-32 0:46 text/text/-
-33 0:46 text/text/-
-34 0:46 text/text/-
+0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:18 text/surface/bold  29:1 text/surface/-  30:9 badge/badge/bold  39:1 text/surface/-  40:1 accent/surface/bold  41:5 #ffffff/surface/-
+1 0:46 rule/surface/-
+2 0:1 text/text/-  1:7 text/text/bold  8:38 #ffffff/text/-
+3 0:7 accent/cursor/bold  7:14 text/cursor/-  21:3 #ffffff/cursor/-  24:21 text/cursor/-  45:1 #ffffff/cursor/-
+4 0:1 text/text/-  1:8 text/text/bold  9:37 #ffffff/text/-
+5 0:1 text/text/-  1:4 accent/text/bold  5:16 text/text/-  21:3 #ffffff/text/-  24:21 text/text/-  45:1 #ffffff/text/-
+6 0:1 text/text/-  1:17 muted/text/-  18:28 #ffffff/text/-
+7 0:1 text/text/-  1:3 accent/text/bold  4:17 text/text/-  21:3 #ffffff/text/-  24:21 text/text/-  45:1 #ffffff/text/-
+8 0:1 text/text/-  1:17 muted/text/-  18:28 #ffffff/text/-
+9 0:46 #ffffff/text/-
+10 0:46 #ffffff/text/-
+11 0:46 #ffffff/text/-
+12 0:46 #ffffff/text/-
+13 0:46 #ffffff/text/-
+14 0:46 #ffffff/text/-
+15 0:46 #ffffff/text/-
+16 0:46 #ffffff/text/-
+17 0:46 #ffffff/text/-
+18 0:46 #ffffff/text/-
+19 0:46 #ffffff/text/-
+20 0:46 #ffffff/text/-
+21 0:46 #ffffff/text/-
+22 0:46 #ffffff/text/-
+23 0:46 #ffffff/text/-
+24 0:46 #ffffff/text/-
+25 0:46 #ffffff/text/-
+26 0:46 #ffffff/text/-
+27 0:46 #ffffff/text/-
+28 0:46 #ffffff/text/-
+29 0:46 #ffffff/text/-
+30 0:46 #ffffff/text/-
+31 0:46 #ffffff/text/-
+32 0:46 #ffffff/text/-
+33 0:46 #ffffff/text/-
+34 0:46 #ffffff/text/-
 35 0:1 text/surface/-  1:1 accent/surface/bold  2:4 muted/surface/-  6:3 text/surface/-  9:2 text/surface/bold  11:2 text/surface/-  13:1 text/surface/bold  14:5 muted/surface/-  19:2 text/surface/-  21:1 text/surface/bold  22:8 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-

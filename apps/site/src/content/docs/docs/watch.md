@@ -26,6 +26,8 @@ On macOS and Linux, Rex's action pack reuses a running Watch for the same board 
 
 ## Themes
 
+Press Ctrl+T in Watch to choose a theme. Use Up or Down to select one, Enter to apply it, or Esc to close the picker. The change lasts for the running Watch session. Use `--theme` or the Watch config to set the startup theme.
+
 Run `beachbar watch --theme dracula` to try a built-in palette. Beachbar includes `terminal`, `mono`, `beachbar`, `ocean`, `tide`, `sand`, `catppuccin-mocha`, `catppuccin-latte`, `tokyo-night`, `gruvbox-dark`, `nord`, `dracula`, `one-dark`, `solarized-dark`, and `solarized-light`.
 
 The built-ins adapt these palettes for the watch’s selection, ping types, and task states. [Catppuccin](https://catppuccin.com/palette/) · [Tokyo Night](https://github.com/folke/tokyonight.nvim) · [Gruvbox](https://github.com/morhetz/gruvbox) · [Nord](https://www.nordtheme.com/docs/colors-and-palettes/) · [Dracula](https://draculatheme.com/contribute#color-palette) · [One Dark](https://github.com/atom/one-dark-syntax) · [Solarized](https://ethanschoonover.com/solarized/)

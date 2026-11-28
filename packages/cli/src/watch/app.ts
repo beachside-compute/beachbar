@@ -3,8 +3,8 @@ import type { CliRenderer, RGBA, TextareaRenderable, TextChunk } from "@opentui/
 import { cells, clip, safeText } from "./cells";
 import type { KeyResult, WatchController } from "./controller";
 import type { StatusReporter } from "./program-status";
-import type { ColorSpec, Style, Theme } from "./theme";
-import type { Frame, Line } from "./view";
+import { BUILT_IN_THEMES, loadTheme, type ColorSpec, type Style, type Theme } from "./theme";
+import type { Frame, Line, ThemePicker } from "./view";
 
 /** OpenTUI, loaded only when `beachbar watch` runs. */
 export type OpenTui = typeof import("@opentui/core");
@@ -125,10 +125,17 @@ export function mount(
   tui: OpenTui,
   renderer: CliRenderer,
   controller: WatchController,
-  theme: Theme,
+  startupTheme: Theme,
   status: StatusReporter | null,
   onQuit: () => void,
 ): Mounted {
+  let theme = startupTheme;
+  let picker: ThemePicker | undefined;
+
+  const names = BUILT_IN_THEMES.includes(startupTheme.name)
+    ? BUILT_IN_THEMES
+    : [...BUILT_IN_THEMES, startupTheme.name];
+
   if (theme.styles.text.bg !== "default") {
     renderer.setBackgroundColor(color(tui, theme.styles.text.bg, true));
   }
@@ -245,7 +252,10 @@ export function mount(
 
     const width = Math.max(1, renderer.terminalWidth);
     const height = Math.max(1, renderer.terminalHeight);
-    const frame = controller.frame(width, height);
+
+    if (controller.signedOut) picker = undefined;
+
+    const frame = controller.frame(width, height, picker);
 
     const measure = (value: string): number =>
       tui.measureEditText(value, { widthMethod: renderer.widthMethod });
@@ -258,6 +268,33 @@ export function mount(
     status?.(tab.state, tab.message, tab.board, tab.title);
   };
 
+  const themeKey = (name: string, toggle: boolean): void => {
+    if (picker === undefined) {
+      if (editor !== null) controller.updateInput(editor.widget.plainText);
+
+      picker = { names, active: theme.name, index: names.indexOf(theme.name) };
+    } else if (toggle || name === "escape") {
+      picker = undefined;
+    } else if (name === "return") {
+      const choice = names[picker.index];
+
+      if (choice !== undefined && choice !== theme.name) {
+        theme = choice === startupTheme.name ? startupTheme : loadTheme(choice, {});
+        renderer.setBackgroundColor(color(tui, theme.styles.text.bg, true));
+      }
+
+      picker = undefined;
+    } else if (name === "up" || name === "k") {
+      picker.index = Math.max(0, picker.index - 1);
+    } else if (name === "down" || name === "j") {
+      picker.index = Math.min(names.length - 1, picker.index + 1);
+    } else {
+      return;
+    }
+
+    redraw();
+  };
+
   renderer.keyInput.on("keypress", (key) => {
     if (closed) return;
 
@@ -266,6 +303,17 @@ export function mount(
     if (name === "enter" || name === "kpenter") name = "return";
 
     if (key.shift && !key.ctrl && /^[a-z]$/.test(name)) name = name.toUpperCase();
+
+    const themeShortcut = key.ctrl && !key.shift && !key.meta && name === "t";
+
+    if (!controller.signedOut && (picker !== undefined || themeShortcut)) {
+      key.preventDefault();
+
+      if (key.ctrl && name === "c") handleKeyResult("quit");
+      else themeKey(name, themeShortcut);
+
+      return;
+    }
 
     if (editor !== null) {
       const common = name === "escape" || name === "tab" || (key.ctrl && name === "c");

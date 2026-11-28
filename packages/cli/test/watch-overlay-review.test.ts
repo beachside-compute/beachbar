@@ -165,7 +165,7 @@ describe("Watch overlay visual review", () => {
   });
 
   test.each(["ocean", "terminal"])(
-    "mutes %s colors and paints a single Jump field with a visible cursor",
+    "renders %s overlays and can switch themes without losing a draft",
     async (theme) => {
       const tui = await import("@opentui/core");
       const { createTestRenderer } = await import("@opentui/core/testing");
@@ -275,6 +275,60 @@ describe("Watch overlay visual review", () => {
         theme === "ocean" ? [15, 21, 40] : tui.RGBA.defaultBackground().toInts().slice(0, 3);
 
       expect(composer.backgroundColor.toInts().slice(0, 3)).toEqual(paneBackground);
+
+      await setup.mockInput.typeText("A draft across themes");
+      setup.mockInput.pressKey("t", { ctrl: true });
+      await setup.renderOnce();
+
+      expect(setup.captureCharFrame()).toContain("Watch theme");
+      expect(setup.renderer.root.getRenderable("watch-composer")).toBeUndefined();
+
+      setup.mockInput.pressArrow("down");
+
+      if (theme === "terminal") setup.mockInput.pressArrow("down");
+
+      setup.mockInput.pressEnter();
+      await setup.renderOnce();
+
+      const resumed = setup.renderer.root.getRenderable("watch-composer");
+      const changedBackground = theme === "ocean" ? [20, 32, 43] : [30, 15, 36];
+
+      if (!(resumed instanceof tui.TextareaRenderable)) throw new Error("Composer did not resume");
+
+      expect(resumed.plainText).toBe("A draft across themes");
+      expect(resumed.backgroundColor.toInts().slice(0, 3)).toEqual(changedBackground);
+      expect(finds("overlay-board")?.fg.toInts().slice(0, 3)).not.toEqual(
+        original?.fg.toInts().slice(0, 3),
+      );
+
+      setup.mockInput.pressKey("t", { ctrl: true });
+      setup.mockInput.pressArrow("down");
+      setup.mockInput.pressKey("t", { ctrl: true });
+      await setup.renderOnce();
+
+      const restored = setup.renderer.root.getRenderable("watch-composer");
+
+      if (!(restored instanceof tui.TextareaRenderable))
+        throw new Error("Cancel did not resume the composer");
+
+      expect(restored.plainText).toBe("A draft across themes");
+      expect(restored.backgroundColor.toInts().slice(0, 3)).toEqual(changedBackground);
+
+      setup.mockInput.pressKey("t", { ctrl: true });
+      setup.mockInput.pressArrow("up");
+
+      if (theme === "terminal") setup.mockInput.pressArrow("up");
+
+      setup.mockInput.pressEnter();
+      await setup.renderOnce();
+
+      const originalComposer = setup.renderer.root.getRenderable("watch-composer");
+
+      if (!(originalComposer instanceof tui.TextareaRenderable))
+        throw new Error("Switching back did not resume the composer");
+
+      expect(originalComposer.plainText).toBe("A draft across themes");
+      expect(originalComposer.backgroundColor.toInts().slice(0, 3)).toEqual(paneBackground);
     },
   );
 });

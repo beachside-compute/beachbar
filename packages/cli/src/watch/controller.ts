@@ -50,7 +50,7 @@ import {
 } from "./model";
 import type { ProgramState } from "./program-status";
 import { type SelectableRow, stackedGroups } from "./stacked";
-import { type Frame, render } from "./view";
+import { type Frame, type ThemePicker, render } from "./view";
 
 /** The reads the watch needs. `BoardClient` has them all. */
 export interface WatchSource {
@@ -1615,7 +1615,7 @@ export class WatchController {
     }
   }
 
-  frame(width: number, height: number): Frame {
+  frame(width: number, height: number, picker?: ThemePicker): Frame {
     this.width = width;
 
     if (width >= 100 && this.state.screen === "sidebar") {
@@ -1623,7 +1623,9 @@ export class WatchController {
       this.state.focus = "sidebar";
     }
 
-    const frame = render(this.state, this.now(), width, height);
+    const frame = render(this.state, this.now(), width, height, picker);
+
+    if (picker !== undefined) return frame;
 
     if (this.state.helpScroll !== null) {
       this.state.helpScroll = frame.scroll;

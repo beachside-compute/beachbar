@@ -45,6 +45,12 @@ export interface Frame {
   };
 }
 
+export interface ThemePicker {
+  names: readonly string[];
+  active: string;
+  index: number;
+}
+
 type Input = NonNullable<Frame["input"]>;
 
 interface Dock {
@@ -297,6 +303,7 @@ function statusBar(
           "T Tasks",
           ...(status !== undefined && !readOnly ? ["r reply", "n message", "m task"] : []),
           "^K jump",
+          "^T theme",
         ];
 
   const available = Math.max(0, width - left.reduce((sum, part) => sum + cells(part.text), 0) - 1);
@@ -681,6 +688,7 @@ const HELP: readonly [string, string][] = [
   ["x", "Dismiss a ping"],
   ["F5 / ^R", "Refresh"],
   ["q / ^C", "Quit"],
+  ["^T", "Switch theme"],
   ["r / n / N", "Reply / new message / new task"],
   ["t / m", "Take task / open task menu"],
   ["o / A / d", "Reopen / reassign / delete"],
@@ -801,13 +809,16 @@ function popover(
   now: number,
   width: number,
   height: number,
+  picker?: ThemePicker,
 ): Frame {
-  const jump = state.jump;
-  const menu = state.action?.kind === "menu" ? state.action : null;
-  const help = state.helpScroll;
-  const assign = state.assign;
+  const jump = picker === undefined ? state.jump : null;
+  const menu = picker === undefined && state.action?.kind === "menu" ? state.action : null;
+  const help = picker === undefined ? state.helpScroll : null;
+  const assign = picker === undefined ? state.assign : null;
 
-  if (jump === null && menu === null && help === null && assign === null) return frame;
+  if (picker === undefined && jump === null && menu === null && help === null && assign === null) {
+    return frame;
+  }
 
   const result = { ...frame };
   delete result.input;
@@ -819,7 +830,7 @@ function popover(
     spans: entry.spans.map((part) => ({ ...part, dim: true })),
   }));
 
-  const size = Math.min(width, jump !== null ? 88 : 60);
+  const size = Math.min(width, picker !== undefined ? 40 : jump !== null ? 88 : 60);
   const left = Math.floor((width - size) / 2);
   const top = Math.max(1, Math.floor(height * 0.15));
   const room = Math.max(0, height - top - 3);
@@ -830,7 +841,21 @@ function popover(
   let scroll = 0;
   let hints = "esc close · ↑↓ scroll";
 
-  if (jump !== null) {
+  if (picker !== undefined) {
+    title = "Watch theme";
+    hints = "↑↓ move · ⏎ apply · esc";
+    cursor = picker.index;
+    rows.push(
+      ...picker.names.map((name, index) => ({
+        ...line(
+          span(index === cursor ? "› " : "  ", "accent"),
+          span(name),
+          ...(name === picker.active ? [span("  ✓", "positive")] : []),
+        ),
+        selected: index === cursor,
+      })),
+    );
+  } else if (jump !== null) {
     title = "Jump to";
     hints = "↑↓ move · tab group · ⏎ open · esc";
 
@@ -888,7 +913,7 @@ function popover(
     }
 
     rows.push(
-      ...HELP.slice(0, writableHelp ? HELP.length : 12).map(([key, label]) =>
+      ...HELP.slice(0, writableHelp ? HELP.length : 13).map(([key, label]) =>
         line(...sized(line(span(key, "accent")), 13), span(label)),
       ),
     );
@@ -940,7 +965,13 @@ function popover(
   return result;
 }
 
-export function render(state: WatchState, now: number, wide: number, tall: number): Frame {
+export function render(
+  state: WatchState,
+  now: number,
+  wide: number,
+  tall: number,
+  picker?: ThemePicker,
+): Frame {
   const width = Math.max(1, wide);
   const height = Math.max(1, tall);
 
@@ -1068,7 +1099,7 @@ export function render(state: WatchState, now: number, wide: number, tall: numbe
     frame.input = { ...editor, top: editor.top + top, left: editor.left + editorOffset };
   }
 
-  return popover(frame, state, now, width, height);
+  return popover(frame, state, now, width, height, picker);
 }
 
 /** Plain text of a frame, for tests and for `--once`. */

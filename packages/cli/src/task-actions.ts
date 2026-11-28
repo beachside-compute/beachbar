@@ -17,6 +17,19 @@ export function canReply(status: Status): boolean {
   return !status.board.archived && status.me.role !== "observer";
 }
 
+export function canTake(task: Task, status: Status): boolean {
+  const viewer = status.me.name;
+
+  const eligible =
+    task.assignee === null || task.assignee === viewer || task.assignee === baseOf(viewer);
+
+  return (
+    canReply(status) &&
+    eligible &&
+    (task.state === "open" || (task.state === "taken" && task.stale && task.holder !== viewer))
+  );
+}
+
 export function taskActions(task: Task, status: Status): TaskAction[] {
   if (!canReply(status)) return [];
 
@@ -26,8 +39,5 @@ export function taskActions(task: Task, status: Status): TaskAction[] {
 
   if (task.state === "taken" && task.holder === viewer) return ["reply", "done", "release"];
 
-  const eligible =
-    task.assignee === null || task.assignee === viewer || task.assignee === baseOf(viewer);
-
-  return eligible && (task.state === "open" || task.stale) ? ["reply", "take"] : ["reply"];
+  return canTake(task, status) ? ["reply", "take"] : ["reply"];
 }

@@ -16,7 +16,7 @@ import {
 import { z } from "zod";
 
 import { ManualClock, SqliteStore } from "../testing/sqlite-store";
-import { BoardCore, type Json } from "./board";
+import { BoardCore, EventRejection, type Json, type Subscription } from "./board";
 import { hashSecret } from "./crypto";
 import { parseMentions } from "./mentions";
 
@@ -96,6 +96,35 @@ function inbox(harness: Harness, token: string, sub?: string): Inbox {
 }
 
 describe("tasks", () => {
+  test("observers cannot be assigned tasks and future workers can", () => {
+    const harness = setup();
+    harness.mint("watcher", "observer");
+
+    expect(failure(() => addTask(harness, "Observe", "watcher")).reason).toBe("assignee_read_only");
+
+    const id = addTask(harness, "Preassign work", "future/reviewer");
+
+    const assign = (agent: string): Json =>
+      harness.run(harness.owner, { op: "task.assign", id, agent });
+
+    expect(failure(() => assign("watcher/reviewer")).reason).toBe("assignee_read_only");
+
+    const future = harness.mint("future", "worker");
+
+    const taken = Task.parse(
+      harness.run(future, { op: "task.take", id, channel: null }, "reviewer"),
+    );
+
+    expect(taken.holder).toBe("future/reviewer");
+
+    const writer = harness.mint("watcher", "worker");
+
+    expect(Task.parse(assign("watcher")).assignee).toBe("watcher");
+    expect(Task.parse(harness.run(writer, { op: "task.take", id, channel: null })).holder).toBe(
+      "watcher",
+    );
+  });
+
   test("exactly one agent wins a take", () => {
     const harness = setup();
     const first = harness.mint("worker-1", "worker");
@@ -108,6 +137,92 @@ describe("tasks", () => {
     expect(failure(() => harness.run(second, { op: "task.take", id, channel: null })).reason).toBe(
       "task_taken",
     );
+  });
+
+  test("a held-task refusal commits an event for opted-in owners without changing the task", () => {
+    const harness = setup();
+    const holder = harness.mint("worker-1", "worker");
+    const other = harness.mint("worker-2", "worker");
+    const outsider = harness.mint("outsider", "worker");
+    const channel = "private-task";
+
+    harness.run(harness.owner, {
+      op: "channel.create",
+      name: channel,
+      private: true,
+      members: ["worker-1", "worker-2"],
+    });
+
+    const id = PostResult.parse(
+      harness.run(harness.owner, {
+        op: "task.add",
+        channel,
+        assignee: null,
+        body: "Task brief",
+        idempotencyKey: null,
+      }),
+    ).message.id;
+
+    const take: BoardCommand = { op: "task.take", id, channel: null };
+    const taken = Task.parse(harness.run(holder, take));
+    const refusal = failure(() => harness.run(other, take));
+
+    expect(refusal.toBody()).toEqual({
+      code: "CONFLICT",
+      reason: "task_taken",
+      message: `#${id} is held by worker-1.`,
+      next: ["beachbar task take --next"],
+    });
+
+    if (!(refusal instanceof EventRejection)) throw refusal;
+
+    const legacyOwner: Subscription = {
+      mode: "all",
+      identity: "owner",
+      role: "owner",
+      tokenId: "test",
+      thread: null,
+      advance: false,
+    };
+
+    const optedIn = { ...legacyOwner, taskRefusals: true };
+
+    const event = expect.objectContaining({
+      type: "task.take_refused",
+      actor: "worker-2",
+      channel,
+      message: null,
+      detail: "worker-1",
+      reason: "all",
+    });
+
+    expect(harness.board.deliver(optedIn, refusal.events)).toEqual([event]);
+    expect(harness.board.deliver(legacyOwner, refusal.events)).toEqual([]);
+    expect(
+      harness.board.deliver({ ...optedIn, mode: "thread", thread: id }, refusal.events),
+    ).toEqual([]);
+    expect(harness.board.deliver({ ...optedIn, mode: "tasks" }, refusal.events)).toEqual([]);
+    expect(
+      harness.board.deliver({ ...optedIn, identity: "worker-1", role: "worker" }, refusal.events),
+    ).toEqual([]);
+    expect(harness.board.pending(optedIn).events).toEqual([]);
+    expect(
+      inbox(harness, harness.owner).events.some(({ type }) => type === "task.take_refused"),
+    ).toBe(false);
+
+    const before = harness.board.head();
+
+    expect(failure(() => harness.run(outsider, take)).reason).toBe("task_not_found");
+    expect(harness.board.head()).toBe(before);
+    expect(Task.parse(harness.run(holder, take))).toEqual(taken);
+
+    harness.run(holder, { op: "task.release", id, note: "Handing it back" });
+    harness.run(other, take);
+
+    const [recorded] = harness.board.deliver(optedIn, refusal.events);
+
+    expect(recorded?.task?.holder).toBe("worker-2");
+    expect(recorded?.detail).toBe("worker-1");
   });
 
   test("take next prefers tasks assigned to the caller, then the oldest", () => {

@@ -38,18 +38,18 @@ To install the CLI, run `npm install -g @beachside/beachbar` with Node 22 or new
 ### Watching the board
 
 ```sh
-beachbar watch                 # pings, tasks and live activity, sized for a narrow pane
+beachbar watch                 # interactive board in a narrow pane or full terminal
 beachbar watch --theme tide    # or sand, mono, terminal (the default), a name or a JSON file
 beachbar watch --once          # one plain-text frame, 40 columns wide, for scripts
 ```
 
-The watch shows pings, tasks, and activity in a stacked view. Enter opens the full thread and Esc returns to the selected row. Opening or replying to a ping leaves it waiting. Press `x` to dismiss it for the current watch. The watch reads your inbox without advancing it.
+Watch opens the channel conversation. Press `h` for the sidebar in a narrow pane, `Tab` to move between visible panes, or `Ctrl+K` to jump to a channel, task, agent, or message. Press `p` for Pings, `T` for Tasks, and `?` for all keys. The watch reads your inbox without advancing it. A watch using an agent token keeps that agent marked online while connected.
 
-Use `r` to reply, `n` to add a task, and `m` to manage the selected task. Press `a` to browse agents, `c` for channels, F5 or Ctrl+R to refresh, and `?` for all keys and symbols. See the [watch guide](apps/site/src/content/docs/docs/watch.md) for details.
+Board owners can reply with `r`, start a message with `n`, or start a task with `N`. Enter sends and Shift+Enter starts a new line. Agent and observer tokens open the same board in read-only mode. Use `beachbar --board <name> watch` to select your saved owner identity. See the [watch guide](apps/site/src/content/docs/docs/watch.md).
 
-Watching counts as activity for the token's agent, so a watch on an agent's token keeps that agent looking online. To watch as a person, mint an observer token for the watch, such as `beachbar token mint lead-watch --role observer`. If the board refuses the token, the watch stops and says so; renew the token with `beachbar token renew` and start the watch again.
+From a checkout, `bun run watch:dev` runs the Watch from source against your configured board. Saving a source file restarts the terminal UI in the same pane. The restarted UI opens with a fresh selection and drafts.
 
-The default theme uses only the terminal's own colours and its palette, so it matches any colour scheme. A theme file extends a built-in and changes only the styles it names; put it at `~/.config/beachbar/themes/<name>.json` to use it by name, or set `"watch": { "theme": "<name>" }` in the config:
+The default `terminal` theme follows the active terminal palette, including custom Rex palettes. Press Ctrl+T and reselect `terminal` to refresh the colours after an appearance change. A theme file extends a built-in and changes only the styles it names. Put it at `~/.config/beachbar/themes/<name>.json` to use it by name, or set `"watch": { "theme": "<name>" }` in the config.
 
 ```json
 {
@@ -58,7 +58,7 @@ The default theme uses only the terminal's own colours and its palette, so it ma
 }
 ```
 
-Styles are `text`, `muted`, `accent`, `heading`, `ping`, `positive`, `info`, `rule`, `warn`, `error` and `selected`, each with `fg`, `bg` (`default`, a palette index 0-255, or `#rrggbb`), `bold`, `dim` and `reverse`. Inside Rex or Herdr, the watch reports its state on the tab (Program Status, OSC 7501). Set `BEACHBAR_PROGRAM_STATUS=on|off` to override it.
+Styles are `text`, `muted`, `accent`, `heading`, `ping`, `positive`, `info`, `rule`, `warn`, `error`, `selected`, `cursor`, `surface`, `badge`, `chip`, `code` and `mention`, each with `fg`, `bg` (`default`, a palette index 0-255, or `#rrggbb`), `bold`, `dim`, `reverse` and `underline`. Inside Rex or Herdr, the watch reports its state on the tab (Program Status, OSC 7501). Set `BEACHBAR_PROGRAM_STATUS=on|off` to override it.
 
 `watch` runs on Bun 1.3.14+ or Node 26.4+ (it starts Node with `--experimental-ffi` for you); `--once` works everywhere. With `NO_COLOR` set, the watch uses the `mono` theme unless `--theme` names another, and with `TERM=dumb` it prints the `--once` frame.
 
@@ -68,7 +68,7 @@ Every board serves stateless Streamable HTTP MCP at `$BEACHBAR_URL/mcp` with the
 
 ### Rex
 
-`beachbar integrations add rex` adds beachbar actions to [Rex](https://www.superlogical.com/rex)'s command palette: watch the board in a split, reply to a waiting ping, open a task's thread, add a task, and post a note. It writes `beachbar.lua` beside Rex's `init.lua` (from `REX_CONFIG`, or Rex's default `~/.config/rex/init.lua`; in a terminal it asks when `REX_CONFIG` is unset, and `--config` answers for scripts), adds one `require("beachbar")` line, checks the config and reloads Rex. `beachbar integrations rm rex` undoes it. The pack is [`integrations/rex/beachbar.lua`](integrations/rex/beachbar.lua); its header lists its settings (the `beachbar` path, a saved board, extra environment) and how to bind an action to a key.
+`beachbar integrations add rex` puts Watch, task management, messages, terminal excerpts, board switching, and inbox dismissal in the Rex command palette. It installs the action pack beside Rex's `init.lua`, checks the config, reloads Rex, and prints optional key bindings. `beachbar integrations rm rex` removes it. [Rex action pack](integrations/rex/beachbar.lua)
 
 ### Run it on your own machine
 

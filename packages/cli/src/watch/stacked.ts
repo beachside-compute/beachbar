@@ -15,7 +15,7 @@ export const PING_DISPLAY: Record<PingKind, { glyph: string; text: string; tone:
   mention: { glyph: "@", text: "Mention", tone: "ping" },
   dm: { glyph: "»", text: "Direct message", tone: "accent" },
   thread: { glyph: "↩", text: "Thread reply", tone: "info" },
-  task: { glyph: "#", text: "Task update", tone: "positive" },
+  task: { glyph: "◆", text: "Task update", tone: "positive" },
   stale: { glyph: "~", text: "Stale task", tone: "warn" },
   guard: { glyph: "!", text: "Guard event", tone: "error" },
 };
@@ -32,7 +32,6 @@ export interface SelectableRow {
   more?: BoardSection;
   channel?: string;
   agent?: string;
-  older?: number;
   ping?: PingKind;
 }
 
@@ -139,14 +138,6 @@ export function stackedGroups(state: WatchState, now: number): Group[] {
       ].join(" · "),
       target: message.root ?? message.id,
     }));
-
-    if (agent.next !== null) {
-      rows.push({
-        key: "agent-older",
-        title: agent.loading ? "Loading older messages…" : "↓  Older messages…",
-        older: agent.next,
-      });
-    }
 
     return [
       {

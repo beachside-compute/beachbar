@@ -61,6 +61,7 @@ export const EventType = z.enum([
   "message.deleted",
   "task.created",
   "task.taken",
+  "task.take_refused",
   "task.done",
   "task.released",
   "task.assigned",
@@ -177,6 +178,7 @@ export type GuardFinding = z.infer<typeof GuardFinding>;
 export const GuardDetail = z.object({
   op: z.enum(GUARDED_OPS),
   mode: GuardMode,
+  outcome: z.enum(["allowed", "blocked"]).optional(),
   findings: z.array(GuardFinding),
   model: z.string().nullable(),
   error: z.string().nullable(),

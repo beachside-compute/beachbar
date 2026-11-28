@@ -5,11 +5,31 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { ChannelName } from "@beachside-internal/beachbar-protocol";
+
 export const RexBlockId = z.string().regex(/^block:[A-Za-z0-9-]{1,64}$/);
 
-const Navigation = z.object({ thread: z.number().int().positive().nullable() }).strict();
+export const WatchView = z.enum(["pings", "tasks"]);
+
+export const WatchChannel = z.union([
+  ChannelName,
+  z.string().regex(/^dm:[a-z0-9][a-z0-9._-]{0,47}:[a-z0-9][a-z0-9._-]{0,47}$/),
+]);
+
+const Place = z.union([
+  z.object({ view: WatchView }).strict(),
+  z.object({ channel: WatchChannel }).strict(),
+]);
+
+export type WatchPlace = z.infer<typeof Place>;
+
+const Navigation = z.union([
+  z.object({ thread: z.number().int().positive().nullable() }).strict(),
+  Place,
+]);
+
 const TIMEOUT_MS = 300;
-const MAX_REQUEST_BYTES = 64;
+const MAX_REQUEST_BYTES = 256;
 
 function directory(create: boolean): string | null {
   if (process.platform === "win32") return null;
@@ -42,7 +62,7 @@ function prefix(scope: string, blockId: string): string {
 export async function listenForNavigation(
   scope: string,
   blockId: string | undefined,
-  navigate: (thread: number | null) => boolean,
+  navigate: (thread: number | null, place?: WatchPlace) => boolean,
 ): Promise<Server | null> {
   if (!RexBlockId.safeParse(blockId).success || blockId === undefined) return null;
 
@@ -61,13 +81,22 @@ export async function listenForNavigation(
     socket.on("data", (chunk: string) => {
       data += chunk;
 
-      if (data.length > MAX_REQUEST_BYTES) socket.destroy();
+      if (Buffer.byteLength(data) > MAX_REQUEST_BYTES) socket.destroy();
     });
     socket.on("end", () => {
       try {
         const result = Navigation.safeParse(JSON.parse(data));
 
-        socket.end(result.success && navigate(result.data.thread) ? "ok" : "no");
+        if (!result.success) {
+          socket.end("no");
+
+          return;
+        }
+
+        const target = result.data;
+        const accepted = "thread" in target ? navigate(target.thread) : navigate(null, target);
+
+        socket.end(accepted ? "ok" : "no");
       } catch {
         socket.end("no");
       }
@@ -80,9 +109,9 @@ export async function listenForNavigation(
   });
 }
 
-function send(endpoint: string, thread: number | null): Promise<boolean> {
+function send(endpoint: string, target: z.infer<typeof Navigation>): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = createConnection(endpoint, () => socket.end(JSON.stringify({ thread })));
+    const socket = createConnection(endpoint, () => socket.end(JSON.stringify(target)));
     let reply = "";
 
     socket.setTimeout(TIMEOUT_MS, () => socket.destroy());
@@ -101,6 +130,7 @@ export async function navigateWatch(
   scope: string,
   blocks: string[],
   thread: number | null,
+  place?: WatchPlace,
 ): Promise<string | null> {
   const path = directory(false);
 
@@ -121,7 +151,7 @@ export async function navigateWatch(
       if (
         name.startsWith(start) &&
         name.endsWith(".sock") &&
-        (await send(join(path, name), thread))
+        (await send(join(path, name), place ?? { thread }))
       )
         return block;
     }

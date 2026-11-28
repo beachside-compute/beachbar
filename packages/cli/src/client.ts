@@ -141,6 +141,8 @@ export interface WaitOptions {
   once: boolean;
   peek: boolean;
   timeoutMs: number;
+  /** Include owner-only live take refusals in an all-events subscription. */
+  taskRefusals?: boolean;
 }
 
 /** A WebSocket subscription; the token travels in the subprotocol header, never in the URL. */
@@ -319,6 +321,10 @@ export class BoardClient {
     return z.array(Message).parse(await this.get("/agent-messages", query));
   }
 
+  recentAgentMessages(author: string, limit: number): Promise<Message[]> {
+    return this.agentMessages(author, null, limit);
+  }
+
   async search(words: string, limit: number): Promise<Message[]> {
     const query = new URLSearchParams({ q: words, limit: String(limit) });
 
@@ -450,6 +456,8 @@ export class BoardClient {
     if (options.once) query.set("once", "1");
 
     if (options.peek) query.set("peek", "1");
+
+    if (options.mode === "all" && options.taskRefusals) query.set("taskRefusals", "1");
 
     if (this.sub !== null) query.set("sub", this.sub);
 

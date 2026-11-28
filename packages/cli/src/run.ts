@@ -81,6 +81,7 @@ function options(
 function help(): string {
   const groups: [string, CommandSpec["audience"]][] = [
     ["Agent commands (BEACHBAR_URL and BEACHBAR_TOKEN)", "agent"],
+    ["Interactive board tools (saved board or board token)", "human"],
     ["Owner commands (the board's owner token)", "owner"],
     ["Admin commands (a deployment's admin key)", "admin"],
     ["Local", "local"],

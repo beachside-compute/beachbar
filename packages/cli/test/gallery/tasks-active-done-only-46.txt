@@ -1,0 +1,73 @@
+ fix-auth  Tasks  6 pings  ●
+──────────────────────────────────────────────
+ active 0  done 1  all 1             f filter
+
+ No active tasks. 1 done: press f to show
+ them.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ● live syn    ↑↓ move  ⏎ open  h menu  ? help
+--- styles (zero-based row and column) ---
+0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:5 text/surface/bold  16:1 text/surface/-  17:9 badge/badge/bold  26:1 text/surface/-  27:1 accent/surface/bold  28:18 default/surface/-
+1 0:46 rule/surface/-
+2 0:1 text/bg/-  1:8 text/bg/bold+underline  9:2 text/bg/-  11:6 muted/bg/-  17:2 text/bg/-  19:5 muted/bg/-  24:13 text/bg/-  37:8 muted/bg/-  45:1 default/bg/-
+3 0:46 default/bg/-
+4 0:1 text/bg/-  1:40 muted/bg/-  41:5 default/bg/-
+5 0:1 text/bg/-  1:5 muted/bg/-  6:40 default/bg/-
+6 0:46 default/bg/-
+7 0:46 default/bg/-
+8 0:46 default/bg/-
+9 0:46 default/bg/-
+10 0:46 default/bg/-
+11 0:46 default/bg/-
+12 0:46 default/bg/-
+13 0:46 default/bg/-
+14 0:46 default/bg/-
+15 0:46 default/bg/-
+16 0:46 default/bg/-
+17 0:46 default/bg/-
+18 0:46 default/bg/-
+19 0:46 default/bg/-
+20 0:46 default/bg/-
+21 0:46 default/bg/-
+22 0:46 default/bg/-
+23 0:46 default/bg/-
+24 0:46 default/bg/-
+25 0:46 default/bg/-
+26 0:46 default/bg/-
+27 0:46 default/bg/-
+28 0:46 default/bg/-
+29 0:46 default/bg/-
+30 0:46 default/bg/-
+31 0:46 default/bg/-
+32 0:46 default/bg/-
+33 0:46 default/bg/-
+34 0:46 default/bg/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:4 muted/surface/-  11:4 text/surface/-  15:2 text/surface/bold  17:5 muted/surface/-  22:2 text/surface/-  24:1 text/surface/bold  25:5 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-

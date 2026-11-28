@@ -1,0 +1,73 @@
+ fix-auth  #general  8 pings  ●
+──────────────────────────────────────────────
+ ↓ 1 ping below
+ · 2:20 PM  worker-1 took #4
+
+╭─ Watch theme ──────────────────────────────╮
+│   terminal                                 │
+│   mono                                     │
+│   beachbar                                 │
+│ ▌ ocean  ✓                                 │
+│   tide                                     │
+│   sand                                     │
+│   catppuccin-mocha                         │
+│   catppuccin-latte                         │
+│   tokyo-night                              │
+│   gruvbox-dark                             │
+│   nord                                     │
+│   dracula                                  │
+│   one-dark                                 │
+│   solarized-dark                           │
+│   solarized-light                          │
+│ ↑↓ move  ⏎ apply  esc close                │
+╰────────────────────────────────────────────╯
+
+ · 2:25 PM  worker-2 finished #9:
+            docs/rate-limits.md
+
+ · 2:28 PM  worker-1 deleted a message
+
+▌lead  Yesterday 4:24 PM
+▌◆ #4  state=taken   holder=worker-1
+
+╭────────────────────────────────────────────╮
+│ Message #general            ⇥ post as task │
+╰────────────────────────────────────────────╯
+ ● live syn                          esc close
+--- styles (zero-based row and column) ---
+0 0:20 muted/surface/-  20:9 muted/badge/-  29:2 muted/surface/-  31:15 default/surface/-
+1 0:46 rule/surface/-
+2 0:15 muted/bg/-  15:31 default/bg/-
+3 0:28 muted/bg/-  28:18 default/bg/-
+4 0:1 muted/bg/-  1:45 default/bg/-
+5 0:2 rule/surface/-  2:13 text/surface/-  15:31 rule/surface/-
+6 0:1 rule/surface/-  1:1 default/surface/-  2:10 text/surface/-  12:33 default/surface/-  45:1 rule/surface/-
+7 0:1 rule/surface/-  1:1 default/surface/-  2:6 text/surface/-  8:37 default/surface/-  45:1 rule/surface/-
+8 0:1 rule/surface/-  1:1 default/surface/-  2:10 text/surface/-  12:33 default/surface/-  45:1 rule/surface/-
+9 0:1 rule/surface/-  1:1 default/surface/-  2:1 accent/cursor/bold  3:6 text/cursor/-  9:3 accent/cursor/bold  12:32 default/cursor/-  44:1 default/surface/-  45:1 rule/surface/-
+10 0:1 rule/surface/-  1:1 default/surface/-  2:6 text/surface/-  8:37 default/surface/-  45:1 rule/surface/-
+11 0:1 rule/surface/-  1:1 default/surface/-  2:6 text/surface/-  8:37 default/surface/-  45:1 rule/surface/-
+12 0:1 rule/surface/-  1:1 default/surface/-  2:18 text/surface/-  20:25 default/surface/-  45:1 rule/surface/-
+13 0:1 rule/surface/-  1:1 default/surface/-  2:18 text/surface/-  20:25 default/surface/-  45:1 rule/surface/-
+14 0:1 rule/surface/-  1:1 default/surface/-  2:13 text/surface/-  15:30 default/surface/-  45:1 rule/surface/-
+15 0:1 rule/surface/-  1:1 default/surface/-  2:14 text/surface/-  16:29 default/surface/-  45:1 rule/surface/-
+16 0:1 rule/surface/-  1:1 default/surface/-  2:6 text/surface/-  8:37 default/surface/-  45:1 rule/surface/-
+17 0:1 rule/surface/-  1:1 default/surface/-  2:9 text/surface/-  11:34 default/surface/-  45:1 rule/surface/-
+18 0:1 rule/surface/-  1:1 default/surface/-  2:10 text/surface/-  12:33 default/surface/-  45:1 rule/surface/-
+19 0:1 rule/surface/-  1:1 default/surface/-  2:16 text/surface/-  18:27 default/surface/-  45:1 rule/surface/-
+20 0:1 rule/surface/-  1:1 default/surface/-  2:17 text/surface/-  19:26 default/surface/-  45:1 rule/surface/-
+21 0:1 rule/surface/-  1:1 default/surface/-  2:2 text/surface/bold  4:5 muted/surface/-  9:2 text/surface/-  11:1 text/surface/bold  12:6 muted/surface/-  18:2 text/surface/-  20:3 text/surface/bold  23:6 muted/surface/-  29:16 default/surface/-  45:1 rule/surface/-
+22 0:46 rule/surface/-
+23 0:1 muted/bg/-  1:45 default/bg/-
+24 0:33 muted/bg/-  33:13 default/bg/-
+25 0:31 muted/bg/-  31:15 default/bg/-
+26 0:1 muted/bg/-  1:45 default/bg/-
+27 0:38 muted/bg/-  38:8 default/bg/-
+28 0:1 muted/bg/-  1:45 default/bg/-
+29 0:24 muted/bg/-  24:22 default/bg/-
+30 0:6 muted/bg/-  6:13 muted/selected/-  19:1 muted/bg/-  20:17 muted/selected/-  37:9 default/bg/-
+31 0:46 default/bg/-
+32 0:46 rule/bg/-
+33 0:1 rule/bg/-  1:1 default/bg/-  2:16 muted/bg/-  18:12 default/bg/-  30:14 muted/bg/-  44:1 default/bg/-  45:1 rule/bg/-
+34 0:46 rule/bg/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:4 muted/surface/-  11:26 text/surface/-  37:3 text/surface/bold  40:6 muted/surface/-

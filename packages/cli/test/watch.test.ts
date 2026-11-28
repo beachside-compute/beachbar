@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type {
   Agent,
   BoardEvent,
+  Channel,
   Message,
   Status,
   Task,
@@ -14,16 +15,22 @@ import type {
 } from "@beachside-internal/beachbar-protocol";
 
 import stringWidth from "string-width";
+import * as tui from "@opentui/core";
+import { createTestRenderer } from "@opentui/core/testing";
 
 import { BoardError } from "@beachside-internal/beachbar-protocol";
 
 import { cells, safeText } from "../src/watch/cells";
-import { type WatchSource, WatchController } from "../src/watch/controller";
+import { type WatchSource, type WatchWriter, WatchController } from "../src/watch/controller";
+import { ownerActions } from "../src/watch/management";
 import { watchOnce } from "../src/watch/run";
 import { programStatus, sequence } from "../src/watch/program-status";
 import { BUILT_IN_THEMES, loadTheme } from "../src/watch/theme";
-import { pingCount, rows } from "../src/watch/model";
-import { frameText, wrap } from "../src/watch/view";
+import { agentProfile, agentRows, pingCount, rows, taskRows } from "../src/watch/model";
+import { mount } from "../src/watch/app";
+import { wrap } from "../src/watch/frame";
+import { themeColor } from "../src/watch/ui/styled";
+import { frameText, render } from "../src/watch/view";
 
 const NOW = 1_800_000_000_000;
 
@@ -133,7 +140,15 @@ class FakeSource implements WatchSource {
     return this.agentsValue;
   }
 
-  async agentMessages(_author: string, _before: number | null): Promise<Message[]> {
+  searchCalls: string[] = [];
+
+  async search(words: string): Promise<Message[]> {
+    this.searchCalls.push(words);
+
+    return [];
+  }
+
+  async recentAgentMessages(_author: string, _limit: number): Promise<Message[]> {
     return [];
   }
 
@@ -188,6 +203,22 @@ class FakeSource implements WatchSource {
   }
 }
 
+function compactText(controller: WatchController, width: number, height: number): string {
+  return frameText(render(controller.state, controller.now(), width, height));
+}
+
+async function liveText(
+  controller: WatchController,
+  width: number,
+  height: number,
+): Promise<string> {
+  await using screen = await createTestRenderer({ width, height });
+  mount(tui, screen.renderer, controller, loadTheme("ocean", {}), null, () => {});
+  await screen.renderOnce();
+
+  return screen.captureCharFrame();
+}
+
 async function loaded(source = new FakeSource(), compact = true) {
   const controller = new WatchController(source, { now: () => NOW, debounceMs: 0, compact });
 
@@ -197,10 +228,30 @@ async function loaded(source = new FakeSource(), compact = true) {
   return { controller, source };
 }
 
+function fakeWriter(overrides: Partial<WatchWriter>): WatchWriter {
+  const unexpected = async (): Promise<never> => {
+    throw new Error("Unexpected Watch write");
+  };
+
+  return {
+    addTask: unexpected,
+    assign: unexpected,
+    createChannel: unexpected,
+    deleteMessage: unexpected,
+    dm: unexpected,
+    done: unexpected,
+    post: unexpected,
+    release: unexpected,
+    reopen: unexpected,
+    take: unexpected,
+    ...overrides,
+  };
+}
+
 describe("beachbar watch", () => {
   test("the board screen fits 40 columns: header, pings, tasks, activity and hints", async () => {
     const { controller } = await loaded();
-    const text = frameText(controller.frame(40, 16));
+    const text = compactText(controller, 40, 16);
     const lines = text.split("\n");
 
     expect(lines).toHaveLength(16);
@@ -215,85 +266,44 @@ describe("beachbar watch", () => {
     expect(lines[15]).toBe("? help · ↑↓ ⏎ open · x dismiss · q quit");
   });
 
-  test("help explains ping symbols, scrolls in a short pane, and preserves the selection", async () => {
-    const { controller } = await loaded();
-    const selected = controller.frame(24, 9).selection;
-
-    await controller.key("?");
-
-    const help = frameText(controller.frame(24, 9));
-
-    expect(help).toContain("Watch help");
-    expect(help).toContain("Keys");
-    expect(help).toContain("↑↓ / j k  Move");
-
-    await controller.key("pagedown");
-    await controller.key("down");
-    await controller.key("down");
-
-    const legend = frameText(controller.frame(40, 16));
-
-    expect(legend).toContain("@ Mention");
-    expect(legend).toContain("» Direct message");
-    expect(legend).toContain("↩ Thread reply");
-    expect(legend).toContain("# Task update");
-    expect(await controller.key("x")).toBe("none");
-
-    await controller.key("escape");
-
-    expect(controller.frame(24, 9).selection).toEqual(selected);
-    expect(controller.state.cleared.size).toBe(0);
-  });
-
   test("never advances the viewer's inbox", async () => {
     const { source } = await loaded();
 
     expect(source.peeks).toEqual([true]);
   });
 
-  test("Enter opens the thread and Esc returns to the same waiting ping", async () => {
-    const { controller, source } = await loaded();
-    const before = controller.frame(40, 20).selection;
-
+  test("Enter opens a ping and Escape restores Pings without dismissing it", async () => {
+    const { controller, source } = await loaded(new FakeSource(), false);
     let arrive: () => void = () => {};
 
     source.threadDelay = new Promise((resolve) => {
       arrive = resolve;
     });
 
-    expect(await controller.key("return")).toBe("redraw");
-    expect(frameText(controller.frame(40, 20))).toContain("loading #4…");
+    await controller.key("p");
+    await controller.key("return");
+    expect(await liveText(controller, 46, 26)).toContain("Loading thread…");
     arrive();
     await controller.opened();
     expect(source.opened).toEqual([4]);
-
-    const thread = frameText(controller.frame(40, 20));
-
-    expect(thread).toContain("#4 #general · task taken by worker-1");
-    expect(thread).toContain("esc back");
-
+    expect(await liveText(controller, 46, 26)).toContain("should the limiter be per route?");
     await controller.key("escape");
 
-    const board = controller.frame(40, 20);
-
-    expect(frameText(board)).toContain("Pings 1");
-    expect(board.selection).toEqual(before);
-    expect(controller.tabStatus()).toMatchObject({
-      state: "blocked",
-      message: "fix-auth: 1 ping",
-    });
+    expect(controller.state.screen).toBe("pings");
+    expect(pingCount(controller.state, NOW)).toBe(1);
+    expect(controller.tabStatus()).toMatchObject({ state: "blocked", message: "fix-auth: 1 ping" });
   });
 
-  test("opening a thread by ID returns to the board without dismissing its ping", async () => {
-    const { controller, source } = await loaded();
+  test("local navigation can open a thread by ID and return to the board", async () => {
+    const { controller, source } = await loaded(new FakeSource(), false);
 
-    expect(controller.openThread(4)).toBe("redraw");
+    expect(controller.navigate(4)).toBe("redraw");
     await controller.opened();
     expect(source.opened).toEqual([4]);
-    expect(frameText(controller.frame(40, 20))).toContain("#4 #general");
-
-    await controller.key("escape");
-    expect(frameText(controller.frame(40, 20))).toContain("Pings 1");
+    expect(controller.state.thread?.root.id).toBe(4);
+    expect(controller.navigate(null)).toBe("redraw");
+    expect(controller.state.screen).toBe("channel");
+    expect(pingCount(controller.state, NOW)).toBe(1);
   });
 
   test("the cursor moves over tasks and activity, and q quits", async () => {
@@ -307,13 +317,12 @@ describe("beachbar watch", () => {
   });
 
   test("agents and channels are views of their own", async () => {
-    const { controller } = await loaded();
+    const { controller } = await loaded(new FakeSource(), false);
 
     await controller.key("a");
-    expect(frameText(controller.frame(40, 10))).toContain("● worker-1 worker · 1m · #4");
-
+    expect(await liveText(controller, 46, 26)).toMatch(/● worker-1 +#4/);
     await controller.key("c");
-    expect(frameText(controller.frame(40, 10))).toContain("#general");
+    expect(await liveText(controller, 46, 26)).toContain("# general");
   });
 
   test("with takeover off, a silent holder's task becomes a ping", async () => {
@@ -324,7 +333,7 @@ describe("beachbar watch", () => {
     source.agentsValue = [{ ...source.agentsValue[0]!, lastSeen: NOW - 40 * MINUTE }];
 
     const { controller } = await loaded(source);
-    const text = frameText(controller.frame(40, 16));
+    const text = compactText(controller, 40, 16);
 
     expect(text).toContain("~ worker-1 40m #general task #4");
     expect(controller.tabStatus()).toMatchObject({ state: "blocked", message: "fix-auth: 1 ping" });
@@ -343,7 +352,7 @@ describe("beachbar watch", () => {
       },
     ]);
 
-    const text = frameText(controller.frame(60, 20));
+    const text = compactText(controller, 60, 20);
 
     expect(text.indexOf("worker-2 #general: branch pushed")).toBeLessThan(
       text.indexOf("owner #general: Add a rate limiter"),
@@ -369,7 +378,7 @@ describe("beachbar watch", () => {
     ] as const) {
       now = NOW + 1000 * seconds;
       await controller.key("up");
-      expect(frameText(controller.frame(40, 16))).toContain(`${label} activity to age`);
+      expect(compactText(controller, 40, 16)).toContain(`${label} activity to age`);
     }
   });
 
@@ -418,13 +427,13 @@ describe("beachbar watch: hostile and wide text", () => {
     source.agentsValue = [{ ...source.agentsValue[0]!, status: "\x1b[31mred status" }];
 
     const { controller } = await loaded(source);
-    const board = frameText(controller.frame(80, 16));
+    const board = compactText(controller, 80, 16);
 
     clean(board);
     expect(board).toContain("grab red evil done next");
 
     await controller.key("a");
-    clean(frameText(controller.frame(80, 10)));
+    clean(compactText(controller, 80, 10));
 
     expect(safeText(HOSTILE)).toBe("grab red evil done\nnext");
   });
@@ -438,16 +447,16 @@ describe("beachbar watch: hostile and wide text", () => {
       replies: [{ ...message(8, "worker-1", "secret", id), deleted: true }],
     });
 
-    const { controller } = await loaded(source);
+    const { controller } = await loaded(source, false);
 
-    await controller.key("return");
+    controller.openThread(4);
     await controller.opened();
 
-    const text = frameText(controller.frame(40, 20));
+    const text = await liveText(controller, 46, 26);
 
     clean(text);
-    expect(text).toContain("  line one\n  line two");
-    expect(text).toContain("(deleted)");
+    expect(text).toMatch(/line one *\n[^\n]*line two/);
+    expect(text).toContain("deleted a message");
     expect(text).not.toContain("secret");
   });
 
@@ -462,7 +471,7 @@ describe("beachbar watch: hostile and wide text", () => {
     const { controller } = await loaded(source);
 
     for (const width of [40, 23, 12]) {
-      const lines = frameText(controller.frame(width, 16)).split("\n");
+      const lines = compactText(controller, width, 16).split("\n");
 
       expect(lines.every((entry) => stringWidth(entry) <= width)).toBe(true);
       // A ZWJ sequence is never cut in half.
@@ -489,7 +498,7 @@ describe("beachbar watch: hostile and wide text", () => {
     const { controller } = await loaded();
 
     for (const width of [1, 5, 9]) {
-      const lines = frameText(controller.frame(width, 8)).split("\n");
+      const lines = compactText(controller, width, 8).split("\n");
 
       expect(lines).toHaveLength(8);
       expect(lines.every((entry) => stringWidth(entry) <= width)).toBe(true);
@@ -498,6 +507,56 @@ describe("beachbar watch: hostile and wide text", () => {
 });
 
 describe("beachbar watch: pings and selection", () => {
+  test("lands on the first pending thread by activity, then restores the chosen position", async () => {
+    const threads = Array.from({ length: 22 }, (_, index) => ({
+      root: message(index + 1, "worker-1", `Thread ${index + 1} body`),
+      task: null,
+      replies: 0,
+      lastAt: index === 1 ? NOW : NOW - (22 - index) * MINUTE,
+    }));
+
+    class PendingSource extends FakeSource {
+      override async threads(): Promise<ThreadSummary[]> {
+        return [...threads].reverse();
+      }
+    }
+
+    const source = new PendingSource();
+    source.pending = [18, 12].map((id) => ({
+      ...mention,
+      seq: id,
+      message: message(id + 100, "worker-1", "@lead review", id),
+    }));
+
+    const { controller } = await loaded(source, false);
+    const feed = await liveText(controller, 80, 36);
+    const rows = feed.split("\n");
+    const newRule = rows.findIndex((row) => row.trimEnd().endsWith(" New"));
+
+    expect(controller.state.channel?.selected).toBe(12);
+    expect(newRule).toBeGreaterThan(1);
+    expect(newRule).toBeLessThan(15);
+    expect(rows.map((row) => row.trimEnd())).toContain("▌Thread 12 body");
+    expect(await controller.key("space")).toBe("redraw");
+    expect(controller.state.channel?.selected).toBe(18);
+    await liveText(controller, 80, 36);
+    const savedScroll = controller.state.channel?.scroll;
+
+    await controller.key("space");
+    expect(controller.state.screen).toBe("pings");
+    await controller.key("escape");
+    await liveText(controller, 80, 36);
+    expect(controller.state.channel?.selected).toBe(18);
+    expect(controller.state.channel?.scroll).toBe(savedScroll);
+
+    source.pending = [];
+    const unpinged = await loaded(source, false);
+    const bottom = await liveText(unpinged.controller, 80, 36);
+
+    expect(unpinged.controller.state.channel?.selected).toBeNull();
+    expect(bottom).toContain("▌Thread 2 body");
+  });
+
   test("reads up to 200 inbox events and shows them all", async () => {
     const source = new FakeSource();
 
@@ -506,7 +565,7 @@ describe("beachbar watch: pings and selection", () => {
     const { controller } = await loaded(source);
 
     expect(source.limits).toEqual([200]);
-    expect(frameText(controller.frame(40, 100))).toContain("Pings 60");
+    expect(compactText(controller, 40, 100)).toContain("Pings 60");
     expect(controller.tabStatus()).toMatchObject({
       state: "blocked",
       message: "fix-auth: 60 pings",
@@ -520,7 +579,7 @@ describe("beachbar watch: pings and selection", () => {
     source.more = true;
 
     const { controller } = await loaded(source);
-    const text = frameText(controller.frame(60, 20));
+    const text = compactText(controller, 60, 20);
 
     expect(text).toContain("Pings 0+");
     expect(text).toContain("more waiting");
@@ -545,40 +604,42 @@ describe("beachbar watch: pings and selection", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  test("the cursor stays on its row when a ping arrives above it", async () => {
+  test("the cursor stays on its ping when a new ping arrives above it", async () => {
     const source = new FakeSource();
-    const { controller } = await loaded(source);
+    const earlier = { ...mention, seq: 8, ts: mention.ts - MINUTE };
+    source.pending = [mention, earlier];
+    const { controller } = await loaded(source, false);
 
+    await controller.key("p");
     await controller.key("down");
-    controller.frame(40, 30);
-    expect(controller.state.selected).toBe("task:4");
-
-    source.pending = [posted(12, "a new ping"), mention];
+    expect(controller.state.selected).toBe("ping:e8");
+    source.pending = [posted(12, "a new ping"), mention, earlier];
     await controller.load();
 
-    const frame = controller.frame(40, 30);
-    const selected = frame.lines.find((entry) => entry.selected);
-
-    expect(controller.state.selected).toBe("task:4");
-    expect(selected?.spans.map((part) => part.text).join("")).toContain("#4 worker-1");
+    expect(controller.state.selected).toBe("ping:e8");
+    await controller.key("x");
+    expect(controller.state.cleared).toContain("ping:e8");
   });
 
-  test("when the selected row goes away the cursor moves to its neighbour", async () => {
+  test("a vanished ping falls back to a remaining neighbour", async () => {
     const source = new FakeSource();
-    const { controller } = await loaded(source);
+    const earlier = { ...mention, seq: 8, ts: mention.ts - MINUTE };
+    source.pending = [mention, earlier];
+    const { controller } = await loaded(source, false);
 
-    controller.frame(40, 30);
-    expect(controller.state.selected).toBe("ping:e9");
-
-    source.pending = [];
+    await controller.key("p");
+    await controller.key("down");
+    expect(controller.state.selected).toBe("ping:e8");
+    source.pending = [mention];
     await controller.load();
-    controller.frame(40, 30);
+    await controller.key("x");
 
-    expect(controller.state.selected).toBe("task:4");
+    expect(controller.state.cleared).toContain("ping:e9");
   });
 
   test("x is required to dismiss a ping even when there is no thread", async () => {
     const source = new FakeSource();
+    source.statusValue.me.role = "owner";
 
     source.pending = [
       {
@@ -602,7 +663,7 @@ describe("beachbar watch: pings and selection", () => {
 
     expect(await controller.key("x")).toBe("redraw");
     expect(pingCount(controller.state, NOW)).toBe(1);
-    controller.frame(40, 30);
+    controller.resize(40);
     expect(await controller.key("x")).toBe("redraw");
     expect(pingCount(controller.state, NOW)).toBe(0);
     expect(source.opened).toEqual([]);
@@ -653,16 +714,14 @@ describe("beachbar watch: loading", () => {
 
   test("one failed read keeps the rest of the board and shows the error", async () => {
     const source = new FakeSource();
-    const { controller } = await loaded(source);
-
+    const { controller } = await loaded(source, false);
     source.failAgents = true;
     await controller.load();
 
-    const text = frameText(controller.frame(40, 16));
-
+    const text = await liveText(controller, 100, 26);
     expect(controller.state.snapshot?.agents).toHaveLength(1);
-    expect(text).toContain("Tasks 1 open · 1 taken");
-    expect(text.split("\n").at(-1)).toBe("agents read failed");
+    expect(text).toContain("Add a rate limiter");
+    expect(text.trimEnd().split("\n").at(-1)).toContain("agents read failed");
   });
 
   test("a thread that arrives after the viewer left is dropped", async () => {
@@ -700,10 +759,10 @@ describe("beachbar watch: loading", () => {
 
     expect(source.statusCalls).toBe(calls);
     expect(controller.state.connection).toBe("signed-out");
-    expect(frameText(controller.frame(40, 8)).split("\n").at(-1)).toBe(
+    expect(compactText(controller, 40, 8).split("\n").at(-1)).toBe(
       "token refused · renew it, then restart",
     );
-    expect(frameText(controller.frame(40, 8))).toContain("× signed out");
+    expect(compactText(controller, 40, 8)).toContain("× signed out");
     expect(controller.tabStatus().state).toBe("error");
   });
 
@@ -717,11 +776,11 @@ describe("beachbar watch: loading", () => {
     };
 
     const { controller } = await loaded(source);
-    const header = frameText(controller.frame(80, 8)).split("\n")[0] ?? "";
+    const header = compactText(controller, 80, 8).split("\n")[0] ?? "";
 
     expect(header).toContain("archived");
     expect(header).toContain("token ends in 2h");
-    expect(frameText(controller.frame(30, 8)).split("\n")[0]).toEndWith("● live");
+    expect(compactText(controller, 30, 8).split("\n")[0]).toEndWith("● live");
   });
 
   test("a full task read shows a plus", async () => {
@@ -734,7 +793,7 @@ describe("beachbar watch: loading", () => {
 
     const { controller } = await loaded(source);
 
-    expect(frameText(controller.frame(40, 10))).toContain("Tasks 100+ open · 0+ taken");
+    expect(compactText(controller, 40, 10)).toContain("Tasks 100+ open · 0+ taken");
   });
 });
 
@@ -804,6 +863,8 @@ describe("themes", () => {
     expect(BUILT_IN_THEMES).toEqual([
       "terminal",
       "mono",
+      "beachbar",
+      "ocean",
       "tide",
       "sand",
       "catppuccin-mocha",
@@ -929,59 +990,412 @@ describe("Rex tab status", () => {
   });
 });
 
-describe("stacked watch", () => {
-  test("uses theme roles for sections and status with neutral row titles", async () => {
-    const { controller } = await loaded(new FakeSource(), false);
-    const spans = controller.frame(90, 40).lines.flatMap((row) => row.spans);
+describe("Watch owner actions", () => {
+  test("shows the owner actions for each task state", () => {
+    const viewer = status();
+    viewer.me = { ...viewer.me, name: "syn", role: "owner" };
 
-    expect(spans).toContainEqual({ text: "Pings", role: "ping" });
-    expect(spans).toContainEqual({ text: "Tasks", role: "accent" });
-    expect(spans).toContainEqual({ text: "Activity", role: "info" });
-    expect(spans).toContainEqual({ text: "Open", role: "positive" });
-    expect(spans).toContainEqual({ text: "Write the docs for the limiter", role: "heading" });
+    expect(ownerActions(task(1, "open", "Open"), viewer)).toEqual(["reply", "take", "assign"]);
+    expect(ownerActions(task(2, "taken", "Mine", "syn"), viewer)).toEqual([
+      "reply",
+      "done",
+      "release",
+    ]);
+    const held = task(3, "taken", "Held", "worker-1");
+
+    expect(ownerActions(held, viewer)).toEqual(["reply", "reopen", "assign"]);
+    expect(ownerActions({ ...held, stale: true }, viewer)).toEqual([
+      "reply",
+      "reopen",
+      "assign",
+      "take",
+    ]);
+    expect(ownerActions(task(4, "done", "Done"), viewer)).toEqual(["reply", "reopen"]);
   });
 
-  test("opens sections and returns to the selected waiting ping after reading its thread", async () => {
-    const source = new FakeSource();
+  test.each(["worker", "lead", "observer", "archived"] as const)(
+    "shows read-only mode for %s",
+    async (mode) => {
+      const source = new FakeSource();
+      source.statusValue.me.role = mode === "archived" ? "owner" : mode;
+      source.statusValue.board.archived = mode === "archived";
 
-    source.pending = [
-      mention,
-      {
-        ...mention,
-        seq: 10,
-        ts: mention.ts - 1,
-        message: message(8, "worker-1", "Already visible. Here is the additional context."),
-      },
-    ];
+      const { controller } = await loaded(source, false);
+      const frame = await liveText(controller, 100, 30);
+
+      expect(frame).toContain(`read-only (${mode})`);
+      expect(frame).not.toContain("Message #general");
+      expect(ownerActions(task(1, "open", "Open"), source.statusValue)).toEqual([]);
+    },
+  );
+});
+
+describe("interactive Watch layout and navigation", () => {
+  test("loads completed tasks only when needed and filters Active, Done and All", async () => {
+    const source = new FakeSource();
+    const read: string[] = [];
+    source.tasks = async (state) => {
+      read.push(state);
+
+      const tasks = [
+        task(1, "open", "Open task"),
+        task(2, "taken", "Taken task", "worker-1"),
+        { ...task(3, "done", "Completed task"), settledAt: NOW },
+      ];
+
+      return tasks.filter((entry) => entry.state === state);
+    };
 
     const { controller } = await loaded(source, false);
-    const frame = () => frameText(controller.frame(60, 20));
 
-    expect(frame()).toContain("1 more ping");
-    expect(frame()).toContain("Add a rate limiter");
-    expect(await controller.key("space")).toBe("none");
-    await controller.key("down");
+    const taskIds = () => {
+      const snapshot = controller.state.snapshot;
 
-    await controller.key("return");
-    expect(controller.state.section).toBe("pings");
-    expect(frame()).not.toContain("Tasks");
-    const selection = controller.frame(60, 20).selection;
+      if (snapshot === null) throw new Error("Watch did not load");
 
+      return taskRows(snapshot, NOW, controller.state.taskFilter).map(({ id }) => id);
+    };
+
+    const completedReads = () => read.filter((state) => state === "done").length;
+
+    expect(read).toEqual(["open", "taken"]);
+    expect(controller.state.doneStatus).toBe("idle");
+    await controller.events([posted(20, "An earlier task ends", { type: "task.done" })]);
+    expect(completedReads()).toBe(0);
+    await controller.key("T");
+    expect(controller.state.taskFilter).toBe("active");
+    expect(taskIds()).toEqual([1, 2]);
+    expect(controller.state.doneStatus).toBe("ready");
+    expect(completedReads()).toBe(1);
+
+    await controller.key("f");
+    expect(controller.state.taskFilter).toBe("done");
+    expect(controller.state.selected).toBe("task:3");
+    expect(taskIds()).toEqual([3]);
+    await controller.key("right");
+    expect(controller.state.taskFilter).toBe("all");
+    expect(taskIds()).toEqual([1, 2, 3]);
+    await controller.dispatch({
+      kind: "command",
+      command: { kind: "filter", filter: "done" },
+      pane: "feed",
+    });
+    expect(controller.state.taskFilter).toBe("done");
+    expect(completedReads()).toBe(1);
     await controller.key("return");
     await controller.opened();
-    expect(frame()).toContain("worker-1 ·");
-    expect(frame()).toContain("should the limiter be per route?");
+    expect(source.opened).toEqual([3]);
     await controller.key("escape");
-    expect(controller.state.section).toBe("pings");
-    expect(controller.frame(60, 20).selection).toEqual(selection);
-    expect(pingCount(controller.state, NOW)).toBe(2);
+    expect(controller.state.taskFilter).toBe("done");
+    expect(controller.state.selected).toBe("task:3");
+
+    await controller.events([posted(21, "A regular message")]);
+    expect(completedReads()).toBe(1);
+    await controller.events([posted(22, "Another completed task", { type: "task.done" })]);
+    expect(completedReads()).toBe(2);
+  });
+
+  test("reconciles task state changes across parallel reads and stale read fallbacks", async () => {
+    const source = new FakeSource();
+    const open = task(1, "open", "Recently taken");
+    const taken = task(2, "taken", "Recently completed", "worker-1");
+    const recentlyTaken = { ...open, state: "taken", holder: "worker-2", takenAt: NOW } as const;
+    const completed = { ...taken, state: "done", settledAt: NOW } as const;
+    const reopened = { ...taken, state: "open", holder: null, takenAt: null } as const;
+    let stage = "initial";
+
+    source.tasks = async (state) => {
+      if (stage === "initial") {
+        if (state === "open") return [open];
+
+        if (state === "taken") return [taken];
+
+        return [];
+      }
+
+      if (stage === "settle") {
+        if (state === "open")
+          throw new BoardError("UNAVAILABLE", "flaky", "Open tasks unavailable");
+
+        if (state === "taken") return [recentlyTaken, taken];
+
+        return [completed];
+      }
+
+      if (state === "done") throw new BoardError("UNAVAILABLE", "flaky", "Done tasks unavailable");
+
+      return state === "open" ? [reopened] : [recentlyTaken];
+    };
+
+    const { controller } = await loaded(source, false);
+    await controller.key("T");
+    const tasks = () => controller.state.snapshot?.tasks.map(({ id, state }) => [id, state]).sort();
+    stage = "settle";
+    await controller.events([posted(20, "Task done", { type: "task.done", task: completed })]);
+    expect(tasks()).toEqual([
+      [1, "taken"],
+      [2, "done"],
+    ]);
+    stage = "reopen";
+    await controller.events([
+      posted(21, "Task reopened", { type: "task.reopened", task: reopened }),
+    ]);
+    expect(tasks()).toEqual([
+      [1, "taken"],
+      [2, "open"],
+    ]);
+  });
+
+  test("narrow Escape opens the sidebar at the top level and returns through it", async () => {
+    const { controller } = await loaded(new FakeSource(), false);
+    controller.resize(46);
+
+    expect(await controller.key("backspace")).toBe("none");
+    expect(await controller.key("escape")).toBe("redraw");
+    expect(controller.state.screen).toBe("sidebar");
+    expect(controller.state.sidebarPlace).toBe("channel:general");
+    expect(await controller.key("escape")).toBe("redraw");
+    expect(controller.state.screen).toBe("channel");
+  });
+
+  test("opens an agent's held task and starts or visits their direct channel", async () => {
+    const source = new FakeSource();
+    source.statusValue.me = { ...source.statusValue.me, name: "owner", role: "owner" };
+    const writes: Array<[string, string]> = [];
+
+    const channel = {
+      name: "dm:owner:worker-1",
+      visibility: "private",
+      createdBy: "owner",
+      members: ["owner", "worker-1"],
+    } as const;
+
+    const channels = await source.channels();
+    source.channels = async () => channels;
+
+    const writer = fakeWriter({
+      dm: async (recipient, body) => {
+        writes.push([recipient, body]);
+        channels.push({ ...channel, members: [...channel.members] });
+
+        return {
+          message: { ...message(21, "owner", body), channel: channel.name },
+          task: null,
+          warnings: [],
+        };
+      },
+    });
+
+    const controller = new WatchController(source, { now: () => NOW, writer });
+    await controller.load();
+    await controller.key("a");
+    await controller.key("return");
+    expect(agentProfile(controller.state)?.lastSeen).toBe(NOW - MINUTE);
+    expect(agentRows(controller.state)[0]?.key).toBe("agent-task:4");
+    await controller.key("return");
+    await controller.opened();
+    expect(source.opened).toEqual([4]);
     await controller.key("escape");
-    expect(controller.state.section).toBeNull();
+
+    await controller.key("n");
+    expect(controller.state.action).toMatchObject({
+      kind: "input",
+      form: { action: "dm", recipient: "worker-1" },
+    });
+    await controller.key("escape");
+    await controller.key("d");
+    expect(controller.state.action).toMatchObject({ kind: "input", form: { action: "dm" } });
+    await controller.submit("Please check the handoff");
+    expect(controller.state.channel?.name).toBe(channel.name);
+    expect(writes).toEqual([["worker-1", "Please check the handoff"]]);
+    await controller.key("escape");
+    await controller.key("d");
+    expect(controller.state.channel?.name).toBe(channel.name);
+    expect(controller.state.action).toBeNull();
+    expect(writes).toHaveLength(1);
+
+    source.statusValue.me.role = "worker";
+    await controller.load();
+    await controller.key("escape");
+    expect(await controller.key("n")).toBe("none");
+    expect(writes).toHaveLength(1);
+  });
+
+  test("creates a channel from the channel list and cycles open and private channels", async () => {
+    const source = new FakeSource();
+    source.statusValue.me = { ...source.statusValue.me, name: "owner", role: "owner" };
+
+    const channels: Channel[] = [
+      ...(await source.channels()),
+      { name: "website", visibility: "private", createdBy: "owner", members: ["owner"] },
+    ];
+
+    source.channels = async () => channels;
+    const writes: Array<[string, boolean, string[]]> = [];
+
+    const writer = fakeWriter({
+      createChannel: async (name, isPrivate, members) => {
+        writes.push([name, isPrivate, members]);
+        const channel: Channel = { name, visibility: "open", createdBy: "owner", members };
+        channels.push(channel);
+
+        return channel;
+      },
+    });
+
+    const controller = new WatchController(source, { now: () => NOW, writer });
+
+    await controller.load();
+    await controller.key("c");
+    expect(controller.state.selected).toBe("channel:general");
+    await controller.key("n");
+    expect(controller.state.action).toMatchObject({
+      kind: "input",
+      form: { action: "createChannel" },
+    });
+    await controller.submit("Invalid channel");
+    expect(controller.state.actionError).toMatch(/^Bad channel name/);
+    expect(writes).toEqual([]);
+    await controller.submit("#design");
+    expect(writes).toEqual([["design", false, []]]);
+    expect(controller.state.channel?.name).toBe("design");
+    await controller.key("]");
+    expect(controller.state.channel?.name).toBe("website");
+    await controller.key("[");
+    expect(controller.state.channel?.name).toBe("design");
+    await controller.key("c");
+    expect(controller.state.selected).toBe("channel:design");
+
+    source.statusValue.me.role = "worker";
+    await controller.load();
+    expect(await controller.key("C")).toBe("none");
+    expect(await controller.key("n")).toBe("none");
+    expect(writes).toHaveLength(1);
+  });
+
+  test("jump resolves prefixed results locally and only searches plain words", async () => {
+    const source = new FakeSource();
+    const search = source.search.bind(source);
+    const { promise: searched, resolve } = Promise.withResolvers<void>();
+
+    source.search = async (query) => {
+      const matches = await search(query);
+      resolve();
+
+      return matches;
+    };
+
+    const { controller } = await loaded(source, false);
+    controller.resize(100);
+    await controller.key("tab");
+    const focus = controller.state.focus;
+
+    await controller.key("/", false);
+
+    for (const query of ["#4", "@worker", "#gen", "li"]) {
+      controller.updateInput(query);
+      expect(controller.state.jump?.query).toBe(query);
+    }
+
+    controller.updateInput("#4");
+    expect(controller.state.jump?.results[0]?.label).toContain("#4");
+    expect(source.searchCalls).toEqual([]);
+    controller.updateInput("limiter");
+    await searched;
+    expect(source.searchCalls).toEqual(["limiter"]);
+    await controller.key("escape");
+
+    expect(controller.state.jump).toBeNull();
+    expect(controller.state.focus).toBe(focus);
+    expect(source.peeks.every(Boolean)).toBe(true);
+  });
+
+  test("jump lists open and taken tasks before recently completed tasks", async () => {
+    const source = new FakeSource();
+
+    const tasks = [
+      { ...task(7, "done", "Earlier task"), settledAt: NOW - 2 * MINUTE },
+      task(6, "taken", "Taken task", "worker-1"),
+      { ...task(3, "done", "Latest task"), settledAt: NOW - MINUTE },
+      task(5, "open", "Open task"),
+    ];
+
+    source.tasks = async (state) => tasks.filter((entry) => entry.state === state);
+
+    const { controller } = await loaded(source, false);
+    await controller.key("/");
+    controller.updateInput("task");
+    await controller.load();
+
+    const jump = controller.state.jump?.results.filter((entry) => entry.group === "Tasks");
+
+    expect(jump?.map((entry) => entry.key)).toEqual(["task:5", "task:6", "task:3", "task:7"]);
+    await controller.key("escape");
+  });
+
+  test("empty Jump lists the last five unique destinations before places needing attention", async () => {
+    const source = new FakeSource();
+
+    const tasks = [
+      task(5, "open", "Ready to pick up"),
+      task(6, "taken", "In progress", "worker-1"),
+      task(7, "done", "Already finished"),
+    ];
+
+    source.tasks = async (state) => tasks.filter((entry) => entry.state === state);
+    source.channels = async () =>
+      ["general", "alpha", "beta", "gamma"].map((name) => ({
+        name,
+        visibility: "open",
+        createdBy: "owner",
+        members: [],
+      }));
+    source.agentsValue[0] = {
+      name: "worker-1",
+      role: "lead",
+      presence: "online",
+      holding: [6],
+      lastSeen: NOW - MINUTE,
+      status: null,
+    };
+
+    const { controller } = await loaded(source, false);
+    controller.openThread(21);
+    await controller.opened();
+    controller.navigate(null, { channel: "alpha" });
+    controller.navigate(null, { channel: "beta" });
+    await controller.key("/");
+    controller.updateInput("@worker-1");
+    await controller.key("return");
+    controller.navigate(null, { channel: "gamma" });
+    controller.navigate(null, { channel: "alpha" });
+    await controller.key("/");
+
+    const results = controller.state.jump?.results;
+    const recent = results?.filter(({ group }) => group === "Recent").map(({ key }) => key);
+    const needs = results?.filter(({ group }) => group === "Needs you").map(({ key }) => key);
+
+    expect(results?.[0]?.group).toBe("Recent");
+    expect(recent).toEqual([
+      "recent:channel:alpha",
+      "recent:channel:gamma",
+      "recent:agent:worker-1",
+      "recent:channel:beta",
+      "recent:thread:21",
+    ]);
+    expect(needs).toEqual(["task:5"]);
+    expect(results?.some(({ key }) => key === "task:7")).toBe(false);
+
+    const visible = await liveText(controller, 160, 36);
+
+    expect(visible).toMatch(/● .*LEAD.*holding #6/);
+
+    await controller.key("escape");
   });
 
   test("opens an agent's visible messages and keeps the selection when leaving a thread", async () => {
     const source = new FakeSource();
-    const reads: Array<[string, number | null]> = [];
+    const reads: Array<[string, number]> = [];
 
     source.agentsValue.push({
       name: "worker-2",
@@ -991,22 +1405,22 @@ describe("stacked watch", () => {
       status: null,
       holding: [],
     });
-    source.agentMessages = async (author, before) => {
-      reads.push([author, before]);
+    source.recentAgentMessages = async (author, limit) => {
+      reads.push([author, limit]);
 
       return [{ ...message(42, "worker-2", "A short DM."), channel: "dm:owner:worker-2" }];
     };
 
     const { controller } = await loaded(source, false);
-    const frame = () => frameText(controller.frame(65, 20));
+    const frame = () => liveText(controller, 65, 20);
 
     await controller.key("a");
-    expect(frame()).toContain("Last seen 3h ago");
+    expect(await frame()).toContain("○ worker-2");
     await controller.key("down");
     await controller.key("return");
-    expect(reads).toEqual([["worker-2", null]]);
-    expect(frame()).toContain("dm owner + worker-2");
-    expect(frame()).toContain("A short DM.");
+    expect(reads).toEqual([["worker-2", 10]]);
+    expect(await frame()).toContain("dm owner + worker-2");
+    expect(await frame()).toContain("A short DM.");
     await controller.key("return");
     await controller.opened();
     expect(source.opened).toEqual([42]);
@@ -1016,43 +1430,43 @@ describe("stacked watch", () => {
     expect(controller.state.selected).toBe("agent:worker-2");
   });
 
-  test("loads older agent messages once and shows progress", async () => {
+  test("loads ten recent messages for the selected agent and preserves the request scope", async () => {
     const source = new FakeSource();
-    const reads: Array<number | null> = [];
+    const reads: [string, number][] = [];
     let deliver!: (messages: Message[]) => void;
 
-    const older = new Promise<Message[]>((resolve) => {
+    const recent = new Promise<Message[]>((resolve) => {
       deliver = resolve;
     });
 
-    source.agentMessages = async (_author, before) => {
-      reads.push(before);
+    source.recentAgentMessages = async (author, limit) => {
+      reads.push([author, limit]);
 
-      return before === null
-        ? Array.from({ length: 51 }, (_, index) => message(60 - index, "worker-1", "Recent"))
-        : older;
+      return recent;
     };
 
     const { controller } = await loaded(source, false);
+    controller.resize(60);
 
     await controller.key("a");
     await controller.key("return");
+    expect(await liveText(controller, 60, 20)).toContain("Loading messages…");
+    await controller.key("f5");
+    expect(reads).toEqual([["worker-1", 10]]);
 
-    for (let page = 0; page < 10; page += 1) await controller.key("pagedown");
+    const finished = new Promise<void>((resolve) => {
+      controller.onChange = () => {
+        if (controller.state.agent?.loading === false) resolve();
+      };
+    });
 
-    expect(frameText(controller.frame(60, 20))).toContain("Older messages…");
+    deliver(Array.from({ length: 12 }, (_, index) => message(49 + index, "worker-1", "Recent")));
+    await finished;
 
-    const request = controller.key("return");
-
-    await controller.key("return");
-    expect(frameText(controller.frame(60, 20))).toContain("Loading older messages…");
-    expect(reads).toEqual([null, 11]);
-
-    deliver([message(10, "worker-1", "Older")]);
-    await request;
-    expect(controller.state.agent?.messages).toHaveLength(51);
-    expect(controller.state.selected).toBe("agent-message:10");
-    expect(frameText(controller.frame(60, 20))).not.toContain("Older messages…");
+    expect(controller.state.agent?.messages.map(({ id }) => id)).toEqual([
+      60, 59, 58, 57, 56, 55, 54, 53, 52, 51,
+    ]);
+    expect(await liveText(controller, 60, 20)).not.toContain("Older messages");
   });
 
   test("browses private channels using the board's scoped thread read", async () => {
@@ -1071,7 +1485,7 @@ describe("stacked watch", () => {
     ];
 
     const { controller } = await loaded(source, false);
-    const frame = () => frameText(controller.frame(60, 20));
+    const frame = () => liveText(controller, 60, 20);
 
     source.threads = async function (channel?: string | null) {
       reads.push(channel ?? "");
@@ -1080,11 +1494,11 @@ describe("stacked watch", () => {
     };
 
     await controller.key("c");
-    expect(frame()).toContain("Private · owner, worker");
+    expect(await frame()).toContain("# dm-owner-worker private");
     await controller.key("down");
     await controller.key("return");
     expect(reads).toEqual(["dm-owner-worker"]);
-    expect(frame()).toContain("Add a rate limiter");
+    expect(await frame()).toContain("Add a rate limiter");
     await controller.key("return");
     await controller.opened();
     await controller.key("escape");
@@ -1095,91 +1509,87 @@ describe("stacked watch", () => {
 });
 
 describe("on OpenTUI", () => {
-  test("draws the frame and reacts to keys in a real renderer", async () => {
+  test("preserves multiline drafts and input position through live resize", async () => {
     const tui = await import("@opentui/core");
     const { createTestRenderer } = await import("@opentui/core/testing");
     const { mount } = await import("../src/watch/app");
-    const setup = await createTestRenderer({ width: 40, height: 16 });
+
+    await using setup = await createTestRenderer({ width: 46, height: 28, kittyKeyboard: true });
+
     const source = new FakeSource();
-    const writes: string[] = [];
     const replies: Array<{ body: string; replyTo: number | null }> = [];
-    source.pending = [{ ...mention, reason: "thread" }];
+    const root = message(4, "syn", "Verify the redesign");
+    const open = task(4, "open", root.body);
+    let rejectSend = true;
+    let quit = false;
 
-    const taken = task(4, "taken", "Add a rate limiter", "lead");
-    let managed = task(4, "open", taken.brief);
-
-    source.tasks = async (state) => (managed.state === state ? [managed] : []);
-    source.thread = async (id) => ({
-      root: message(id, "owner", taken.brief),
-      task: managed,
-      replies: [],
-    });
+    source.statusValue.me = { ...source.statusValue.me, role: "owner", name: "syn" };
+    source.thread = async () => ({ root, task: open, replies: [] });
 
     const controller = new WatchController(source, {
       now: () => NOW,
       writer: {
-        addTask: async (_channel, body) => {
-          writes.push(body);
-
-          return { message: message(11, "lead", body), task: null, warnings: [] };
-        },
-        done: async (_id, note) => {
-          writes.push(note);
-
-          return (managed = { ...taken, state: "done" });
-        },
-        reopen: async () => (managed = { ...taken, state: "open", holder: null }),
-        release: async () => (managed = { ...taken, state: "open", holder: null }),
+        createChannel: async (name) => ({
+          name,
+          visibility: "open",
+          createdBy: "lead",
+          members: [],
+        }),
+        addTask: async (_channel, body) => ({
+          message: message(11, "syn", body),
+          task: null,
+          warnings: [],
+        }),
+        dm: async (_recipient, body) => ({
+          message: message(13, "syn", body),
+          task: null,
+          warnings: [],
+        }),
+        take: async () => open,
+        done: async () => open,
+        reopen: async () => open,
+        release: async () => open,
+        assign: async () => open,
+        deleteMessage: async () => root,
         post: async ({ body, replyTo }) => {
+          if (rejectSend)
+            throw new BoardError("UNAVAILABLE", "retry", "Write temporarily unavailable");
+
           replies.push({ body, replyTo });
 
-          return { message: message(12, "lead", body, replyTo), task: null, warnings: [] };
+          return { message: message(12, "syn", body, replyTo), task: null, warnings: [] };
         },
       },
     });
 
     await controller.load();
     controller.connection("live");
+    controller.openThread(4);
+    await controller.opened();
+
     const reports: string[] = [];
-    let quit = false;
+    const theme = loadTheme("ocean", {});
 
     mount(
       tui,
       setup.renderer,
       controller,
-      loadTheme("tide", {}),
+      theme,
       (state, text) => reports.push(`${state} ${text}`),
       () => {
         quit = true;
       },
     );
 
-    await setup.renderOnce();
+    const input = () => setup.renderer.root.findDescendantById("watch-thread-composer-editor");
+    const jump = () => setup.renderer.root.findDescendantById("watch-jump");
 
-    const board = setup.captureCharFrame();
-
-    // OpenTUI measures ↩ as one cell. The selected row should still reach the last column.
-    const selected = setup
-      .captureSpans()
-      .lines.find((row) => row.spans.some((part) => part.text.includes("↩")));
-
-    expect(selected?.spans.map((part) => part.bg.toInts().slice(0, 3))).toEqual(
-      selected?.spans.map(() => [43, 66, 86]),
-    );
-    expect(selected?.spans.reduce((width, part) => width + part.width, 0)).toBe(40);
-
-    expect(board).toContain("fix-auth · lead");
-    expect(board).toContain("Pings  1 waiting");
-    expect(reports.at(-1)).toBe("blocked fix-auth: 1 ping");
-
-    // A lone Esc reaches the app only after the parser's escape-sequence timeout.
-    const until = async (predicate: (frame: string) => boolean): Promise<string> => {
+    // A lone Esc can reach the app after the parser's escape-sequence timeout.
+    const until = async (predicate: () => boolean): Promise<void> => {
       for (let attempt = 0; attempt < 100; attempt += 1) {
         await setup.renderOnce();
 
-        const frame = setup.captureCharFrame();
-
-        if (predicate(frame)) return frame;
+        if (predicate()) return;
 
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
@@ -1187,81 +1597,82 @@ describe("on OpenTUI", () => {
       throw new Error(`frame never matched:\n${setup.captureCharFrame()}`);
     };
 
-    setup.mockInput.pressKey("?");
-    await until((frame) => frame.includes("Watch help") && frame.includes("↑↓ / j k  Move"));
-
-    setup.mockInput.pressEscape();
-    await until((frame) => frame.includes("Pings  1 waiting"));
-
     setup.mockInput.pressKey("r");
-    await until((frame) => frame.includes("Reply to #4"));
-    expect(await controller.submit("界".repeat(6_000))).toBe("redraw");
-    expect(frameText(controller.frame(80, 16))).toContain("1616 UTF-8 bytes over");
-    expect(controller.navigate(5)).toBe("redraw");
-    expect(await controller.submit("This was meant for #4")).toBe("none");
+    await until(() => input() instanceof tui.TextareaRenderable);
+
+    const editor = input();
+
+    if (!(editor instanceof tui.TextareaRenderable)) throw new Error("Composer was not mounted");
+
+    expect(editor).not.toBeInstanceOf(tui.InputRenderable);
+    expect(setup.captureCharFrame()).toContain("Reply as syn");
+
+    const narrowLeft = editor.x;
+
+    await setup.mockInput.typeText("first line");
+    setup.mockInput.pressEnter({ shift: true });
+    await setup.mockInput.typeText("second line");
+
+    const draft = "first line\nsecond line";
+
+    expect(editor.plainText).toBe(draft);
     expect(replies).toEqual([]);
-    await controller.opened();
 
-    expect(controller.navigate(null)).toBe("redraw");
-    setup.mockInput.pressKey("r");
-    await until((frame) => frame.includes("Reply to #4"));
-    await setup.mockInput.typeText("Use per-route limits");
-    setup.mockInput.pressEnter();
-    await until((frame) => frame.includes("Replied to #4"));
-    expect(replies).toEqual([{ body: "Use per-route limits", replyTo: 4 }]);
+    setup.resize(160, 30);
+    await until(() => editor.x !== narrowLeft);
+    expect(input()).toBe(editor);
+    expect(editor.plainText).toBe(draft);
 
-    setup.mockInput.pressEnter();
-    await until((frame) => frame.includes("esc back"));
+    const surface = setup
+      .captureSpans()
+      .lines[0]?.spans.map((part) => part.bg.toInts().slice(0, 3));
+
+    expect(surface).toContainEqual(
+      themeColor(tui, theme.styles.text.bg, true).toInts().slice(0, 3),
+    );
+    expect(reports).toContain("blocked fix-auth: 1 ping");
 
     setup.mockInput.pressEscape();
-    await until((frame) => frame.includes("x Dismiss") && frame.includes("Pings  1 waiting"));
+    await until(() => input() === undefined);
+    setup.mockInput.pressKey("r");
+    await until(() => input() instanceof tui.TextareaRenderable);
 
-    expect(reports.at(-1)).toBe("blocked fix-auth: 1 ping");
+    const restored = input();
 
-    setup.mockInput.pressKey("x");
-    await until((frame) => frame.includes("Pings  0 waiting"));
-    expect(reports.at(-1)).toBe("idle fix-auth: 1 open task");
+    if (!(restored instanceof tui.TextareaRenderable)) throw new Error("Composer was not restored");
 
-    setup.mockInput.pressKey("n");
-    await until((frame) => frame.includes("New task in #general"));
-    await setup.mockInput.typeText("Run QA queue");
+    expect(restored.plainText).toBe(draft);
+
     setup.mockInput.pressEnter();
-    await until((frame) => frame.includes("Task #11 added"));
+    await until(() => setup.captureCharFrame().includes("Write temporarily unavailable"));
+    expect(restored.plainText).toBe(draft);
+    expect(replies).toEqual([]);
 
-    expect(writes).toEqual(["Run QA queue"]);
-    expect(quit).toBe(false);
+    rejectSend = false;
+    setup.mockInput.pressEnter();
+    await until(() => input() === undefined && replies.length === 1);
+    expect(replies).toEqual([{ body: draft, replyTo: 4 }]);
 
-    expect(await controller.key("m")).toBe("none");
-    expect(await controller.key("R")).toBe("redraw");
-    expect(frameText(controller.frame(40, 16))).toContain("Reply to #4");
-    await controller.key("escape");
+    setup.mockInput.pressKey("k", { ctrl: true });
+    await until(() => jump() instanceof tui.InputRenderable);
+    await setup.mockInput.typeText("#gen");
+    await until(() =>
+      setup
+        .captureSpans()
+        .lines.some((row) =>
+          row.spans.some(
+            (part) =>
+              part.text.includes("gen") && (part.attributes & tui.TextAttributes.UNDERLINE) !== 0,
+          ),
+        ),
+    );
+    setup.mockInput.pressEscape();
+    await until(() => jump() === undefined);
 
-    managed = taken;
-    await controller.key("f5");
-    setup.mockInput.pressKey("m");
-
-    const menu = await until((frame) => frame.includes("Mark done"));
-
-    expect(menu).toContain("Release task");
-    expect(menu).not.toMatch(/Take task|Completed tasks|New task|Reply/);
-    await controller.key("return");
-
-    expect(await controller.submit("   ")).toBe("redraw");
-    expect(frameText(controller.frame(40, 16))).toContain("Enter some text");
-    expect(await controller.submit("Verified the fix")).toBe("redraw");
-    expect(writes).toEqual(["Run QA queue", "Verified the fix"]);
-    expect(managed.state).toBe("done");
-
-    controller.openThread(4);
-    await controller.opened();
-    await controller.key("m");
-    expect(frameText(controller.frame(40, 16))).toContain("Reopen task");
-    await controller.key("return");
-
-    expect(managed.state).toBe("open");
+    setup.mockInput.pressKey("t", { shift: true });
+    await until(() => controller.state.screen === "tasks");
 
     setup.mockInput.pressKey("q");
     await until(() => quit);
-    await setup.dispose();
   });
 });

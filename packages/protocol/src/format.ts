@@ -108,7 +108,7 @@ export function formatThreads(threads: ThreadSummary[], now: number): string {
 }
 
 /** A guard event's detail, or null when it is missing or not JSON the board would write. */
-function guardDetail(event: BoardEvent): GuardDetail | null {
+export function guardDetail(event: BoardEvent): GuardDetail | null {
   try {
     const parsed = GuardDetail.safeParse(JSON.parse(event.detail ?? "null"));
 
@@ -168,6 +168,8 @@ function describeEvent(event: BoardEvent): string {
       return `task #${task?.id ?? "?"} created by ${event.actor}${where}:\n${indent(task?.brief ?? "")}`;
     case "task.taken":
       return `task #${task?.id ?? "?"} taken by ${event.actor}${event.detail === null ? "" : ` (${event.detail})`}`;
+    case "task.take_refused":
+      return `${event.actor} tried #${task?.id ?? "?"} → held by ${event.detail ?? "someone"}`;
     case "task.done":
       return `task #${task?.id ?? "?"} done by ${event.actor}:\n${indent(message?.body ?? "")}`;
     case "task.released":

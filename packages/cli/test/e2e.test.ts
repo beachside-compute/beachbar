@@ -6,10 +6,19 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
+import * as tui from "@opentui/core";
+import { createTestRenderer } from "@opentui/core/testing";
 
+import type { BoardEvent } from "@beachside-internal/beachbar-protocol";
+
+import type { BoardClient } from "../src/client";
 import type { Environment } from "../src/config";
 import { boardFromEnv, openSavedBoard } from "../src/lib";
 import { run } from "../src/run";
+import { mount } from "../src/watch/app";
+import { loadTheme } from "../src/watch/theme";
+import { WatchController } from "../src/watch/controller";
+import { sidebarRows } from "../src/watch/model";
 import { ADMIN_KEY, type LocalWorker, startLocalWorker } from "./local-worker";
 
 interface Captured {
@@ -35,6 +44,47 @@ async function cli(argv: string[], env: Environment, stdin = ""): Promise<Captur
   });
 
   return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+function liveEvents(client: BoardClient, marker: string, taskRefusals: boolean) {
+  const events: BoardEvent[] = [];
+
+  const subscription = client.subscription({
+    mode: "all",
+    thread: null,
+    once: false,
+    peek: true,
+    timeoutMs: 10_000,
+    taskRefusals,
+  });
+
+  let ready: () => void = () => {};
+
+  const connected = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+
+  const finished = subscription.run(10_000, (frame) => {
+    ready();
+
+    if (frame.type !== "events") return false;
+
+    events.push(...frame.events);
+
+    return frame.events.some((event) => event.message?.body === marker);
+  });
+
+  return {
+    connected: Promise.race([
+      connected,
+      finished.then(() => {
+        throw new Error("The live subscription closed before it was ready.");
+      }),
+    ]),
+    finished,
+    events,
+    close: () => subscription.close(),
+  };
 }
 
 const Minted = z.object({ data: z.object({ url: z.string(), token: z.string() }) });
@@ -247,6 +297,231 @@ describe("beachbar against a local Worker", () => {
 
     expect(json.out).toContain('"width":40');
   });
+
+  test("the owner's Watch composer posts a multiline reply", async () => {
+    const owner = openSavedBoard(ownerEnv).client;
+    const status = await owner.status();
+
+    const { message } = await owner.post({
+      channel: "general",
+      replyTo: null,
+      kind: "note",
+      body: "Watch composer integration",
+    });
+
+    const controller = new WatchController(owner, { writer: owner });
+
+    try {
+      await controller.load();
+      controller.resize(46);
+      controller.openThread(message.id);
+      await controller.opened();
+      await controller.key("r");
+      expect(controller.state.action).toMatchObject({
+        kind: "input",
+        form: { action: "reply", id: message.id },
+      });
+      await controller.submit("First line from Watch.\nSecond line.");
+
+      const reply = z
+        .object({
+          data: z.object({
+            replies: z.array(z.object({ author: z.string(), role: z.string(), body: z.string() })),
+          }),
+        })
+        .parse(JSON.parse((await cli(["--json", "read", `#${message.id}`], ownerEnv)).out));
+
+      expect(reply.data.replies).toContainEqual({
+        author: status.me.name,
+        role: "owner",
+        body: "First line from Watch.\nSecond line.",
+      });
+    } finally {
+      controller.stop();
+    }
+  }, 30_000);
+
+  test("the Watch can start a new direct message in the owner's conversation", async () => {
+    const owner = openSavedBoard(ownerEnv).client;
+    const { message } = await owner.dm("worker-1", "Opening a DM from the CLI.");
+    const controller = new WatchController(owner, { writer: owner });
+
+    try {
+      await controller.load();
+      controller.resize(46);
+      await controller.key("c");
+
+      const index = sidebarRows(controller.state)
+        .filter((entry) => entry.kind === "channel" || entry.kind === "direct")
+        .findIndex((entry) => "channel" in entry && entry.channel.name === message.channel);
+
+      expect(index).toBeGreaterThanOrEqual(0);
+
+      for (let row = 0; row < index; row += 1) await controller.key("down");
+
+      await controller.key("return");
+      expect(controller.state.channel?.name).toBe(message.channel);
+      await controller.key("n");
+      expect(controller.state.action).toMatchObject({
+        kind: "input",
+        form: { action: "dm", channel: message.channel, recipient: "worker-1" },
+      });
+      expect(await controller.key("tab")).toBe("none");
+      await controller.submit("Starting a separate DM in Watch.");
+      const roots = await boardFromEnv(agentEnv)?.threads(message.channel, 50);
+
+      expect(roots?.map(({ root }) => root.body)).toContain("Starting a separate DM in Watch.");
+    } finally {
+      controller.stop();
+    }
+  }, 30_000);
+
+  test("live guard and refused-take events respect viewer roles and stream opt-in", async () => {
+    const owner = openSavedBoard(ownerEnv).client;
+    const agent = boardFromEnv(agentEnv);
+
+    if (agent === null) throw new Error("Expected the test worker token.");
+
+    const { message } = await owner.addTask(
+      "general",
+      "Keep this task held for the live test.",
+      null,
+    );
+
+    const taskId = message.id;
+
+    await owner.take(taskId, null);
+    expect((await cli(["board", "guard", "enforce", "--checks", "secret"], ownerEnv)).code).toBe(0);
+
+    const marker = "End of the Watch activity privacy test.";
+    const current = liveEvents(owner, marker, true);
+    const legacy = liveEvents(owner, marker, false);
+    const workerEvents = liveEvents(agent, marker, true);
+    const streams = [current, legacy, workerEvents];
+
+    try {
+      await Promise.all(streams.map((stream) => stream.connected));
+      await expect(agent.take(taskId, null)).rejects.toMatchObject({ reason: "task_taken" });
+      await expect(
+        agent.post({
+          channel: "general",
+          replyTo: null,
+          kind: "note",
+          body: `deploy key ${["AKIA", "IOSFODNN7", "EXAMPLE"].join("")}`,
+        }),
+      ).rejects.toMatchObject({ reason: "guard_blocked" });
+      await owner.post({ channel: "general", replyTo: null, kind: "note", body: marker });
+
+      expect(await Promise.all(streams.map((stream) => stream.finished))).toEqual([
+        true,
+        true,
+        true,
+      ]);
+      expect(current.events).toContainEqual(
+        expect.objectContaining({
+          type: "task.take_refused",
+          channel: "general",
+          actor: "worker-1",
+          task: expect.objectContaining({ id: taskId }),
+        }),
+      );
+      expect(current.events).toContainEqual(
+        expect.objectContaining({
+          type: "guard.blocked",
+          channel: "general",
+          actor: "worker-1",
+          message: null,
+          task: null,
+        }),
+      );
+      expect(legacy.events.map((event) => event.type)).not.toContain("task.take_refused");
+      expect(legacy.events.map((event) => event.type)).toContain("guard.blocked");
+      expect(workerEvents.events.map((event) => event.type)).not.toContain("task.take_refused");
+      expect(workerEvents.events.map((event) => event.type)).not.toContain("guard.blocked");
+      expect((await owner.thread(taskId)).task?.holder).toBe((await owner.status()).me.name);
+    } finally {
+      for (const stream of streams) stream.close();
+
+      await cli(["board", "guard", "off"], ownerEnv);
+    }
+  }, 30_000);
+
+  test("Watch filters completed tasks, creates channels, and messages an agent", async () => {
+    const fixtureEnv = {
+      BEACHBAR_CONFIG: join(mkdtempSync(join(tmpdir(), "beachbar-watch-")), "config.json"),
+    };
+
+    expect(
+      (await cli(["login", "--url", worker.origin, "--admin-key", "-"], fixtureEnv, ADMIN_KEY))
+        .code,
+    ).toBe(0);
+    expect((await cli(["board", "create", "watch-check"], fixtureEnv)).code).toBe(0);
+
+    const minted = Minted.parse(
+      JSON.parse((await cli(["--json", "token", "mint", "worker-1"], fixtureEnv)).out),
+    );
+
+    const owner = openSavedBoard(fixtureEnv).client;
+
+    const agent = boardFromEnv({
+      BEACHBAR_URL: minted.data.url,
+      BEACHBAR_TOKEN: minted.data.token,
+    });
+
+    if (agent === null) throw new Error("Expected the test worker token.");
+
+    await agent.status();
+
+    const brief = "Completed Watch fixture";
+    const { message: completed } = await owner.addTask("general", brief, null);
+    await owner.take(completed.id, null);
+    await owner.done(completed.id, "Verified by the Watch integration test");
+
+    const controller = new WatchController(owner, { writer: owner });
+    await using screen = await createTestRenderer({ width: 46, height: 36 });
+
+    try {
+      await controller.load();
+      mount(tui, screen.renderer, controller, loadTheme("ocean", {}), null, () => {});
+      await controller.key("T");
+      screen.mockInput.pressKey("f");
+      await screen.waitForFrame((frame) => frame.includes(brief));
+      expect(controller.state.taskFilter).toBe("done");
+
+      await controller.key("C");
+      await controller.submit("watch-review");
+      expect(controller.state.channel?.name).toBe("watch-review");
+      expect(await owner.channels()).toContainEqual(
+        expect.objectContaining({ name: "watch-review" }),
+      );
+      await controller.key("]");
+      expect(controller.state.channel?.name).not.toBe("watch-review");
+
+      await controller.key("a");
+
+      const workerIndex = sidebarRows(controller.state)
+        .filter((row) => row.kind === "agent")
+        .findIndex((row) => row.agent.name === "worker-1");
+
+      expect(workerIndex).toBeGreaterThanOrEqual(0);
+
+      for (let row = 0; row < workerIndex; row += 1) await controller.key("down");
+
+      await controller.key("return");
+      await controller.key("n");
+      await controller.submit("Watch agent profile integration.");
+
+      const channel = controller.state.channel?.name;
+
+      if (channel === undefined) throw new Error("Expected Watch to open the direct channel.");
+
+      expect((await agent.threads(channel, 50)).map(({ root }) => root.body)).toContain(
+        "Watch agent profile integration.",
+      );
+    } finally {
+      controller.stop();
+    }
+  }, 30_000);
 
   test("revoked tokens are refused", async () => {
     const tokens = z

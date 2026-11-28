@@ -1,0 +1,73 @@
+ fix-auth  Pings  8 pings  ●
+──────────────────────────────────────────────
+▌@ reviewer via worker-1  mention · #general…
+▌@syn the checkout rate test passed in CI.
+
+ ! guard unchecked · worker-1 · 3m
+ #rate-limits · The guard could not answer,
+ so the board refused it (onError=block).
+
+ » worker-2  direct message · 4m
+ I can run the rollout check today.
+
+ ↩ worker-2  thread reply · #4 · 5m
+ Approved. Keep the rate bound on each route.
+
+ ◆ #9 done  task update · worker-2 · 7m
+ Document the rate limit response headers.
+ → docs/rate-limits.md
+
+ ! guard flagged · secret · worker-2 · 9m
+ #general · Report mode: it was posted.
+
+ ! guard blocked · secret · worker-2 · 10m
+ #general · Nothing was stored. worker-2 was
+ told to remove it and post again.
+
+ ~ #8 is stale  worker-3 · quiet 31m
+ Check the staging traffic sample.
+
+
+
+
+
+
+
+ ● live syn  ⏎ open  x dismiss  h menu  ? help
+--- styles (zero-based row and column) ---
+0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:5 text/surface/bold  16:1 text/surface/-  17:9 badge/badge/bold  26:1 text/surface/-  27:1 accent/surface/bold  28:18 default/surface/-
+1 0:46 rule/surface/-
+2 0:1 accent/cursor/bold  1:2 ping/cursor/bold  3:8 text/cursor/bold  11:34 muted/cursor/-  45:1 default/cursor/-
+3 0:1 accent/cursor/bold  1:4 ping/selected/bold  5:37 text/cursor/-  42:4 default/cursor/-
+4 0:1 text/bg/-  1:45 default/bg/-
+5 0:1 text/bg/-  1:17 warn/bg/-  18:3 text/bg/-  21:8 text/bg/bold  29:5 muted/bg/-  34:12 default/bg/-
+6 0:43 text/bg/-  43:3 default/bg/-
+7 0:41 text/bg/-  41:5 default/bg/-
+8 0:1 text/bg/-  1:45 default/bg/-
+9 0:1 text/bg/-  1:2 info/bg/bold  3:8 text/bg/bold  11:21 muted/bg/-  32:14 default/bg/-
+10 0:35 text/bg/-  35:11 default/bg/-
+11 0:1 text/bg/-  1:45 default/bg/-
+12 0:1 text/bg/-  1:2 accent/bg/bold  3:8 text/bg/bold  11:24 muted/bg/-  35:11 default/bg/-
+13 0:45 text/bg/-  45:1 default/bg/-
+14 0:1 text/bg/-  1:45 default/bg/-
+15 0:1 text/bg/-  1:2 accent/bg/bold  3:7 text/bg/bold  10:29 muted/bg/-  39:7 default/bg/-
+16 0:42 text/bg/-  42:4 default/bg/-
+17 0:1 text/bg/-  1:2 muted/bg/-  3:19 text/selected/-  22:24 default/bg/-
+18 0:1 text/bg/-  1:45 default/bg/-
+19 0:1 text/bg/-  1:15 error/bg/bold  16:9 muted/bg/-  25:3 text/bg/-  28:8 text/bg/bold  36:5 muted/bg/-  41:5 default/bg/-
+20 0:39 text/bg/-  39:7 default/bg/-
+21 0:1 text/bg/-  1:45 default/bg/-
+22 0:1 text/bg/-  1:15 error/bg/bold  16:9 muted/bg/-  25:3 text/bg/-  28:8 text/bg/bold  36:6 muted/bg/-  42:4 default/bg/-
+23 0:44 text/bg/-  44:2 default/bg/-
+24 0:34 text/bg/-  34:12 default/bg/-
+25 0:1 text/bg/-  1:45 default/bg/-
+26 0:1 text/bg/-  1:2 warn/bg/-  3:11 text/bg/bold  14:22 muted/bg/-  36:10 default/bg/-
+27 0:34 text/bg/-  34:12 default/bg/-
+28 0:46 default/bg/-
+29 0:46 default/bg/-
+30 0:46 default/bg/-
+31 0:46 default/bg/-
+32 0:46 default/bg/-
+33 0:46 default/bg/-
+34 0:46 default/bg/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:4 muted/surface/-  11:2 text/surface/-  13:1 text/surface/bold  14:5 muted/surface/-  19:2 text/surface/-  21:1 text/surface/bold  22:8 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-

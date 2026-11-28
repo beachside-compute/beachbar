@@ -1,114 +1,94 @@
-import type { CliRenderer, InputRenderable, RGBA, TextChunk, TextRenderable } from "@opentui/core";
+import type { CliRenderer } from "@opentui/core";
 
-import { clip, safeText } from "./cells";
-import type { KeyResult, WatchController } from "./controller";
-import type { Form } from "./management";
+import { safeText } from "./cells";
+import type { KeyResult, WatchController, WatchIntent } from "./controller";
 import type { StatusReporter } from "./program-status";
-import type { ColorSpec, Style, Theme } from "./theme";
-import type { Line } from "./view";
+import { BUILT_IN_THEMES, loadTheme, terminalTheme, type Theme } from "./theme";
+import type { ThemePicker } from "./ui/presentation";
+import { constrainPaneSelections } from "./ui/pointer";
+import { themeColor } from "./ui/styled";
+import { WatchWorkspace } from "./ui/workspace";
 
 /** OpenTUI, loaded only when `beachbar watch` runs. */
 export type OpenTui = typeof import("@opentui/core");
-
-function color(tui: OpenTui, spec: ColorSpec, background = false): RGBA {
-  if (spec === "default") {
-    return background ? tui.RGBA.defaultBackground() : tui.RGBA.defaultForeground();
-  }
-
-  const value = String(spec);
-
-  return value.startsWith("#") ? tui.RGBA.fromHex(value) : tui.RGBA.fromIndex(Number(value));
-}
-
-/** Spans as OpenTUI chunks in the theme's colours. A selected line is padded to the full width. */
-function toChunks(
-  tui: OpenTui,
-  lines: Line[],
-  theme: Theme,
-  width: number,
-  measure: (text: string) => number,
-): TextChunk[] {
-  const chunk = (text: string, style: Style): TextChunk => {
-    let attributes = tui.TextAttributes.NONE;
-
-    if (style.bold) attributes |= tui.TextAttributes.BOLD;
-
-    if (style.dim) attributes |= tui.TextAttributes.DIM;
-
-    if (style.reverse) attributes |= tui.TextAttributes.INVERSE;
-
-    return {
-      __isChunk: true,
-      text,
-      fg: color(tui, style.fg),
-      bg: color(tui, style.bg, true),
-      attributes,
-    };
-  };
-
-  const chunks: TextChunk[] = [];
-
-  lines.forEach((entry, index) => {
-    if (index > 0) chunks.push(chunk("\n", theme.styles.text));
-
-    let used = 0;
-
-    for (const span of entry.spans) {
-      if (used >= width) break;
-
-      // Fit again using the renderer's cell widths, which can differ for symbols such as ↩.
-      const text = clip(safeText(span.text).replace(/\n/g, " "), width - used, measure);
-      const part = { text, role: span.role };
-      const style = entry.selected ? theme.styles.selected : theme.styles[part.role];
-
-      chunks.push(
-        chunk(
-          part.text,
-          entry.selected ? { ...style, bold: style.bold || theme.styles[part.role].bold } : style,
-        ),
-      );
-      used += measure(part.text);
-    }
-
-    // Pad every line so a themed background fills the pane, and a selected line reads as a bar.
-    if (used < width)
-      chunks.push(
-        chunk(" ".repeat(width - used), entry.selected ? theme.styles.selected : theme.styles.text),
-      );
-  });
-
-  return chunks;
-}
 
 export interface Mounted {
   redraw(): void;
 }
 
-/** Puts the watch on a renderer: one text block redrawn on every change, keys to the controller. */
+interface MountOptions {
+  copy?: (text: string) => boolean;
+  onControllerChange?: () => void;
+  followTerminalPalette?: boolean;
+}
+
 export function mount(
   tui: OpenTui,
   renderer: CliRenderer,
   controller: WatchController,
-  theme: Theme,
+  startupTheme: Theme,
   status: StatusReporter | null,
   onQuit: () => void,
+  options: MountOptions = {},
 ): Mounted {
-  if (theme.styles.text.bg !== "default") {
-    renderer.setBackgroundColor(color(tui, theme.styles.text.bg, true));
-  }
-
-  const text: TextRenderable = new tui.TextRenderable(renderer, {
-    id: "beachbar-watch",
-    width: "100%",
-    height: "100%",
-    wrapMode: "none",
-  });
-
-  renderer.root.add(text);
-
+  let theme = startupTheme;
+  let picker: ThemePicker | undefined;
   let closed = false;
-  let editor: InputRenderable | null = null;
-  let form: Form | null = null;
+
+  const names = BUILT_IN_THEMES.includes(startupTheme.name)
+    ? BUILT_IN_THEMES
+    : [...BUILT_IN_THEMES, startupTheme.name];
+
+  const watchIntent = (intent: WatchIntent): void => {
+    if (
+      picker !== undefined &&
+      (intent.kind === "overlay-dismiss" ||
+        (intent.kind === "command" && intent.command.kind === "escape"))
+    ) {
+      picker = undefined;
+      redraw();
+
+      return;
+    }
+
+    void Promise.resolve(controller.dispatch(intent)).then(handleKeyResult);
+  };
+
+  if (renderer.useMouse) constrainPaneSelections(tui, renderer);
+
+  const workspace = new WatchWorkspace(
+    tui,
+    renderer,
+    controller,
+    (value) => {
+      controller.updateInput(value);
+
+      if (workspace.editor?.kind === "jump") redraw();
+    },
+    watchIntent,
+  );
+
+  const applyTheme = (next: Theme): void => {
+    theme = next;
+    renderer.setBackgroundColor(themeColor(tui, next.styles.text.bg, true));
+    renderer.setSelectionColors(
+      themeColor(tui, next.styles.selected.bg, true),
+      themeColor(tui, next.styles.selected.fg),
+    );
+  };
+
+  applyTheme(startupTheme);
+
+  const redraw = (): void => {
+    if (closed || renderer.isDestroyed) return;
+
+    if (controller.signedOut) picker = undefined;
+
+    workspace.update(theme, picker);
+    const tab = controller.tabStatus();
+
+    status?.(tab.state, tab.message, tab.board, tab.title);
+  };
 
   const handleKeyResult = (result: KeyResult): void => {
     if (result === "quit") {
@@ -119,74 +99,158 @@ export function mount(
     }
   };
 
-  const syncEditor = (width: number): void => {
-    const action = controller.state.action;
-    const next = action?.kind === "input" ? action.form : null;
+  const onPalette = (colors: Awaited<ReturnType<CliRenderer["getPalette"]>>): void => {
+    if (closed || renderer.isDestroyed || theme.name !== "terminal") return;
 
-    if (next !== form) {
-      editor?.destroy();
-      editor = null;
-      form = next;
+    const resolved = terminalTheme(colors);
 
-      if (form !== null) {
-        const input = new tui.InputRenderable(renderer, {
-          id: "beachbar-task-input",
-          position: "absolute",
-          top: 2,
-          left: 0,
-          zIndex: 1,
-          width,
-          maxLength: form.action === "done" || form.action === "release" ? 4096 : 16_384,
-          placeholder: "Type here…",
-        });
+    if (resolved === null) return;
 
-        input.on(tui.InputRenderableEvents.ENTER, () => {
-          void controller.submit(input.value).then(handleKeyResult);
-        });
-        renderer.root.add(input);
-        input.focus();
-        editor = input;
-      }
-    }
-
-    if (editor !== null) editor.width = width;
+    applyTheme(resolved);
+    redraw();
   };
 
-  const redraw = (): void => {
-    if (closed) return;
+  const readPalette = (): void => {
+    if (!options.followTerminalPalette) return;
 
-    const width = Math.max(1, renderer.terminalWidth);
-    const height = Math.max(3, renderer.terminalHeight);
-    const frame = controller.frame(width, height);
+    renderer.clearPaletteCache();
+    void renderer.getPalette({ size: 16, timeout: 650 }).then(onPalette, () => {
+      // The indexed terminal theme remains usable when palette queries aren't supported.
+    });
+  };
 
-    const measure = (value: string): number =>
-      tui.measureEditText(value, { widthMethod: renderer.widthMethod });
+  const themeKey = (name: string, toggle: boolean): void => {
+    if (picker === undefined) {
+      const editor = workspace.editor;
 
-    text.content = new tui.StyledText(toChunks(tui, frame.lines, theme, width, measure));
-    syncEditor(width);
+      if (editor !== undefined) controller.updateInput(editor.widget.plainText);
 
-    const tab = controller.tabStatus();
+      picker = { names, active: theme.name, index: names.indexOf(theme.name) };
+    } else if (toggle || name === "escape") {
+      picker = undefined;
+    } else if (name === "return") {
+      const choice = names[picker.index];
 
-    status?.(tab.state, tab.message, tab.board, tab.title);
+      if (choice !== undefined && choice !== theme.name)
+        applyTheme(choice === startupTheme.name ? startupTheme : loadTheme(choice, {}));
+
+      if (choice === "terminal") readPalette();
+
+      picker = undefined;
+    } else if (name === "up" || name === "k") {
+      picker.index = Math.max(0, picker.index - 1);
+    } else if (name === "down" || name === "j") {
+      picker.index = Math.min(names.length - 1, picker.index + 1);
+    } else {
+      return;
+    }
+
+    redraw();
   };
 
   renderer.keyInput.on("keypress", (key) => {
     if (closed) return;
 
-    const name = key.sequence === "?" || (key.name === "/" && key.shift) ? "?" : key.name;
+    let name = key.sequence === "?" || (key.name === "/" && key.shift) ? "?" : key.name;
 
-    if (editor !== null) {
-      if (name !== "escape" && !(key.ctrl && name === "c")) return;
+    if (name === "enter" || name === "kpenter") name = "return";
 
+    if (key.shift && !key.ctrl && /^[a-z]$/.test(name)) name = name.toUpperCase();
+
+    const themeShortcut = key.ctrl && !key.shift && !key.meta && name === "t";
+
+    if (!controller.signedOut && (picker !== undefined || themeShortcut)) {
       key.preventDefault();
+
+      if (key.ctrl && name === "c") handleKeyResult("quit");
+      else themeKey(name, themeShortcut);
+
+      return;
     }
 
-    void controller.key(name, key.ctrl).then(handleKeyResult);
+    const editor = workspace.editor;
+    const selected = renderer.getSelection()?.getSelectedText();
+    const { state } = controller;
+
+    const modal =
+      state.confirmation !== null ||
+      state.helpScroll !== null ||
+      state.action !== null ||
+      state.assign !== null ||
+      state.jump !== null;
+
+    const copyKey = editor === undefined && !key.ctrl && !key.meta && name === "y";
+    const copySelection = selected && name.toLowerCase() === "c" && (key.ctrl || key.meta);
+
+    if (!controller.signedOut && !modal && (copyKey || copySelection)) {
+      const text = selected || controller.copyText();
+      key.preventDefault();
+
+      if (
+        text &&
+        (options.copy ?? ((value) => renderer.copyToClipboardOSC52(value)))(safeText(text))
+      ) {
+        controller.state.notice = "copied";
+        redraw();
+      }
+
+      return;
+    }
+
+    if (editor !== undefined) {
+      const common = name === "escape" || name === "tab" || (key.ctrl && name === "c");
+
+      const jumpKey =
+        editor.kind === "jump" &&
+        (name === "up" ||
+          name === "down" ||
+          name === "pageup" ||
+          name === "pagedown" ||
+          name === "return" ||
+          (name === "t" &&
+            !key.ctrl &&
+            !key.shift &&
+            !key.meta &&
+            controller.state.jump?.resultsFocused));
+
+      const send = editor.kind === "composer" && name === "return" && !key.shift;
+
+      if (!common && !jumpKey && !send) return;
+
+      if (send) {
+        key.preventDefault();
+        void controller.submit(editor.widget.plainText).then(handleKeyResult);
+
+        return;
+      }
+    }
+
+    key.preventDefault();
+    void controller.key(name, key.ctrl, key.shift).then(handleKeyResult);
   });
 
-  controller.onChange = redraw;
+  const previousChange = controller.onChange;
+
+  const controllerChanged = () => {
+    options.onControllerChange?.();
+    redraw();
+  };
+
+  controller.onChange = controllerChanged;
   renderer.on("resize", redraw);
+
+  if (options.followTerminalPalette) renderer.on("palette", onPalette);
+
+  renderer.once("destroy", () => {
+    closed = true;
+    renderer.off("resize", redraw);
+    renderer.off("palette", onPalette);
+
+    if (controller.onChange === controllerChanged) controller.onChange = previousChange;
+  });
   redraw();
+
+  if (startupTheme.name === "terminal") readPalette();
 
   return { redraw };
 }

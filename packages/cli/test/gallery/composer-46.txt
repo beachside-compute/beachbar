@@ -1,0 +1,73 @@
+ fix-auth  #general  8 pings  ●
+──────────────────────────────────────────────
+ ↓ 1 ping below
+ · 2:20 PM  worker-1 took #4
+
+ · 2:21 PM  worker-2 tried #4 → held by
+            worker-1
+
+ ! 2:22 PM  guard blocked a post by worker-2
+            · secret · nothing stored
+
+ ──────────────────────────────────────── New
+▌worker-2  2:23 PM
+▌Rate limit notes are ready for review.
+
+ ! 2:23 PM  guard flagged a post by worker-2
+            · secret
+
+▌lead  2:08 PM
+▌◆ #9  state=done
+▌Document the rate limit response headers.
+▌result  docs/rate-limits.md
+▌1 reply  Last reply 7m ago
+
+ · 2:25 PM  worker-2 finished #9:
+            docs/rate-limits.md
+
+ · 2:28 PM  worker-1 deleted a message
+
+
+╭─Message #general───────────────────────────╮
+│ Add a regression test for burst limits.    │
+│                                            │
+│                                            │
+╰────────────────────────────────────────────╯
+ ● live syn     ⏎ send  ⇧⏎ newline  esc cancel
+--- styles (zero-based row and column) ---
+0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:8 text/surface/bold  19:1 text/surface/-  20:9 badge/badge/bold  29:1 text/surface/-  30:1 accent/surface/bold  31:15 default/surface/-
+1 0:46 rule/surface/-
+2 0:1 text/bg/-  1:14 ping/bg/bold  15:31 default/bg/-
+3 0:1 text/bg/-  1:27 muted/bg/-  28:18 default/bg/-
+4 0:1 text/bg/-  1:45 default/bg/-
+5 0:1 text/bg/-  1:38 muted/bg/-  39:7 default/bg/-
+6 0:1 text/bg/-  1:19 muted/bg/-  20:26 default/bg/-
+7 0:1 text/bg/-  1:45 default/bg/-
+8 0:1 text/bg/-  1:43 error/bg/bold  44:2 default/bg/-
+9 0:1 text/bg/-  1:36 error/bg/bold  37:9 default/bg/-
+10 0:1 text/bg/-  1:45 default/bg/-
+11 0:1 text/bg/-  1:40 ping/bg/-  41:4 ping/bg/bold  45:1 default/bg/-
+12 0:1 ping/bg/bold  1:8 text/bg/bold  9:2 text/bg/-  11:7 muted/bg/-  18:28 default/bg/-
+13 0:1 ping/bg/bold  1:38 text/bg/-  39:7 default/bg/-
+14 0:1 text/bg/-  1:45 default/bg/-
+15 0:1 text/bg/-  1:43 error/bg/bold  44:2 default/bg/-
+16 0:1 text/bg/-  1:19 error/bg/bold  20:26 default/bg/-
+17 0:1 text/bg/-  1:45 default/bg/-
+18 0:1 ping/bg/bold  1:4 text/bg/bold  5:2 text/bg/-  7:7 muted/bg/-  14:32 default/bg/-
+19 0:1 ping/bg/bold  1:5 info/bg/bold  6:12 text/selected/-  18:28 default/bg/-
+20 0:1 ping/bg/bold  1:41 text/bg/-  42:4 default/bg/-
+21 0:1 ping/bg/bold  1:8 muted/bg/-  9:19 text/selected/-  28:18 default/bg/-
+22 0:1 ping/bg/bold  1:7 text/bg/bold+underline  8:19 muted/bg/-  27:19 default/bg/-
+23 0:1 text/bg/-  1:45 default/bg/-
+24 0:1 text/bg/-  1:32 muted/bg/-  33:13 default/bg/-
+25 0:1 text/bg/-  1:30 muted/bg/-  31:15 default/bg/-
+26 0:1 text/bg/-  1:45 default/bg/-
+27 0:1 text/bg/-  1:37 muted/bg/-  38:8 default/bg/-
+28 0:1 text/bg/-  1:45 default/bg/-
+29 0:46 default/bg/-
+30 0:2 accent/bg/-  2:16 text/bg/-  18:28 accent/bg/-
+31 0:1 accent/bg/-  1:1 default/bg/-  2:39 text/bg/-  41:4 default/bg/-  45:1 accent/bg/-
+32 0:1 accent/bg/-  1:44 default/bg/-  45:1 accent/bg/-
+33 0:1 accent/bg/-  1:44 default/bg/-  45:1 accent/bg/-
+34 0:46 accent/bg/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:4 muted/surface/-  11:5 text/surface/-  16:1 text/surface/bold  17:5 muted/surface/-  22:2 text/surface/-  24:2 text/surface/bold  26:8 muted/surface/-  34:2 text/surface/-  36:3 text/surface/bold  39:7 muted/surface/-

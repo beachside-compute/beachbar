@@ -1,0 +1,73 @@
+ fix-auth  #general › #4  8 pings  ●
+──────────────────────────────────────────────
+ ───────────────── Yesterday ────────────────
+ lead  4:24 PM
+ ◆ #4  state=taken   holder=worker-1
+╭─ #4 · Add a rate limiter to apps/api/che… ─╮
+│ ▌ Reply                                    │
+│   Clear hold                               │
+│   Reassign task                            │
+│ ↑↓ move  ⏎ select  esc close               │
+╰────────────────────────────────────────────╯
+▌I’ll use one bucket per route.
+
+ syn OWNER  2:24 PM
+ Please cover the refill edge case.
+
+ worker-2  2:27 PM
+ Approved. Keep the rate bound on each route.
+
+ reviewer via worker-1  2:30 PM
+ Reviewed the refill logic. limits.test.ts
+ covers the boundary.
+
+
+
+
+
+
+
+
+
+ as owner: o clear hold  A reassign  d delete
+╭────────────────────────────────────────────╮
+│ Reply as syn                               │
+╰────────────────────────────────────────────╯
+ ● live syn                          esc close
+--- styles (zero-based row and column) ---
+0 0:25 muted/surface/-  25:9 muted/badge/-  34:2 muted/surface/-  36:10 default/surface/-
+1 0:46 rule/surface/-
+2 0:45 muted/bg/-  45:1 default/bg/-
+3 0:14 muted/bg/-  14:32 default/bg/-
+4 0:6 muted/bg/-  6:13 muted/selected/-  19:1 muted/bg/-  20:17 muted/selected/-  37:9 default/bg/-
+5 0:2 rule/surface/-  2:42 text/surface/-  44:2 rule/surface/-
+6 0:1 rule/surface/-  1:1 default/surface/-  2:1 accent/cursor/bold  3:6 text/cursor/-  9:35 default/cursor/-  44:1 default/surface/-  45:1 rule/surface/-
+7 0:1 rule/surface/-  1:1 default/surface/-  2:12 text/surface/-  14:31 default/surface/-  45:1 rule/surface/-
+8 0:1 rule/surface/-  1:1 default/surface/-  2:15 text/surface/-  17:28 default/surface/-  45:1 rule/surface/-
+9 0:1 rule/surface/-  1:1 default/surface/-  2:2 text/surface/bold  4:5 muted/surface/-  9:2 text/surface/-  11:1 text/surface/bold  12:7 muted/surface/-  19:2 text/surface/-  21:3 text/surface/bold  24:6 muted/surface/-  30:15 default/surface/-  45:1 rule/surface/-
+10 0:46 rule/surface/-
+11 0:31 muted/bg/-  31:15 default/bg/-
+12 0:1 muted/bg/-  1:45 default/bg/-
+13 0:4 muted/bg/-  4:7 muted/selected/-  11:8 muted/bg/-  19:27 default/bg/-
+14 0:35 muted/bg/-  35:11 default/bg/-
+15 0:1 muted/bg/-  1:45 default/bg/-
+16 0:18 muted/bg/-  18:28 default/bg/-
+17 0:45 muted/bg/-  45:1 default/bg/-
+18 0:1 muted/bg/-  1:45 default/bg/-
+19 0:31 muted/bg/-  31:15 default/bg/-
+20 0:28 muted/bg/-  28:14 muted/selected/-  42:4 default/bg/-
+21 0:21 muted/bg/-  21:25 default/bg/-
+22 0:46 default/bg/-
+23 0:46 default/bg/-
+24 0:46 default/bg/-
+25 0:46 default/bg/-
+26 0:46 default/bg/-
+27 0:46 default/bg/-
+28 0:46 default/bg/-
+29 0:46 default/bg/-
+30 0:46 default/bg/-
+31 0:45 muted/bg/-  45:1 default/bg/-
+32 0:46 rule/bg/-
+33 0:1 rule/bg/-  1:1 default/bg/-  2:12 muted/bg/-  14:31 default/bg/-  45:1 rule/bg/-
+34 0:46 rule/bg/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:4 muted/surface/-  11:26 text/surface/-  37:3 text/surface/bold  40:6 muted/surface/-

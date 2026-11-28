@@ -5,11 +5,11 @@ import { BoardError } from "@beachside-internal/beachbar-protocol";
 import type { BoardClient } from "../client";
 import type { Environment } from "../config";
 import { type OpenTui, mount } from "./app";
-import { listenForNavigation } from "./control";
+import { type WatchPlace, listenForNavigation } from "./control";
 import { WatchController, type WatchSource } from "./controller";
 import { programStatus } from "./program-status";
 import type { Theme } from "./theme";
-import { frameText } from "./view";
+import { frameText, render } from "./view";
 
 const REFRESH_MS = 30_000;
 
@@ -98,7 +98,7 @@ export async function watchOnce(
 
   controller.connection("live");
 
-  const lines = frameText(controller.frame(width, height)).split("\n");
+  const lines = frameText(render(controller.state, controller.now(), width, height)).split("\n");
   const footer = lines.pop() ?? "";
 
   while (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
@@ -127,6 +127,8 @@ export async function watch(
   theme: Theme,
   env: Environment,
   thread: number | null = null,
+  place?: WatchPlace,
+  noMouse = false,
 ): Promise<void> {
   const bun = process.versions.bun;
 
@@ -146,7 +148,8 @@ export async function watch(
   const renderer = await tui.createCliRenderer({
     exitOnCtrlC: false,
     screenMode: "alternate-screen",
-    useMouse: false,
+    useMouse: !noMouse && env.BEACHBAR_WATCH_MOUSE !== "off",
+    enableMouseMovement: false,
     targetFps: 30,
   });
 
@@ -157,7 +160,7 @@ export async function watch(
   let subscription: ReturnType<BoardClient["subscription"]> | null = null;
   let wake: () => void = () => {};
   let quit: () => void = () => {};
-  let initialThread = thread;
+  let initial = thread === null && place === undefined ? null : { thread, place };
   let control: Awaited<ReturnType<typeof listenForNavigation>> = null;
 
   const done = new Promise<void>((resolve) => {
@@ -184,11 +187,24 @@ export async function watch(
   };
 
   try {
-    const view = mount(tui, renderer, controller, theme, status, () => {
-      stopped = true;
-      halt();
-      quit();
-    });
+    const view = mount(
+      tui,
+      renderer,
+      controller,
+      theme,
+      status,
+      () => {
+        stopped = true;
+        halt();
+        quit();
+      },
+      {
+        followTerminalPalette: true,
+        onControllerChange: () => {
+          if (!stopped && controller.signedOut) halt(false);
+        },
+      },
+    );
 
     const redraw = (): void => {
       if (stopped) return;
@@ -198,28 +214,31 @@ export async function watch(
       view.redraw();
     };
 
-    controller.onChange = redraw;
-    control = await listenForNavigation(board.watchScope(), env.REX_BLOCK, (target) => {
-      if (stopped) return false;
+    control = await listenForNavigation(
+      board.watchScope(),
+      env.REX_BLOCK,
+      (target, destination) => {
+        if (stopped) return false;
 
-      initialThread = null;
+        initial = null;
 
-      if (controller.navigate(target) === "redraw") redraw();
+        if (controller.navigate(target, destination) === "redraw") redraw();
 
-      return true;
-    });
+        return true;
+      },
+    );
 
     if (stopped) return;
 
     refresh = setInterval(() => void controller.load().then(redraw), REFRESH_MS);
     void controller.load().then(() => {
       if (
-        initialThread !== null &&
+        initial !== null &&
         !stopped &&
         !controller.signedOut &&
-        controller.state.screen === "board"
+        controller.state.screen === "channel"
       )
-        controller.openThread(initialThread);
+        controller.navigate(initial.thread, initial.place);
 
       redraw();
     });
@@ -234,6 +253,7 @@ export async function watch(
           once: false,
           peek: true,
           timeoutMs: 0,
+          taskRefusals: true,
         });
 
         try {

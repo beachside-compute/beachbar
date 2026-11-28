@@ -46,11 +46,13 @@ import {
 import { COMPLETION_SCRIPTS, SHELLS } from "./completion";
 import {
   INTEGRATIONS,
+  REX_BINDINGS,
   type IntegrationName,
   type RexChange,
   addRex,
   defaultRexInit,
   findRex,
+  previewRexOutput,
   removeRex,
   rexPaths,
   rexStatus,
@@ -69,7 +71,13 @@ import {
 } from "./skill";
 import { canManageCompleted, taskActions } from "./task-actions";
 import { VERSION } from "./version";
-import { RexBlockId, navigateWatch } from "./watch/control";
+import {
+  RexBlockId,
+  WatchChannel,
+  type WatchPlace,
+  WatchView,
+  navigateWatch,
+} from "./watch/control";
 import { ONCE_WIDTH, relaunchForFfi, watch, watchOnce } from "./watch/run";
 import { BUILT_IN_THEMES, loadTheme } from "./watch/theme";
 
@@ -102,7 +110,7 @@ export interface CommandSpec {
   summary: string;
   flags: Readonly<Record<string, FlagSpec>>;
   /** Agent commands run with a board token; admin commands with the admin key or config. */
-  audience: "agent" | "owner" | "admin" | "local";
+  audience: "agent" | "human" | "owner" | "admin" | "local";
   run(context: Context, input: Input): Promise<Outcome>;
 }
 
@@ -316,6 +324,28 @@ async function waitForEvents(
 const textFlags = {
   file: { type: "string", description: "Read the text from a file." },
 } satisfies Readonly<Record<string, FlagSpec>>;
+
+const rexTargetFlags = {
+  "expected-board": { type: "string", description: "The board ID confirmed in Rex." },
+  "expected-identity": { type: "string", description: "The board identity confirmed in Rex." },
+} satisfies Record<string, FlagSpec>;
+
+async function verifyRexTarget(board: BoardClient, input: Input): Promise<void> {
+  const id = text(input, "expected-board");
+  const identity = text(input, "expected-identity");
+
+  if (id === undefined || identity === undefined)
+    throw usage("both --expected-board and --expected-identity are required");
+
+  const status = await board.status();
+
+  if (status.board.id !== id || status.me.name !== identity)
+    throw new BoardError(
+      "CONFLICT",
+      "rex_target_changed",
+      "The board or identity changed after confirmation.",
+    );
+}
 
 const agentCommands: CommandSpec[] = [
   {
@@ -586,10 +616,13 @@ const agentCommands: CommandSpec[] = [
   },
   {
     path: ["task", "actions"],
-    usage: "beachbar task actions [--completed]",
+    usage: "beachbar task actions [--completed] [--manage]",
     summary: "List visible tasks with the actions available to your identity.",
     audience: "agent",
-    flags: { completed: { type: "boolean", description: "List completed tasks." } },
+    flags: {
+      completed: { type: "boolean", description: "List completed tasks." },
+      manage: { type: "boolean", description: "Include reassign when available." },
+    },
     run: async (context, input) => {
       const board = context.board();
       const states = flag(input, "completed") ? ["done"] : ["taken", "open"];
@@ -605,10 +638,19 @@ const agentCommands: CommandSpec[] = [
         if (!tasks.has(task.id)) tasks.set(task.id, task);
       }
 
-      const items = [...tasks.values()].map((task) => ({
-        ...task,
-        actions: taskActions(task, status),
-      }));
+      const manage =
+        flag(input, "manage") && !status.board.archived && status.me.role !== "observer";
+
+      const canReopen = canManageCompleted(status);
+
+      const items = [...tasks.values()].map((task) => {
+        const assign = manage && canReopen && task.state !== "done";
+
+        return {
+          ...task,
+          actions: [...taskActions(task, status), ...(assign ? ["assign"] : [])],
+        };
+      });
 
       const now = context.now();
 
@@ -623,7 +665,7 @@ const agentCommands: CommandSpec[] = [
               })
               .join("\n");
 
-      return ok({ tasks: items, canReopen: canManageCompleted(status) }, output);
+      return ok({ tasks: items, canReopen }, output);
     },
   },
   {
@@ -948,27 +990,63 @@ const watchThreadFlag = {
   description: "Open this thread. Esc returns to the board.",
 } satisfies FlagSpec;
 
-function watchTarget(input: Input): number | null {
+const watchTargetFlags = {
+  thread: watchThreadFlag,
+  view: { type: "string", description: "Open the pings or tasks view." },
+  channel: { type: "string", description: "Open this channel." },
+} satisfies Record<string, FlagSpec>;
+
+const WATCH_TARGET_USAGE = "[--thread <#id> | --view pings|tasks | --channel <name>]";
+
+interface WatchTarget {
+  thread: number | null;
+  place?: WatchPlace;
+}
+
+function watchTarget(input: Input): WatchTarget {
   const target = text(input, "thread");
+  const view = text(input, "view");
+  const channel = text(input, "channel");
 
-  if (target === undefined) return null;
+  if ([target, view, channel].filter((value) => value !== undefined).length > 1)
+    throw usage("choose one of --thread, --view or --channel");
 
-  const thread = parseId(target, "a thread number");
+  if (target !== undefined) {
+    const thread = parseId(target, "a thread number");
 
-  if (!Number.isSafeInteger(thread) || thread < 1)
-    throw usage("--thread needs a positive thread number");
+    if (!Number.isSafeInteger(thread) || thread < 1)
+      throw usage("--thread needs a positive thread number");
 
-  return thread;
+    return { thread };
+  }
+
+  if (view !== undefined) {
+    const result = WatchView.safeParse(view);
+
+    if (!result.success) throw usage("--view is pings or tasks");
+
+    return { thread: null, place: { view: result.data } };
+  }
+
+  if (channel !== undefined) {
+    const result = WatchChannel.safeParse(channel.replace(/^#/, ""));
+
+    if (!result.success) throw usage("--channel needs a channel name");
+
+    return { thread: null, place: { channel: result.data } };
+  }
+
+  return { thread: null };
 }
 
 const watchCommand: CommandSpec = {
   path: ["watch"],
-  usage: "beachbar watch [--thread <#id>] [--theme <name|path>] [--once]",
+  usage: `beachbar watch ${WATCH_TARGET_USAGE} [--theme <name|path>] [--no-mouse] [--once]`,
   summary:
-    "Watch the board in a narrow pane: pings, tasks and live activity. Enter opens a thread, Esc goes back.",
-  audience: "agent",
+    "Watch a board in an interactive terminal. Owners can post and manage tasks. Other tokens open it read-only.",
+  audience: "human",
   flags: {
-    thread: watchThreadFlag,
+    ...watchTargetFlags,
     theme: {
       type: "string",
       description: `A built-in theme (${BUILT_IN_THEMES.join(", ")}), a name in the config's themes folder, or a JSON file.`,
@@ -977,15 +1055,21 @@ const watchCommand: CommandSpec = {
       type: "boolean",
       description: "Print one plain-text frame and exit; works on any runtime.",
     },
+    "no-mouse": {
+      type: "boolean",
+      description: "Use terminal text selection. You can also set BEACHBAR_WATCH_MOUSE=off.",
+    },
   },
   run: async (context, input) => {
     const board = context.board();
-    const thread = watchTarget(input);
+    const { thread, place } = watchTarget(input);
 
     // A dumb terminal cannot draw the full-screen view; it gets the plain frame instead.
     if (flag(input, "once") || context.env.TERM === "dumb") {
       if (thread !== null)
         throw usage("--thread needs an interactive watch", ["beachbar read #<id>"]);
+
+      if (place !== undefined) throw usage("--view and --channel need an interactive watch");
 
       const frame = await watchOnce(board);
 
@@ -1007,7 +1091,7 @@ const watchCommand: CommandSpec = {
 
     if (relaunched !== null) return { data: null, text: "", next: [], exitCode: relaunched };
 
-    await watch(board, theme, context.env, thread);
+    await watch(board, theme, context.env, thread, place, flag(input, "no-mouse"));
 
     return { data: null, text: "", next: [], exitCode: 0 };
   },
@@ -1015,20 +1099,17 @@ const watchCommand: CommandSpec = {
 
 const watchNavigateCommand: CommandSpec = {
   path: ["watch", "navigate"],
-  usage: "beachbar watch navigate <rex-block-id>... [--thread <#id>]",
+  usage: `beachbar watch navigate <rex-block-id>... ${WATCH_TARGET_USAGE}`,
   summary: "Navigate the first running watch for this board in the specified Rex panes.",
   audience: "local",
-  flags: { thread: watchThreadFlag },
+  flags: watchTargetFlags,
   run: async (context, input) => {
     const blocks = RexBlockId.array().min(1).safeParse(input.args);
 
     if (!blocks.success) throw usage("pass one or more Rex block IDs");
 
-    const blockId = await navigateWatch(
-      context.board().watchScope(),
-      blocks.data,
-      watchTarget(input),
-    );
+    const { thread, place } = watchTarget(input);
+    const blockId = await navigateWatch(context.board().watchScope(), blocks.data, thread, place);
 
     return ok(
       { blockId },
@@ -1366,6 +1447,28 @@ const adminCommands: CommandSpec[] = [
     },
   },
   {
+    path: ["board", "saved"],
+    usage: "beachbar board saved",
+    summary: "List the board names saved on this computer.",
+    audience: "local",
+    flags: {},
+    run: async (context) => {
+      const config = context.config();
+
+      const boards = Object.entries(config.boards)
+        .map(([name, saved]) => ({
+          name,
+          agent: saved.agent,
+          current: name === config.currentBoard,
+        }))
+        .sort((left, right) => left.name.localeCompare(right.name));
+
+      const lines = boards.map(({ name, current }) => (current ? `${name} (current)` : name));
+
+      return ok({ boards }, lines.length === 0 ? "no saved boards" : lines.join("\n"));
+    },
+  },
+  {
     path: ["board", "use"],
     usage: "beachbar board use <name>",
     summary: "Make a saved board the current one.",
@@ -1432,6 +1535,89 @@ const adminCommands: CommandSpec[] = [
 ];
 
 const localCommands: CommandSpec[] = [
+  {
+    path: ["inbox", "dismiss"],
+    usage: "beachbar inbox dismiss",
+    summary: "Mark pending inbox events as read.",
+    audience: "human",
+    flags: rexTargetFlags,
+    run: async (context, input) => {
+      const board = context.board();
+
+      if (
+        text(input, "expected-board") !== undefined ||
+        text(input, "expected-identity") !== undefined
+      )
+        await verifyRexTarget(board, input);
+
+      const deadline = Date.now() + 5_000;
+      let dismissed = 0;
+      let more: boolean;
+
+      do {
+        const page = await board.inbox(false, 0, 200);
+
+        dismissed += page.events.length;
+        more = page.more;
+      } while (more && Date.now() < deadline);
+
+      return ok(
+        { dismissed, more },
+        `dismissed ${dismissed} inbox events`,
+        more ? ["beachbar inbox dismiss   (more inbox events remain)"] : [],
+      );
+    },
+  },
+  {
+    path: ["integrations", "send-output"],
+    usage:
+      "beachbar integrations send-output - --kind message|task --channel <name> --expected-board <id> --expected-identity <name>",
+    summary: "Send a confirmed Rex terminal excerpt to the displayed board and identity.",
+    audience: "human",
+    flags: {
+      ...rexTargetFlags,
+      kind: { type: "string", description: "Send a message or create a task." },
+      channel: { type: "string", description: "The destination channel." },
+    },
+    run: async (context, input) => {
+      if (input.args.length !== 1 || input.args[0] !== "-")
+        throw usage("pass the excerpt on stdin");
+
+      const kind = text(input, "kind");
+      const channel = channelArg(text(input, "channel"));
+
+      if (kind !== "message" && kind !== "task") throw usage("--kind is message or task");
+
+      if (channel === null) throw usage("--channel is required");
+
+      const { body } = previewRexOutput(await context.io.stdin(), context.env);
+      const board = context.board();
+
+      await verifyRexTarget(board, input);
+
+      const result =
+        kind === "task"
+          ? await board.addTask(channel, body, null)
+          : await board.post({ channel, replyTo: null, kind: "note", body });
+
+      return ok(result, formatPost(result, context.now()));
+    },
+  },
+  {
+    path: ["integrations", "preview-output"],
+    usage: "beachbar integrations preview-output -",
+    summary: "Prepare a printable terminal excerpt for the Rex send preview.",
+    audience: "local",
+    flags: {},
+    run: async (context, input) => {
+      if (input.args.length !== 1 || input.args[0] !== "-")
+        throw usage("pass the excerpt on stdin");
+
+      const output = previewRexOutput(await context.io.stdin(), context.env);
+
+      return ok(output, output.body);
+    },
+  },
   {
     path: ["doctor"],
     usage: "beachbar doctor",
@@ -1634,6 +1820,7 @@ const localCommands: CommandSpec[] = [
           next.push(`start the Rex server with REX_CONFIG=${paths.init}, or Rex will not read it`);
 
         next.push("open Rex's command palette and type beachbar");
+        lines.push("", "Optional bindings for Rex's init.lua", ...REX_BINDINGS);
       }
 
       return ok(
@@ -1643,6 +1830,7 @@ const localCommands: CommandSpec[] = [
           changes: changeData(changes),
           dryRun,
           rex: { binary, reloaded },
+          bindings: REX_BINDINGS,
         },
         lines.join("\n"),
         next,

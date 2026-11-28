@@ -1,7 +1,7 @@
 ---
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import { Content, getHeadings } from "../../../../../packages/cli/CHANGELOG.md";
-import { changelog } from "../../lib/changelog";
+import { changelog, releases } from "../../lib/changelog";
 
 const headings = getHeadings().filter(({ depth }) => depth > 1);
 ---
@@ -10,6 +10,6 @@ const headings = getHeadings().filter(({ depth }) => depth > 1);
   frontmatter={{ title: changelog.title, description: changelog.description }}
   headings={headings}
 >
-  <p>See <a href="https://github.com/beachside-compute/beachbar/releases">GitHub releases</a> for release tags.</p>
   <div class="from-repo"><Content /></div>
+  <p><a href={releases.url}>{releases.label}</a></p>
 </StarlightPage>

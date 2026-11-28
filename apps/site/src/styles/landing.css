@@ -782,24 +782,25 @@ a:focus-visible {
   color: var(--bb-teal);
   overflow-wrap: anywhere;
 }
+/* As Rex draws a program status on the tab: a blue dot and the message in plain text. */
 .rex-tab {
   margin-top: auto;
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 999px;
-  background: rgba(255, 90, 138, 0.14);
-  font-family: var(--bb-font-mono);
-  font-size: 13px;
-  color: #ff8fb0;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 1px solid var(--bb-line);
+  border-radius: 8px;
+  background: var(--bb-well);
+  font-size: 14px;
+  color: #c3bacb;
 }
 .rex-tab span {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  background: var(--bb-pink);
+  background: #3b8cff;
 }
 .rex-keys {
   margin-top: auto;

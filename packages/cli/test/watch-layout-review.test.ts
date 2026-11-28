@@ -161,13 +161,12 @@ describe("Watch pane framing", () => {
     if (state.snapshot === null) throw new Error("Expected a board snapshot");
 
     state.snapshot.status.me.name = "syn";
-    state.snapshot.pending = [];
 
     const wide = render(state, NOW, 170, 36);
     const footer = wide.lines.at(-1)?.spans ?? [];
 
     expect(frameText(wide).split("\n").at(-1)).toMatch(
-      /^ ● live syn on my-local-board +↑↓ move  ⏎ open  r reply  n new  \^K jump  \? help$/,
+      /^ ● live syn on my-local-board +↑↓ move  ⏎ open  tab focus  r reply  n new  \? help$/,
     );
     expect(footer.every(({ background }) => background === "surface")).toBe(true);
     expect(footer).toContainEqual(expect.objectContaining({ text: "⏎", role: "text", bold: true }));

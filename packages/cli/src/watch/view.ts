@@ -15,7 +15,6 @@ import {
   agentProfile,
   agentRows,
   directRecipient,
-  pendingFeedTargets,
   pingLabel,
   pings,
   selectedIndex,
@@ -255,7 +254,7 @@ const CONTEXT_HINTS = {
   agent: ["↑↓ move", "⏎ open", "n message", "^K jump"],
 } as const;
 
-function statusHints(state: WatchState, now: number, width: number, readOnly: boolean): string[] {
+function statusHints(state: WatchState, width: number, readOnly: boolean): string[] {
   const wide = width >= 100;
 
   const context =
@@ -274,26 +273,24 @@ function statusHints(state: WatchState, now: number, width: number, readOnly: bo
       : CONTEXT_HINTS[context]),
   ];
 
-  if (
-    context === "channel" &&
-    state.snapshot !== null &&
-    state.channel !== null &&
-    pendingFeedTargets(state.snapshot, state.cleared, now, state.channel.name).size > 0
-  ) {
-    hints[hints.length - 1] = "space next ping";
-  }
-
-  if (!wide) {
+  if (wide) {
+    hints.splice(2, 0, "tab focus");
+  } else {
     if (hints[0] === "↑↓ move") hints[0] = "↑↓";
 
     if (state.screen !== "thread" && state.screen !== "sidebar") hints[hints.length - 1] = "h menu";
   }
 
+  const visible = (readOnly ? hints.filter((hint) => !/^(r|n|t|m) /.test(hint)) : hints).slice(
+    0,
+    5,
+  );
+
   const count = context === "channel" ? (state.channel?.newCount ?? 0) : 0;
 
-  if (count > 0) hints[hints.length - 1] = `↓ ${count} new`;
+  if (count > 0) visible[visible.length - 1] = `↓ ${count} new`;
 
-  return readOnly ? hints.filter((hint) => !/^(r|n|t|m) /.test(hint)) : hints;
+  return visible;
 }
 
 function statusBar(
@@ -363,7 +360,7 @@ function statusBar(
 
   const hints =
     form === undefined
-      ? statusHints(state, now, width, readOnly)
+      ? statusHints(state, width, readOnly)
       : [
           "⏎ send",
           "⇧⏎ newline",

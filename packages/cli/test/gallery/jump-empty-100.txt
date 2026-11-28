@@ -1,0 +1,81 @@
+ fix-auth                     │ #general                                       10 threads · 5 tasks
+──────────────────────────────│─────────────────────────────────────────────────────────────────────
+                              │
+  Jump to…                ^K  │ · 2:20 PM  worker-1 took #4
+  @ Pings                   8 │
+  ◆ Tasks                   2 │ · 2:21 PM  worker-2 tried #4 → held by worker-1
+      ╭ Jump to ─────────────────────────────────────────────────────────────────────────────╮
+ Chann│ #channel  @agent  #id  or words                                                      │ stor…
+▌ # ge│ Recent                                                                               │
+▌ # ra│ ▌ #general                                                                        6  │─ New
+      │ Needs you                                                                            │
+ Direc│   ◆ #8 Check the staging traffic sample.                             stale  worker-3 │
+  » wo│   ◆ #5 Review the middleware refactor.                                open           │
+      │ Channels                                                                             │
+ Agent│   #general                                                                        6  │
+  ● le│   #rate-limits                                                                    1  │
+  ● sy│   worker-2                                                                        1  │
+  ● wo│ Agents                                                                               │
+  ○ ra│   ● lead                                                                             │
+  ○ wo│   ● syn   OWNER                                                          holding #10 │
+  └ ● │   ● worker-2                                                                         │
+  ◐ wo│   ○ rate-limit-integration-audit-worker-long-name                                    │
+  ○ wo│   ○ worker-1                                                              holding #4 │
+      │ ↑↓ move  ⇥ group  ⏎ open  esc close                                                  │
+      ╰──────────────────────────────────────────────────────────────────────────────────────╯
+                              │
+                              │▌lead  4:24 PM
+                              │▌◆ #4  state=taken   holder=worker-1
+                              │▌Add a rate limiter to apps/api/checkout.
+                              │▌done when  `bun test checkout` passes.
+                              │▌takeover ▰▰▰▰▰▰▰▰▰▰▰▰▰▱▱  in 13m if quiet
+                              │▌4 replies  Last reply 2m ago
+                              │
+                              │▌reviewer via worker-1  2:30 PM
+                              │▌@syn the checkout rate test passed in CI.
+                              │
+                              │╭───────────────────────────────────────────────────────────────────╮
+                              ││ Message #general                                   ⇥ post as task │
+                              │╰───────────────────────────────────────────────────────────────────╯
+ ● live syn on fix-auth                                                                    esc close
+--- styles (zero-based row and column) ---
+0 0:30 muted/surface/-  30:70 muted/text/-
+1 0:30 muted/surface/-  30:70 muted/text/-
+2 0:30 muted/surface/-  30:70 muted/text/-
+3 0:1 muted/surface/-  1:28 muted/selected/-  29:1 muted/surface/-  30:70 muted/text/-
+4 0:27 muted/surface/-  27:3 muted/badge/-  30:70 muted/text/-
+5 0:27 muted/surface/-  27:3 muted/badge/-  30:70 muted/text/-
+6 0:6 muted/surface/-  6:1 rule/surface/-  7:9 text/surface/bold  16:78 rule/surface/-  94:6 muted/text/-
+7 0:6 muted/surface/-  6:2 rule/surface/-  8:84 text/selected/-  92:2 rule/surface/-  94:6 muted/text/-
+8 0:6 muted/surface/-  6:2 rule/surface/-  8:6 muted/surface/-  14:78 text/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+9 0:6 muted/surface/-  6:2 rule/surface/-  8:1 accent/cursor/bold  9:80 text/cursor/-  89:3 badge/badge/bold  92:2 rule/surface/-  94:6 muted/text/-
+10 0:6 muted/surface/-  6:2 rule/surface/-  8:9 muted/surface/-  17:75 text/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+11 0:6 muted/surface/-  6:2 rule/surface/-  8:2 text/surface/-  10:2 warn/surface/-  12:65 text/surface/-  77:5 warn/surface/-  82:10 muted/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+12 0:6 muted/surface/-  6:2 rule/surface/-  8:2 text/surface/-  10:2 ping/surface/bold  12:66 text/surface/-  78:4 ping/surface/bold  82:10 muted/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+13 0:6 muted/surface/-  6:2 rule/surface/-  8:8 muted/surface/-  16:76 text/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+14 0:6 muted/surface/-  6:2 rule/surface/-  8:81 text/surface/-  89:3 badge/badge/bold  92:2 rule/surface/-  94:6 muted/text/-
+15 0:6 muted/surface/-  6:2 rule/surface/-  8:81 text/surface/-  89:3 badge/badge/bold  92:2 rule/surface/-  94:6 muted/text/-
+16 0:6 muted/surface/-  6:2 rule/surface/-  8:81 text/surface/-  89:3 badge/badge/bold  92:2 rule/surface/-  94:6 muted/text/-
+17 0:6 muted/surface/-  6:2 rule/surface/-  8:6 muted/surface/-  14:78 text/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+18 0:6 muted/surface/-  6:2 rule/surface/-  8:2 text/surface/-  10:2 accent/surface/bold  12:4 text/surface/bold  16:76 text/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+19 0:6 muted/surface/-  6:2 rule/surface/-  8:2 text/surface/-  10:5 accent/surface/bold  15:2 text/surface/-  17:7 text/selected/-  24:57 text/surface/-  81:11 muted/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+20 0:6 muted/surface/-  6:2 rule/surface/-  8:2 text/surface/-  10:2 accent/surface/bold  12:8 text/surface/bold  20:72 text/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+21 0:6 muted/surface/-  6:2 rule/surface/-  8:2 text/surface/-  10:2 muted/surface/-  12:45 text/surface/bold  57:35 text/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+22 0:6 muted/surface/-  6:2 rule/surface/-  8:2 text/surface/-  10:2 muted/surface/-  12:8 text/surface/bold  20:62 text/surface/-  82:10 muted/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+23 0:6 muted/surface/-  6:2 rule/surface/-  8:2 text/surface/bold  10:5 muted/surface/-  15:2 text/surface/-  17:1 text/surface/bold  18:6 muted/surface/-  24:2 text/surface/-  26:1 text/surface/bold  27:5 muted/surface/-  32:2 text/surface/-  34:3 text/surface/bold  37:6 muted/surface/-  43:49 text/surface/-  92:2 rule/surface/-  94:6 muted/text/-
+24 0:6 muted/surface/-  6:88 rule/surface/-  94:6 muted/text/-
+25 0:30 muted/surface/-  30:70 muted/text/-
+26 0:30 muted/surface/-  30:70 muted/text/-
+27 0:30 muted/surface/-  30:7 muted/text/-  37:13 muted/selected/-  50:1 muted/text/-  51:17 muted/selected/-  68:32 muted/text/-
+28 0:30 muted/surface/-  30:24 muted/text/-  54:17 muted/selected/-  71:29 muted/text/-
+29 0:30 muted/surface/-  30:13 muted/text/-  43:27 muted/selected/-  70:30 muted/text/-
+30 0:30 muted/surface/-  30:70 muted/text/-
+31 0:30 muted/surface/-  30:2 muted/text/-  32:9 muted/text/underline  41:59 muted/text/-
+32 0:30 muted/surface/-  30:70 muted/text/-
+33 0:30 muted/surface/-  30:70 muted/text/-
+34 0:30 muted/surface/-  30:2 muted/text/-  32:4 muted/selected/-  36:64 muted/text/-
+35 0:30 muted/surface/-  30:70 muted/text/-
+36 0:30 muted/surface/-  30:70 muted/text/-
+37 0:30 muted/surface/-  30:70 muted/text/-
+38 0:30 muted/surface/-  30:70 muted/text/-
+39 0:1 text/surface/-  1:6 accent/surface/bold  7:16 muted/surface/-  23:68 text/surface/-  91:3 text/surface/bold  94:6 muted/surface/-

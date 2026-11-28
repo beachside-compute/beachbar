@@ -1,0 +1,73 @@
+ fix-auth  ← Sidebar  8 pings  ●
+
+──────────────────────────────────────────────
+
+  Jump to…                                ^K
+  @ Pings                                   8
+  ◆ Tasks                                   2
+
+ Channels
+▌ # general                                 6
+  # rate-limits private                     1
+
+ Direct
+  » worker-2                                1
+
+ Agents
+  ● lead                                   1m
+  ● syn (you)                             #10
+  ● worker-2                               1m
+  ○ rate-limit-integration-audit-worker-… 18m
+  ○ worker-1                            #4 2m
+  └ ● reviewer                         #12 1m
+  ◐ worker-3                           #8 31m
+  ○ worker-quiet                       #7 13m
+
+
+
+
+
+
+
+
+
+
+
+ ● syn             ↑↓  ⏎ open  ^K jump  ? help
+--- styles (zero-based row and column) ---
+0 0:1 text/surface/-  1:8 text/surface/bold  9:2 text/surface/-  11:9 text/surface/bold  20:1 text/surface/-  21:9 badge/badge/bold  30:1 text/surface/-  31:1 accent/surface/bold  32:14 text/surface/-
+1 0:46 text/text/-
+2 0:46 rule/text/-
+3 0:46 text/text/-
+4 0:1 text/text/-  1:9 muted/selected/-  10:32 text/selected/-  42:3 muted/selected/-  45:1 text/text/-
+5 0:9 text/text/bold  9:34 text/text/-  43:3 badge/badge/bold
+6 0:9 text/text/bold  9:34 text/text/-  43:3 badge/badge/bold
+7 0:46 text/text/-
+8 0:9 muted/text/-  9:37 text/text/-
+9 0:1 accent/cursor/bold  1:42 text/cursor/-  43:3 badge/badge/bold
+10 0:15 text/text/-  15:8 muted/text/-  23:20 text/text/-  43:3 badge/badge/bold
+11 0:46 text/text/-
+12 0:7 muted/text/-  7:39 text/text/-
+13 0:43 text/text/-  43:3 muted/text/-
+14 0:46 text/text/-
+15 0:7 muted/text/-  7:39 text/text/-
+16 0:2 text/text/-  2:1 accent/text/bold  3:40 text/text/-  43:2 muted/text/-  45:1 text/text/-
+17 0:2 text/text/-  2:1 accent/text/bold  3:4 text/text/-  7:6 muted/text/-  13:29 text/text/-  42:3 accent/text/bold  45:1 text/text/-
+18 0:2 text/text/-  2:1 accent/text/bold  3:40 text/text/-  43:2 muted/text/-  45:1 text/text/-
+19 0:2 text/text/-  2:1 muted/text/-  3:39 text/text/-  42:3 muted/text/-  45:1 text/text/-
+20 0:2 text/text/-  2:1 muted/text/-  3:37 text/text/-  40:2 accent/text/bold  42:3 muted/text/-  45:1 text/text/-
+21 0:2 text/text/-  2:2 muted/text/-  4:1 accent/text/bold  5:34 text/text/-  39:3 accent/text/bold  42:3 muted/text/-  45:1 text/text/-
+22 0:2 text/text/-  2:1 warn/text/-  3:36 text/text/-  39:6 warn/text/-  45:1 text/text/-
+23 0:2 text/text/-  2:1 muted/text/-  3:36 text/text/-  39:2 accent/text/bold  41:4 muted/text/-  45:1 text/text/-
+24 0:46 text/text/-
+25 0:46 text/text/-
+26 0:46 text/text/-
+27 0:46 text/text/-
+28 0:46 text/text/-
+29 0:46 text/text/-
+30 0:46 text/text/-
+31 0:46 text/text/-
+32 0:46 text/text/-
+33 0:46 text/text/-
+34 0:46 text/text/-
+35 0:1 text/surface/-  1:1 accent/surface/bold  2:4 muted/surface/-  6:13 text/surface/-  19:2 text/surface/bold  21:2 text/surface/-  23:1 text/surface/bold  24:5 muted/surface/-  29:2 text/surface/-  31:2 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-

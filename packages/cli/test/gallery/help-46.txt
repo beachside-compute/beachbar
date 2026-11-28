@@ -1,0 +1,73 @@
+ fix-auth  #general▾  8 pings  ●
+──────────────────────────────────────────────
+
+ · 2:20 PM  worker-1 took #4
+
+╭ Watch help ────────────────────────────────╮
+│ ↑↓ / j k     Move or scroll                │
+│ PgUp / PgDn  Move a page                   │
+│ ⏎            Open the selection            │
+│ esc / ⌫      Back or cancel                │
+│ tab / ⇧tab   Cycle panes                   │
+│ ^K / /       Jump to a result              │
+│ h            Open sidebar                  │
+│ p / T        Pings / Tasks                 │
+│ f / 1–4 / ←→ Filter tasks                  │
+│ space        Next feed ping                │
+│ [ / ]        Previous / next channel       │
+│ a / c        Agents / Channels             │
+│ x            Dismiss a ping                │
+│ F5 / ^R      Refresh                       │
+│ q / ^C       Quit                          │
+│ ^T           Switch theme                  │
+│ r / n / N    Reply / new message / new     │
+│              task                          │
+│ n / d        Message agent / open DM       │
+│ C            Create a channel              │
+│ t / m        Take task / open task menu    │
+│ o / A / d    Reopen / reassign / delete    │
+│ ⇧⏎           Insert a composer newline     │
+│                                            │
+│ Pings                                      │
+│ @  Mention                                 │
+│ »  Direct message                          │
+│ esc close · ↑↓ scroll                      │
+╰────────────────────────────────────────────╯
+ ● syn                               esc close
+--- styles (zero-based row and column) ---
+0 0:21 muted/surface/-  21:9 muted/badge/-  30:16 muted/surface/-
+1 0:46 muted/text/-
+2 0:46 muted/text/-
+3 0:46 muted/text/-
+4 0:46 muted/text/-
+5 0:1 rule/surface/-  1:12 text/surface/bold  13:33 rule/surface/-
+6 0:2 rule/surface/-  2:8 accent/surface/bold  10:34 text/surface/-  44:2 rule/surface/-
+7 0:2 rule/surface/-  2:11 accent/surface/bold  13:31 text/surface/-  44:2 rule/surface/-
+8 0:2 rule/surface/-  2:1 accent/surface/bold  3:41 text/surface/-  44:2 rule/surface/-
+9 0:2 rule/surface/-  2:7 accent/surface/bold  9:35 text/surface/-  44:2 rule/surface/-
+10 0:2 rule/surface/-  2:10 accent/surface/bold  12:32 text/surface/-  44:2 rule/surface/-
+11 0:2 rule/surface/-  2:6 accent/surface/bold  8:36 text/surface/-  44:2 rule/surface/-
+12 0:2 rule/surface/-  2:1 accent/surface/bold  3:41 text/surface/-  44:2 rule/surface/-
+13 0:2 rule/surface/-  2:5 accent/surface/bold  7:37 text/surface/-  44:2 rule/surface/-
+14 0:2 rule/surface/-  2:12 accent/surface/bold  14:30 text/surface/-  44:2 rule/surface/-
+15 0:2 rule/surface/-  2:5 accent/surface/bold  7:37 text/surface/-  44:2 rule/surface/-
+16 0:2 rule/surface/-  2:5 accent/surface/bold  7:37 text/surface/-  44:2 rule/surface/-
+17 0:2 rule/surface/-  2:5 accent/surface/bold  7:37 text/surface/-  44:2 rule/surface/-
+18 0:2 rule/surface/-  2:1 accent/surface/bold  3:41 text/surface/-  44:2 rule/surface/-
+19 0:2 rule/surface/-  2:7 accent/surface/bold  9:35 text/surface/-  44:2 rule/surface/-
+20 0:2 rule/surface/-  2:6 accent/surface/bold  8:36 text/surface/-  44:2 rule/surface/-
+21 0:2 rule/surface/-  2:2 accent/surface/bold  4:40 text/surface/-  44:2 rule/surface/-
+22 0:2 rule/surface/-  2:9 accent/surface/bold  11:33 text/surface/-  44:2 rule/surface/-
+23 0:2 rule/surface/-  2:42 text/surface/-  44:2 rule/surface/-
+24 0:2 rule/surface/-  2:5 accent/surface/bold  7:37 text/surface/-  44:2 rule/surface/-
+25 0:2 rule/surface/-  2:1 accent/surface/bold  3:41 text/surface/-  44:2 rule/surface/-
+26 0:2 rule/surface/-  2:5 accent/surface/bold  7:37 text/surface/-  44:2 rule/surface/-
+27 0:2 rule/surface/-  2:9 accent/surface/bold  11:33 text/surface/-  44:2 rule/surface/-
+28 0:2 rule/surface/-  2:2 accent/surface/bold  4:40 text/surface/-  44:2 rule/surface/-
+29 0:2 rule/surface/-  2:42 text/surface/-  44:2 rule/surface/-
+30 0:2 rule/surface/-  2:5 text/surface/bold  7:37 text/surface/-  44:2 rule/surface/-
+31 0:2 rule/surface/-  2:1 ping/surface/bold  3:41 text/surface/-  44:2 rule/surface/-
+32 0:2 rule/surface/-  2:1 accent/surface/bold  3:41 text/surface/-  44:2 rule/surface/-
+33 0:2 rule/surface/-  2:21 muted/surface/-  23:21 text/surface/-  44:2 rule/surface/-
+34 0:46 rule/surface/-
+35 0:1 text/surface/-  1:1 accent/surface/bold  2:4 muted/surface/-  6:31 text/surface/-  37:3 text/surface/bold  40:6 muted/surface/-

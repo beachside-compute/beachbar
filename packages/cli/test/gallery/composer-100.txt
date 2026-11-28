@@ -1,0 +1,81 @@
+ fix-auth                     │ #general                                       10 threads · 5 tasks
+──────────────────────────────│─────────────────────────────────────────────────────────────────────
+                              │
+  Jump to…                ^K  │ · 2:20 PM  worker-1 took #4
+  @ Pings                   8 │
+  ◆ Tasks                   2 │ · 2:21 PM  worker-2 tried #4 → held by worker-1
+                              │
+ Channels                     │ ! 2:22 PM  guard blocked a post by worker-2 · secret · nothing stor…
+▌ # general                 6 │
+▌ # rate-limits private     1 │ ─────────────────────────────────────────────────────────────── New
+                              │▌worker-2  2:23 PM
+ Direct                       │▌Rate limit notes are ready for review.
+  » worker-2                1 │
+                              │ ! 2:23 PM  guard flagged a post by worker-2 · secret
+ Agents                       │
+  ● lead                   1m │▌lead  2:08 PM
+  ● syn (you)             #10 │▌◆ #9  state=done
+  ● worker-2               1m │▌Document the rate limit response headers.
+  ○ rate-limit-integrati… 18m │▌result  docs/rate-limits.md
+  ○ worker-1            #4 2m │▌1 reply  Last reply 7m ago
+  └ ● reviewer         #12 1m │
+  ◐ worker-3           #8 31m │ · 2:25 PM  worker-2 finished #9: docs/rate-limits.md
+  ○ worker-quiet       #7 13m │
+                              │ worker-1  2:28 PM
+                              │ (deleted)
+                              │
+                              │▌lead  4:24 PM
+                              │▌◆ #4  state=taken   holder=worker-1
+                              │▌Add a rate limiter to apps/api/checkout.
+                              │▌done when  `bun test checkout` passes.
+                              │▌takeover ▰▰▰▰▰▰▰▰▰▰▰▰▰▱▱  in 13m if quiet
+                              │▌4 replies  Last reply 2m ago
+                              │
+                              │
+                              │╭ Message #general ─────────────────────────────────────────────────╮
+                              ││ Add a regression test for burst limits.                           │
+                              ││                                                                   │
+                              ││                                                                   │
+                              │╰───────────────────────────────────────────────────────────────────╯
+ ● live syn on fix-auth                                       ⏎ send  ⇧⏎ newline  ⇥ task  esc cancel
+--- styles (zero-based row and column) ---
+0 0:1 text/surface/-  1:8 text/surface/bold  9:21 text/surface/-  30:1 rule/text/-  31:1 text/text/-  32:8 text/text/bold  40:39 text/text/-  79:20 muted/text/-  99:1 text/text/-
+1 0:30 rule/surface/-  30:70 rule/text/-
+2 0:30 text/surface/-  30:1 rule/text/-  31:69 text/text/-
+3 0:1 text/surface/-  1:9 muted/selected/-  10:16 text/selected/-  26:3 muted/selected/-  29:1 text/surface/-  30:1 rule/text/-  31:28 muted/text/-  59:41 text/text/-
+4 0:9 text/surface/bold  9:18 text/surface/-  27:3 badge/badge/bold  30:1 rule/text/-  31:69 text/text/-
+5 0:9 text/surface/bold  9:18 text/surface/-  27:3 badge/badge/bold  30:1 rule/text/-  31:48 muted/text/-  79:21 text/text/-
+6 0:30 text/surface/-  30:1 rule/text/-  31:69 text/text/-
+7 0:9 muted/surface/-  9:21 text/surface/-  30:1 rule/text/-  31:69 error/text/bold
+8 0:1 muted/surface/-  1:26 text/surface/-  27:3 badge/badge/bold  30:1 rule/text/-  31:69 text/text/-
+9 0:1 muted/surface/-  1:14 text/surface/-  15:8 muted/surface/-  23:4 text/surface/-  27:3 badge/badge/bold  30:1 rule/text/-  31:1 text/text/-  32:67 ping/text/bold  99:1 text/text/-
+10 0:30 text/surface/-  30:1 rule/text/-  31:1 ping/cursor/bold  32:8 text/cursor/bold  40:9 muted/cursor/-  49:51 text/cursor/-
+11 0:7 muted/surface/-  7:23 text/surface/-  30:1 rule/text/-  31:1 ping/cursor/bold  32:68 text/cursor/-
+12 0:27 text/surface/-  27:3 muted/surface/-  30:1 rule/text/-  31:69 text/text/-
+13 0:30 text/surface/-  30:1 rule/text/-  31:53 error/text/bold  84:16 text/text/-
+14 0:7 muted/surface/-  7:23 text/surface/-  30:1 rule/text/-  31:69 text/text/-
+15 0:2 text/surface/-  2:1 accent/surface/bold  3:24 text/surface/-  27:2 muted/surface/-  29:1 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:4 text/text/bold  36:9 muted/text/-  45:55 text/text/-
+16 0:2 text/surface/-  2:1 accent/surface/bold  3:4 text/surface/-  7:6 muted/surface/-  13:13 text/surface/-  26:3 accent/surface/bold  29:1 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:5 info/text/bold  37:12 text/selected/-  49:51 text/text/-
+17 0:2 text/surface/-  2:1 accent/surface/bold  3:24 text/surface/-  27:2 muted/surface/-  29:1 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:68 text/text/-
+18 0:2 text/surface/-  2:1 muted/surface/-  3:23 text/surface/-  26:3 muted/surface/-  29:1 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:8 muted/text/-  40:19 text/selected/-  59:41 text/text/-
+19 0:2 text/surface/-  2:1 muted/surface/-  3:21 text/surface/-  24:2 accent/surface/bold  26:3 muted/surface/-  29:1 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:7 text/text/bold+underline  39:19 muted/text/-  58:42 text/text/-
+20 0:2 text/surface/-  2:2 muted/surface/-  4:1 accent/surface/bold  5:18 text/surface/-  23:3 accent/surface/bold  26:3 muted/surface/-  29:1 text/surface/-  30:1 rule/text/-  31:69 text/text/-
+21 0:2 text/surface/-  2:1 warn/surface/-  3:20 text/surface/-  23:6 warn/surface/-  29:1 text/surface/-  30:1 rule/text/-  31:53 muted/text/-  84:16 text/text/-
+22 0:2 text/surface/-  2:1 muted/surface/-  3:20 text/surface/-  23:2 accent/surface/bold  25:4 muted/surface/-  29:1 text/surface/-  30:1 rule/text/-  31:69 text/text/-
+23 0:30 text/surface/-  30:1 rule/text/-  31:1 text/text/-  32:8 text/text/bold  40:9 muted/text/-  49:51 text/text/-
+24 0:30 text/surface/-  30:1 rule/text/-  31:1 text/text/-  32:9 muted/text/-  41:59 text/text/-
+25 0:30 text/surface/-  30:1 rule/text/-  31:69 text/text/-
+26 0:30 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:4 text/text/bold  36:9 muted/text/-  45:55 text/text/-
+27 0:30 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:5 accent/text/bold  37:13 text/selected/-  50:1 text/text/-  51:17 text/selected/-  68:32 text/text/-
+28 0:30 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:22 text/text/-  54:17 text/selected/-  71:29 text/text/-
+29 0:30 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:11 muted/text/-  43:27 text/selected/-  70:30 text/text/-
+30 0:30 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:9 muted/text/-  41:13 accent/text/bold  54:2 rule/text/-  56:17 muted/text/-  73:27 text/text/-
+31 0:30 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:9 text/text/bold+underline  41:19 muted/text/-  60:40 text/text/-
+32 0:30 text/surface/-  30:1 rule/text/-  31:69 text/text/-
+33 0:30 text/surface/-  30:1 rule/text/-  31:69 text/text/-
+34 0:30 text/surface/-  30:1 rule/text/-  31:1 ping/text/bold  32:18 text/text/bold  50:50 ping/text/bold
+35 0:30 text/surface/-  30:1 rule/text/-  31:2 ping/text/bold  33:39 text/text/-  72:26 #ffffff/text/-  98:2 ping/text/bold
+36 0:30 text/surface/-  30:1 rule/text/-  31:2 ping/text/bold  33:65 #ffffff/text/-  98:2 ping/text/bold
+37 0:30 text/surface/-  30:1 rule/text/-  31:2 ping/text/bold  33:65 #ffffff/text/-  98:2 ping/text/bold
+38 0:30 text/surface/-  30:1 rule/text/-  31:69 ping/text/bold
+39 0:1 text/surface/-  1:6 accent/surface/bold  7:16 muted/surface/-  23:39 text/surface/-  62:1 text/surface/bold  63:5 muted/surface/-  68:2 text/surface/-  70:2 text/surface/bold  72:8 muted/surface/-  80:2 text/surface/-  82:1 text/surface/bold  83:5 muted/surface/-  88:2 text/surface/-  90:3 text/surface/bold  93:7 muted/surface/-

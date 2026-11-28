@@ -1,0 +1,91 @@
+ fix-auth                     │ #general                                                    10 threads · 5 tasks │ Thread  #general · #4                               ×
+──────────────────────────────│──────────────────────────────────────────────────────────────────────────────────│───────────────────────────────────────────────────────
+                              │                                                                                  │
+  Jump to…                ^K  │ syn  OWNER   2:15 PM                                                             │▌lead  4:24 PM
+  @ Pings                   8 │ ◆ #10  state=taken   holder=syn                                                  │▌◆ #4  state=taken   holder=worker-1
+  ◆ Tasks                   2 │ Prepare the rollout handoff.                                                     │▌Add a rate limiter to apps/api/checkout.
+                              │ takeover ▰▰▰▰▰▰▰▰▰▰▰▰▰▰╭ Reassign #4 ─────────────────────────────────────────────╮done when  `bun test checkout` passes.
+ Channels                     │                        │ ▌ anyone                                                 │takeover ▰▰▰▰▰▰▰▰▰▰▰▰▰▱▱  in 13m if quiet
+▌ # general                 6 │ · 2:20 PM  worker-1 too│   lead                                                   │
+▌ # rate-limits private     1 │                        │   syn                                                    │───────────────────── 4 replies ──────────────────────
+                              │ · 2:21 PM  worker-2 tri│   worker-2                                               │
+ Direct                       │                        │   rate-limit-integration-audit-worker-long-name          │─────────────────────── Today ────────────────────────
+  » worker-2                1 │ ! 2:22 PM  guard blocke│   worker-1                                               │worker-1  2:20 PM
+                              │                        │   worker-1/reviewer                                      │I’ll use one bucket per route.
+ Agents                       │ ───────────────────────│   worker-3                                               │
+  ● lead                   1m │▌worker-2  2:23 PM      │   worker-quiet                                           │syn  OWNER   2:24 PM
+  ● syn (you)             #10 │▌Rate limit notes are re│ ↑↓ move · ⏎ select · esc                                 │Please cover the refill edge case.
+  ● worker-2               1m │                        ╰──────────────────────────────────────────────────────────╯
+  ○ rate-limit-integrati… 18m │ ! 2:23 PM  guard flagged a post by worker-2 · secret                             │ worker-2  2:27 PM
+  ○ worker-1            #4 2m │                                                                                  │ Approved. Keep the rate bound on each route.
+  └ ● reviewer         #12 1m │▌lead  2:08 PM                                                                    │
+  ◐ worker-3           #8 31m │▌◆ #9  state=done                                                                 │ reviewer via worker-1  2:30 PM
+  ○ worker-quiet       #7 13m │▌Document the rate limit response headers.                                        │ Reviewed the refill logic. limits.test.ts covers the
+                              │▌result  docs/rate-limits.md                                                      │ boundary.
+                              │▌1 reply  Last reply 7m ago                                                       │
+                              │                                                                                  │
+                              │ · 2:25 PM  worker-2 finished #9: docs/rate-limits.md                             │
+                              │                                                                                  │
+                              │ worker-1  2:28 PM                                                                │
+                              │ (deleted)                                                                        │
+                              │                                                                                  │
+                              │▌lead  4:24 PM                                                                    │
+                              │▌◆ #4  state=taken   holder=worker-1                                              │
+                              │▌Add a rate limiter to apps/api/checkout.                                         │
+                              │▌done when  `bun test checkout` passes.                                           │
+                              │▌takeover ▰▰▰▰▰▰▰▰▰▰▰▰▰▱▱  in 13m if quiet                                        │
+                              │▌4 replies  Last reply 2m ago                                                     │
+                              │                                                                                  │
+                              │▌reviewer via worker-1  2:30 PM                                                   │
+                              │▌@syn the checkout rate test passed in CI.                                        │ as owner: o reopen  A reassign  d delete
+                              │                                                                                  │
+                              │ syn  OWNER   2:31 PM                                                             │╭─────────────────────────────────────────────────────╮
+                              │ The rollout window is unchanged.                                                 ││ Reply as syn                                        │
+                              │                                                                                  │╰─────────────────────────────────────────────────────╯
+ ● live syn on fix-auth                                                                                                                                          esc close
+--- styles (zero-based row and column) ---
+0 0:30 muted/surface/-  30:140 muted/text/-
+1 0:30 muted/surface/-  30:140 muted/text/-
+2 0:30 muted/surface/-  30:140 muted/text/-
+3 0:1 muted/surface/-  1:28 muted/selected/-  29:1 muted/surface/-  30:6 muted/text/-  36:7 muted/selected/-  43:127 muted/text/-
+4 0:27 muted/surface/-  27:3 muted/badge/-  30:8 muted/text/-  38:13 muted/selected/-  51:1 muted/text/-  52:12 muted/selected/-  64:56 muted/text/-  120:13 muted/selected/-  133:1 muted/text/-  134:17 muted/selected/-  151:19 muted/text/-
+5 0:27 muted/surface/-  27:3 muted/badge/-  30:107 muted/text/-  137:17 muted/selected/-  154:16 muted/text/-
+6 0:30 muted/surface/-  30:25 muted/text/-  55:1 rule/surface/-  56:13 text/surface/bold  69:46 rule/surface/-  115:11 muted/text/-  126:27 muted/selected/-  153:17 muted/text/-
+7 0:30 muted/surface/-  30:25 muted/text/-  55:2 rule/surface/-  57:1 accent/cursor/bold  58:55 text/cursor/-  113:2 rule/surface/-  115:55 muted/text/-
+8 0:27 muted/surface/-  27:3 muted/badge/-  30:25 muted/text/-  55:2 rule/surface/-  57:56 text/surface/-  113:2 rule/surface/-  115:55 muted/text/-
+9 0:27 muted/surface/-  27:3 muted/badge/-  30:25 muted/text/-  55:2 rule/surface/-  57:56 text/surface/-  113:2 rule/surface/-  115:55 muted/text/-
+10 0:30 muted/surface/-  30:25 muted/text/-  55:2 rule/surface/-  57:56 text/surface/-  113:2 rule/surface/-  115:55 muted/text/-
+11 0:30 muted/surface/-  30:25 muted/text/-  55:2 rule/surface/-  57:56 text/surface/-  113:2 rule/surface/-  115:55 muted/text/-
+12 0:30 muted/surface/-  30:25 muted/text/-  55:2 rule/surface/-  57:56 text/surface/-  113:2 rule/surface/-  115:55 muted/text/-
+13 0:30 muted/surface/-  30:25 muted/text/-  55:2 rule/surface/-  57:56 text/surface/-  113:2 rule/surface/-  115:55 muted/text/-
+14 0:30 muted/surface/-  30:25 muted/text/-  55:2 rule/surface/-  57:56 text/surface/-  113:2 rule/surface/-  115:55 muted/text/-
+15 0:30 muted/surface/-  30:25 muted/text/-  55:2 rule/surface/-  57:56 text/surface/-  113:2 rule/surface/-  115:4 muted/text/-  119:7 muted/selected/-  126:44 muted/text/-
+16 0:30 muted/surface/-  30:25 muted/text/-  55:2 rule/surface/-  57:24 muted/surface/-  81:32 text/surface/-  113:2 rule/surface/-  115:55 muted/text/-
+17 0:30 muted/surface/-  30:25 muted/text/-  55:60 rule/surface/-  115:55 muted/text/-
+18 0:30 muted/surface/-  30:140 muted/text/-
+19 0:30 muted/surface/-  30:140 muted/text/-
+20 0:30 muted/surface/-  30:140 muted/text/-
+21 0:30 muted/surface/-  30:7 muted/text/-  37:12 muted/selected/-  49:121 muted/text/-
+22 0:30 muted/surface/-  30:112 muted/text/-  142:14 muted/selected/-  156:14 muted/text/-
+23 0:30 muted/surface/-  30:10 muted/text/-  40:19 muted/selected/-  59:111 muted/text/-
+24 0:30 muted/surface/-  30:2 muted/text/-  32:7 muted/text/underline  39:131 muted/text/-
+25 0:30 muted/surface/-  30:140 muted/text/-
+26 0:30 muted/surface/-  30:140 muted/text/-
+27 0:30 muted/surface/-  30:140 muted/text/-
+28 0:30 muted/surface/-  30:140 muted/text/-
+29 0:30 muted/surface/-  30:140 muted/text/-
+30 0:30 muted/surface/-  30:140 muted/text/-
+31 0:30 muted/surface/-  30:140 muted/text/-
+32 0:30 muted/surface/-  30:7 muted/text/-  37:13 muted/selected/-  50:1 muted/text/-  51:17 muted/selected/-  68:102 muted/text/-
+33 0:30 muted/surface/-  30:24 muted/text/-  54:17 muted/selected/-  71:99 muted/text/-
+34 0:30 muted/surface/-  30:13 muted/text/-  43:27 muted/selected/-  70:100 muted/text/-
+35 0:30 muted/surface/-  30:140 muted/text/-
+36 0:30 muted/surface/-  30:2 muted/text/-  32:9 muted/text/underline  41:129 muted/text/-
+37 0:30 muted/surface/-  30:140 muted/text/-
+38 0:30 muted/surface/-  30:140 muted/text/-
+39 0:30 muted/surface/-  30:2 muted/text/-  32:4 muted/selected/-  36:134 muted/text/-
+40 0:30 muted/surface/-  30:140 muted/text/-
+41 0:30 muted/surface/-  30:6 muted/text/-  36:7 muted/selected/-  43:127 muted/text/-
+42 0:30 muted/surface/-  30:140 muted/text/-
+43 0:30 muted/surface/-  30:140 muted/text/-
+44 0:1 text/surface/-  1:6 accent/surface/bold  7:16 muted/surface/-  23:138 text/surface/-  161:3 text/surface/bold  164:6 muted/surface/-

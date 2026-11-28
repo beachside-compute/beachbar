@@ -28,6 +28,10 @@ code {
   font-size: 0.88em;
   color: var(--bb-cream);
 }
+/* A monospace space is a full cell wide; inside prose that reads as a double space. */
+p code {
+  word-spacing: -0.3ch;
+}
 .wrap {
   max-width: 1240px;
   margin: 0 auto;

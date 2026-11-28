@@ -1,26 +1,26 @@
  fix-auth                     │ Thread  #general · #4                                          esc
 ──────────────────────────────│─────────────────────────────────────────────────────────────────────
                               │
-  Jump to…               ^K   │▌lead  4:24 PM
-  @ Pings                  8  │▌◆ #4  state=taken   holder=worker-1
-  ◆ Tasks                  2  │▌Add a rate limiter to apps/api/checkout.
+  Jump to…               ^K   │ lead  4:24 PM
+ @ Pings                   8  │ ◆ #4  state=taken   holder=worker-1
+ ◆ Tasks                   2  │ Add a rate limiter to apps/api/checkout.
                     ╭─ #4 · Add a rate limiter to `apps/api/checkout`. Done … ─╮
  Channels           │ ▌ Reply                                                  │
-▌ # general         │   Reopen task                                            │
-▌ # rate-limits priv│   Reassign task                                          │───────────────────
+▌# general          │   Reopen task                                            │
+ # rate-limits priva│   Reassign task                                          │───────────────────
                     │ ↑↓ move · ⏎ select · esc                                 │
  Direct             ╰──────────────────────────────────────────────────────────╯───────────────────
-  » worker-2               1  │ worker-1  2:20 PM
-                              │ I’ll use one bucket per route.
+ » worker-2                1  │▌worker-1  2:20 PM
+                              │▌I’ll use one bucket per route.
  Agents                       │
-  ● lead                  1m  │ syn  OWNER   2:24 PM
-  ● syn (you)            #10  │ Please cover the refill edge case.
-  ● worker-2              1m  │
-  ○ rate-limit-integrat… 18m  │ worker-2  2:27 PM
-  ○ worker-1           #4 2m  │ Approved. Keep the rate bound on each route.
-  └ ● reviewer        #12 1m  │
-  ◐ worker-3          #8 31m  │ reviewer via worker-1  2:30 PM
-  ○ worker-quiet      #7 13m  │ Reviewed the refill logic. limits.test.ts covers the boundary.
+ ● lead                       │ syn  OWNER   2:24 PM
+ ● worker-2                   │ Please cover the refill edge case.
+ ○ rate-limit...ker-long-name │
+ ◐ worker-1             #4 2m │ worker-2  2:27 PM
+ ● └ reviewer          #12 1m │ Approved. Keep the rate bound on each route.
+ ○ worker-3            #8 31m │
+ ◐ worker-quiet        #7 13m │ reviewer via worker-1  2:30 PM
+ ● syn (you)     OWNER #10 0s │ Reviewed the refill logic. limits.test.ts covers the boundary.
                               │
                               │
                               │
@@ -54,14 +54,14 @@
 12 0:29 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:18 muted/text/-  49:51 #ffffff/text/-
 13 0:1 muted/surface/-  1:29 #ffffff/surface/-  30:1 rule/text/-  31:31 muted/text/-  62:38 #ffffff/text/-
 14 0:7 muted/surface/-  7:23 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:68 #ffffff/text/-
-15 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:5 muted/text/-  36:7 muted/selected/-  43:9 muted/text/-  52:48 #ffffff/text/-
-16 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:35 muted/text/-  66:34 #ffffff/text/-
-17 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:68 #ffffff/text/-
-18 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:18 muted/text/-  49:51 #ffffff/text/-
-19 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:45 muted/text/-  76:24 #ffffff/text/-
-20 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:68 #ffffff/text/-
-21 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:31 muted/text/-  62:38 #ffffff/text/-
-22 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:28 muted/text/-  59:14 muted/selected/-  73:21 muted/text/-  94:6 #ffffff/text/-
+15 0:7 muted/surface/-  7:23 #ffffff/surface/-  30:1 rule/text/-  31:5 muted/text/-  36:7 muted/selected/-  43:9 muted/text/-  52:48 #ffffff/text/-
+16 0:11 muted/surface/-  11:19 #ffffff/surface/-  30:1 rule/text/-  31:35 muted/text/-  66:34 #ffffff/text/-
+17 0:13 muted/surface/-  13:3 #ffffff/surface/-  16:13 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:68 #ffffff/text/-
+18 0:29 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:18 muted/text/-  49:51 #ffffff/text/-
+19 0:29 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:45 muted/text/-  76:24 #ffffff/text/-
+20 0:29 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:68 #ffffff/text/-
+21 0:29 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:31 muted/text/-  62:38 #ffffff/text/-
+22 0:17 muted/surface/-  17:5 muted/selected/-  22:7 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:28 muted/text/-  59:14 muted/selected/-  73:21 muted/text/-  94:6 #ffffff/text/-
 23 0:30 #ffffff/surface/-  30:1 rule/text/-  31:69 #ffffff/text/-
 24 0:30 #ffffff/surface/-  30:1 rule/text/-  31:69 #ffffff/text/-
 25 0:30 #ffffff/surface/-  30:1 rule/text/-  31:69 #ffffff/text/-

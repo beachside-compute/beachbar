@@ -2,6 +2,7 @@ import {
   age,
   channelLabel,
   isDirectChannel,
+  type Agent,
   type Task,
 } from "@beachside-internal/beachbar-protocol";
 
@@ -12,15 +13,20 @@ import { author } from "../content-format";
 import { blank, fit, line, paneHeader, span, wrap, type Line, type Span } from "../frame";
 import { draftKey, writable, type Form } from "../management";
 import {
+  activeSidebarKey,
   agentProfile,
   agentRows,
   directRecipient,
+  holderSeen,
+  needsYou,
+  orderedAgents,
   pingLabel,
   pings,
   selectedIndex,
   sidebarRows,
   staleByTime,
   type JumpResult,
+  type Snapshot,
   type WatchState,
 } from "../model";
 import { PING_DISPLAY } from "../stacked";
@@ -411,6 +417,41 @@ export function statusBar(
     : splitLine(left, hintSpans(right), width);
 }
 
+const AGENT_PRESENCE: Record<Agent["presence"], { dot: string; role: StyleRole }> = {
+  online: { dot: "●", role: "positive" },
+  idle: { dot: "◐", role: "warn" },
+  away: { dot: "○", role: "muted" },
+};
+
+function sidebarAgentMeta(agent: Agent, snapshot: Snapshot, now: number, width: number): Span[] {
+  const tag =
+    agent.role === "owner" ? "OWNER" : agent.role === "lead" && agent.name !== "lead" ? "LEAD" : "";
+
+  const meta = tag === "" ? [] : [span(tag, "chip")];
+  const holding = agent.holding[0];
+
+  if (holding === undefined) return meta;
+
+  if (meta.length > 0) meta.push(span(" "));
+
+  meta.push(span(`#${holding}`, "accent"));
+
+  if (width < 22) return meta;
+
+  const task = snapshot.tasks.find((entry) => entry.id === holding);
+  const window = snapshot.status.board.settings.staleMinutes * 60_000;
+  const seen = task === undefined ? null : holderSeen(task, snapshot);
+
+  const warn =
+    task?.state === "taken" &&
+    (staleByTime(task, snapshot, now) ||
+      (window > 0 && seen !== null && window - (now - seen) <= 180_000));
+
+  meta.push(span(` ${age(agent.lastSeen, now)}`, warn ? "warn" : "muted"));
+
+  return meta;
+}
+
 export function sidebarContent(
   state: WatchState,
   now: number,
@@ -418,7 +459,9 @@ export function sidebarContent(
   filter?: "agents" | "channels",
   topHasTitle = false,
 ): PaneContent {
-  const status = state.snapshot?.status;
+  const snapshot = state.snapshot;
+  const status = snapshot?.status;
+  const active = activeSidebarKey(state);
   const all = sidebarRows(state);
 
   const entries =
@@ -428,7 +471,16 @@ export function sidebarContent(
         ? all.filter((row) => row.kind === "channel" || row.kind === "direct")
         : all;
 
-  const found = state.snapshot === null ? [] : pings(state.snapshot, state.cleared, now);
+  const found = snapshot === null ? [] : pings(snapshot, state.cleared, now);
+  const pending = new Map<string, number>();
+
+  for (const ping of found) {
+    if (ping.event !== undefined && ping.channel != null) {
+      pending.set(ping.channel, (pending.get(ping.channel) ?? 0) + 1);
+    }
+  }
+
+  const tasks = snapshot?.tasks.filter((task) => needsYou(task, snapshot, now)).length ?? 0;
 
   const title =
     filter === "agents"
@@ -437,16 +489,14 @@ export function sidebarContent(
         ? "Channels"
         : (status?.board.name ?? "beachbar");
 
-  const heading = paneHeader(
-    topHasTitle ? "" : title,
-    width,
-    "",
-    filter === undefined
-      ? !topHasTitle && status?.board.archived
-        ? "archived"
-        : ""
-      : String(entries.length),
-  );
+  const heading = topHasTitle
+    ? []
+    : paneHeader(
+        title,
+        width,
+        "",
+        filter === undefined ? (status?.board.archived ? "archived" : "") : String(entries.length),
+      );
 
   const body: Line[] = [];
   const anchors = new Map<string, number>();
@@ -471,33 +521,25 @@ export function sidebarContent(
         : state.focus !== "sidebar" || topHasTitle;
 
     const cursor = selected && focused;
-    const display = state.screen === "thread" ? state.threadFrom : state.screen;
-
-    const here =
-      row.kind === display ||
-      ((row.kind === "channel" || row.kind === "direct") &&
-        row.channel.name === state.channel?.name &&
-        display === "channel");
-
-    const bar = cursor ? "accent" : here ? "muted" : undefined;
-    const lead = bar === undefined ? "  " : " ";
+    const bar = cursor ? "accent" : row.key === active ? "muted" : undefined;
+    const lead = bar === undefined ? " " : "";
     const rowWidth = width - (bar === undefined ? 0 : 1);
 
     let entry = line(span(`${lead}${row.label}`));
 
     if (row.kind === "jump" && width >= 5) {
       const field = splitLine([span(" Jump to…", "muted")], [span("^K ", "muted")], width - 2);
-      entry = line(
-        ...(bar === undefined ? [span(" ")] : []),
-        ...sized(field, width - 2, cursor ? "cursor" : "chip"),
-      );
+      entry = line(...(bar === undefined ? [span(" ")] : []), ...sized(field, width - 2, "chip"));
     }
 
     if (row.kind === "pings" || row.kind === "tasks") {
-      const count = row.kind === "pings" ? found.length : (status?.openTasks ?? 0);
+      const count = row.kind === "pings" ? found.length : tasks;
 
-      const show = row.kind === "pings" && state.snapshot !== null && state.snapshot.more;
-      const badge = show ? `${count}+` : String(count);
+      const show = row.kind === "pings" && snapshot?.more;
+
+      const badge =
+        row.kind === "pings" && snapshot !== null ? pingLabel(snapshot, count) : String(count);
+
       entry = splitLine(
         [span(`${lead}${row.kind === "pings" ? "@" : "◆"} ${row.label}`, "heading")],
         count > 0 || show ? [span(` ${badge} `, "badge")] : [],
@@ -506,7 +548,7 @@ export function sidebarContent(
     }
 
     if (row.kind === "channel" || row.kind === "direct") {
-      const count = found.filter((ping) => ping.channel === row.channel.name).length;
+      const count = pending.get(row.channel.name) ?? 0;
 
       const privacy =
         row.kind === "channel" && row.channel.visibility === "private" ? " private" : "";
@@ -521,35 +563,22 @@ export function sidebarContent(
       );
     }
 
-    if (row.kind === "agent") {
+    if (row.kind === "agent" && snapshot !== null) {
       const agent = row.agent;
       const slash = agent.name.indexOf("/");
-      const online = agent.presence === "online";
-      const quiet = now - agent.lastSeen >= 15 * 60_000 && agent.holding.length > 0;
-      const dot = quiet ? "◐" : online ? "●" : "○";
-      const holding = agent.holding.map((id) => `#${id}`).join(" ");
+      const { dot, role } = AGENT_PRESENCE[agent.presence];
       const self = agent.name === status?.me.name;
-      const meta: Span[] = [];
-
-      if (holding !== "") meta.push(span(holding, quiet ? "warn" : "accent"));
-      else if (agent.role === "lead" && agent.name !== agent.role) meta.push(span("LEAD", "chip"));
-
-      if (!self && width >= 22) {
-        const gap = meta.length === 0 ? "" : " ";
-
-        meta.push(span(gap + age(agent.lastSeen, now), quiet ? "warn" : "muted"));
-      }
 
       entry = splitLine(
         [
           span(lead),
-          ...(slash < 0 ? [] : [span("└ ", "muted")]),
-          span(dot, quiet ? "warn" : online ? "positive" : "muted"),
+          span(dot, role),
+          ...(slash < 0 ? [] : [span(" └", "muted")]),
           span(slash < 0 ? ` ${agent.name}` : ` ${agent.name.slice(slash + 1)}`),
           ...(self ? [span(" (you)", "muted")] : []),
         ],
-        meta,
-        rowWidth - 1,
+        sidebarAgentMeta(agent, snapshot, now, rowWidth),
+        rowWidth,
       );
     }
 
@@ -832,7 +861,7 @@ const HELP: readonly [string, string][] = [
   ["^K / /", "Jump to a result"],
   ["h", "Open sidebar"],
   ["p / T", "Pings / Tasks"],
-  ["f / 1–4 / ←→", "Filter tasks"],
+  ["f / 1–3 / ←→", "Filter tasks"],
   ["space", "Next feed ping"],
   ["[ / ]", "Previous / next channel"],
   ["a / c", "Agents / Channels"],
@@ -1133,7 +1162,7 @@ export function presentOverlay(
 
     const names = [
       "anyone",
-      ...sidebarRows(state).flatMap((row) => (row.kind === "agent" ? [row.agent.name] : [])),
+      ...orderedAgents(state.snapshot?.agents ?? []).map(({ name }) => name),
     ];
 
     rows.push(

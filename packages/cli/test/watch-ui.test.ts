@@ -67,6 +67,12 @@ test("native Watch keeps pane dividers and retained items through resizing", asy
 
     expect(split.split("\n")[0]?.[93]).toBe("│");
     expect(root?.findDescendantById("watch-thread:scroll")).toBeInstanceOf(tui.ScrollBoxRenderable);
+    expect(split).toContain("Message #general");
+    expect(split).toContain("Reply as syn");
+
+    const inactiveComposer = root?.findDescendantById("watch-thread-composer");
+
+    expect(inactiveComposer?.height).toBe(1);
   } finally {
     controller.stop();
   }

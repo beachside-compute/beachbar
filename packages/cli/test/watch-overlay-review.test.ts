@@ -433,12 +433,13 @@ describe("Watch overlay visual review", () => {
         ).toEqual([239, 79, 145]);
       }
 
-      controller.state.focus = "sidebar";
+      await controller.key("tab");
       app.redraw();
       await setup.renderOnce();
 
       const original = finds("overlay-board");
-      const originalSelection = finds("Jump to…");
+      const originalSelection = finds("# general");
+      const originalField = finds("Jump to…");
       expect(original?.fg).toBeDefined();
       expect(originalSelection?.bg).toBeDefined();
 
@@ -456,7 +457,9 @@ describe("Watch overlay visual review", () => {
 
       expect(finds("overlay-board")?.bg.toInts()).toEqual(original?.bg.toInts());
       expect(finds("Watch help")?.fg.toInts()).toEqual(original?.fg.toInts());
-      const dimmedSelection = finds("Jump to…");
+      const dimmedSelection = finds("# general");
+
+      expect(finds("Jump to…")?.bg.toInts()).toEqual(originalField?.bg.toInts());
 
       if (theme === "ocean") {
         expect(dimmedSelection?.bg.toInts()).not.toEqual(originalSelection?.bg.toInts());

@@ -71,7 +71,7 @@ describe("Watch pointer intents", () => {
     controller.openThread(4);
     await controller.opened();
     expect(controller.activeFocus()).toBe("feed");
-    expect(controller.state.threadIndex).toBe(0);
+    expect(controller.state.threadIndex).toBe(1);
 
     expect(
       await controller.dispatch({

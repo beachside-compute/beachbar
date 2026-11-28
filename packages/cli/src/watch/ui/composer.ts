@@ -1,6 +1,6 @@
 import type { BoxRenderable, CliRenderer, TextareaRenderable, TextRenderable } from "@opentui/core";
 
-import { clip, safeText } from "../cells";
+import { cells, clip, safeText } from "../cells";
 import { span } from "../frame";
 import type { OpenTui } from "../app";
 import type { Form } from "../management";
@@ -16,6 +16,7 @@ interface ComposerView {
   width: number;
   height: number;
   dimmed: boolean;
+  collapsed?: boolean;
   onFocus?: () => void;
   onTask?: () => void;
 }
@@ -86,14 +87,19 @@ export class WatchComposer {
     const foreground = themeColor(tui, theme.styles.text.fg);
     const muted = themeColor(tui, theme.styles.muted.fg);
     const fieldHeight = active && view.height >= 12 ? 3 : 1;
+    const collapsed = !active && view.collapsed === true;
+    const title = safeText(view.title);
+    const hint = safeText(view.hint);
+    const hintVisible = !active && hint !== "" && cells(hint) <= view.width - 7;
 
-    this.box.title = active ? clip(view.title, Math.max(0, view.width - 4)) : undefined;
+    this.box.title = active ? clip(title, Math.max(0, view.width - 4)) : undefined;
     this.box.titleColor = foreground;
+    this.box.border = collapsed ? ["left", "right"] : true;
     this.box.borderColor = border;
     this.box.backgroundColor = background;
-    this.box.height = fieldHeight + 2;
+    this.box.height = collapsed ? 1 : fieldHeight + 2;
     this.label.visible = !active;
-    this.hint.visible = !active && view.hint !== "";
+    this.hint.visible = hintVisible;
     this.box.onMouseDown =
       active || view.dimmed || view.onFocus === undefined
         ? undefined
@@ -111,7 +117,7 @@ export class WatchComposer {
           };
 
     this.hint.onMouseDown =
-      active || view.dimmed || view.onTask === undefined
+      !hintVisible || view.dimmed || view.onTask === undefined
         ? undefined
         : (event) => {
             if (
@@ -126,8 +132,8 @@ export class WatchComposer {
             view.onTask?.();
           };
 
-    this.label.content = styled(tui, [span(view.title, "muted")], theme, view.dimmed);
-    this.hint.content = styled(tui, [span(view.hint, "muted")], theme, view.dimmed);
+    this.label.content = styled(tui, [span(title, "muted")], theme, view.dimmed);
+    this.hint.content = styled(tui, [span(hint, "muted")], theme, view.dimmed);
 
     if (!active || view.form === undefined) return;
 

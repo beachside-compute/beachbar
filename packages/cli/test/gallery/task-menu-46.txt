@@ -1,16 +1,16 @@
  fix-auth  #general › #4  8 pings  ●
 ──────────────────────────────────────────────
-▌lead  4:24 PM
-▌◆ #4  state=taken   holder=worker-1
-▌Add a rate limiter to apps/api/checkout.
+ lead  4:24 PM
+ ◆ #4  state=taken   holder=worker-1
+ Add a rate limiter to apps/api/checkout.
 ╭─ #4 · Add a rate limiter to `apps/api/ch… ─╮
 │ ▌ Reply                                    │
 │   Reopen task                              │
 │   Reassign task                            │
 │ ↑↓ move · ⏎ select · esc                   │
 ╰────────────────────────────────────────────╯
- worker-1  2:20 PM
- I’ll use one bucket per route.
+▌worker-1  2:20 PM
+▌I’ll use one bucket per route.
 
  syn  OWNER   2:24 PM
  Please cover the refill edge case.

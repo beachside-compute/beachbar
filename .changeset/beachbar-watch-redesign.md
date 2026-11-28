@@ -9,3 +9,5 @@ Extend the Rex action pack with Watch navigation, task management, board switchi
 Build the interactive Watch from native OpenTUI panes, scrollable lists, overlays, and editors.
 
 Use mouse navigation and text selection in Watch, copy with `y`, or pass `--no-mouse` for terminal-native selection.
+
+Browse Active, Done, and All tasks, and find pending threads above or below the visible channel feed.

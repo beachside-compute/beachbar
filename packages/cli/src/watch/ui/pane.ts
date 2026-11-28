@@ -420,6 +420,7 @@ export class WatchPane {
   readonly box: BoxRenderable;
   readonly scroll: ScrollBoxRenderable;
   private readonly header: Rows;
+  private readonly pinned: Rows;
   private readonly footer: Rows;
   private readonly items = new Map<string, Item>();
   private selectedKey: string | null | undefined;
@@ -487,15 +488,26 @@ export class WatchPane {
       paddingRight: 1,
     });
 
+    const pinned = new tui.BoxRenderable(renderer, {
+      id: `${id}:pinned`,
+      width: "100%",
+      flexShrink: 0,
+      flexDirection: "column",
+      paddingRight: 1,
+    });
+
     this.header = new Rows(tui, renderer, top, `${id}:header`);
+    this.pinned = new Rows(tui, renderer, pinned, `${id}:pinned`);
     this.footer = new Rows(tui, renderer, bottom, `${id}:footer`);
     this.box.add(top);
+    this.box.add(pinned);
     this.box.add(this.scroll);
     this.box.add(bottom);
 
     if (pointer?.onFocus !== undefined || pointer?.onShortcut !== undefined) {
       bindClick(tui, renderer, this.box, (event) => {
-        const hit = this.header.hitAt(event) ?? this.footer.hitAt(event);
+        const hit =
+          this.header.hitAt(event) ?? this.pinned.hitAt(event) ?? this.footer.hitAt(event);
 
         if (hit?.kind === "shortcut" && pointer.onShortcut !== undefined) {
           pointer.onShortcut(hit.shortcut);
@@ -595,6 +607,19 @@ export class WatchPane {
     }
 
     this.position(options, next);
+  }
+
+  setPinned(row: Line | undefined, theme: Theme, dimmed: boolean): void {
+    this.pinned.update(
+      row === undefined ? [] : [row],
+      {
+        theme,
+        dimmed,
+        background: "text",
+        cursorFill: false,
+      },
+      false,
+    );
   }
 
   visibleKeys(): string[] {

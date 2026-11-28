@@ -1,5 +1,6 @@
  fix-auth  #general  8 pings  ●
 ──────────────────────────────────────────────
+ ↓ 1 ping below
  · 2:20 PM  worker-1 took #4
 
  · 2:21 PM  worker-2 ...#4 → held by worker-1
@@ -27,7 +28,6 @@
 ▌◆ #4  state=taken   holder=worker-1
 ▌Add a rate limiter to apps/api/checkout.
 ▌done when  `bun test checkout` passes.
-▌takeover ▰▰▰▰▰▰▰▰▰▰▱  in 13m if quiet
 ╭─Message #general───────────────────────────╮
 │ Add a regression test for burst limits.    │
 │                                            │
@@ -37,34 +37,34 @@
 --- styles (zero-based row and column) ---
 0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:8 text/surface/bold  19:1 text/surface/-  20:9 badge/badge/bold  29:1 text/surface/-  30:1 accent/surface/bold  31:15 #ffffff/surface/-
 1 0:46 rule/surface/-
-2 0:1 text/text/-  1:27 muted/text/-  28:18 #ffffff/text/-
-3 0:1 text/text/-  1:45 #ffffff/text/-
-4 0:1 text/text/-  1:20 muted/text/-  21:3 #ffffff/text/-  24:21 muted/text/-  45:1 #ffffff/text/-
-5 0:1 text/text/-  1:45 #ffffff/text/-
-6 0:1 text/text/-  1:20 error/text/bold  21:3 #ffffff/text/-  24:21 error/text/bold  45:1 #ffffff/text/-
-7 0:1 text/text/-  1:45 #ffffff/text/-
-8 0:1 text/text/-  1:40 ping/text/-  41:4 ping/text/bold  45:1 #ffffff/text/-
-9 0:1 ping/text/bold  1:8 text/text/bold  9:9 muted/text/-  18:28 #ffffff/text/-
-10 0:1 ping/text/bold  1:38 text/text/-  39:7 #ffffff/text/-
-11 0:1 text/text/-  1:45 #ffffff/text/-
-12 0:1 text/text/-  1:20 error/text/bold  21:3 #ffffff/text/-  24:21 error/text/bold  45:1 #ffffff/text/-
-13 0:1 text/text/-  1:45 #ffffff/text/-
-14 0:1 ping/text/bold  1:4 text/text/bold  5:9 muted/text/-  14:32 #ffffff/text/-
-15 0:1 ping/text/bold  1:5 info/text/bold  6:12 text/selected/-  18:28 #ffffff/text/-
-16 0:1 ping/text/bold  1:41 text/text/-  42:4 #ffffff/text/-
-17 0:1 ping/text/bold  1:8 muted/text/-  9:19 text/selected/-  28:18 #ffffff/text/-
-18 0:1 ping/text/bold  1:7 text/text/bold+underline  8:19 muted/text/-  27:19 #ffffff/text/-
-19 0:1 text/text/-  1:45 #ffffff/text/-
-20 0:1 text/text/-  1:20 muted/text/-  21:3 #ffffff/text/-  24:21 muted/text/-  45:1 #ffffff/text/-
-21 0:1 text/text/-  1:45 #ffffff/text/-
-22 0:1 text/text/-  1:8 text/text/bold  9:9 muted/text/-  18:28 #ffffff/text/-
-23 0:1 text/text/-  1:9 muted/text/-  10:36 #ffffff/text/-
-24 0:1 text/text/-  1:45 #ffffff/text/-
-25 0:1 ping/text/bold  1:4 text/text/bold  5:9 muted/text/-  14:32 #ffffff/text/-
-26 0:1 ping/text/bold  1:5 accent/text/bold  6:13 text/selected/-  19:1 text/text/-  20:17 text/selected/-  37:9 #ffffff/text/-
-27 0:1 ping/text/bold  1:22 text/text/-  23:17 text/selected/-  40:1 text/text/-  41:5 #ffffff/text/-
-28 0:1 ping/text/bold  1:11 muted/text/-  12:27 text/selected/-  39:7 #ffffff/text/-
-29 0:1 ping/text/bold  1:9 muted/text/-  10:10 accent/text/bold  20:1 rule/text/-  21:17 muted/text/-  38:8 #ffffff/text/-
+2 0:1 text/text/-  1:14 ping/text/bold  15:31 #ffffff/text/-
+3 0:1 text/text/-  1:27 muted/text/-  28:18 #ffffff/text/-
+4 0:1 text/text/-  1:45 #ffffff/text/-
+5 0:1 text/text/-  1:20 muted/text/-  21:3 #ffffff/text/-  24:21 muted/text/-  45:1 #ffffff/text/-
+6 0:1 text/text/-  1:45 #ffffff/text/-
+7 0:1 text/text/-  1:20 error/text/bold  21:3 #ffffff/text/-  24:21 error/text/bold  45:1 #ffffff/text/-
+8 0:1 text/text/-  1:45 #ffffff/text/-
+9 0:1 text/text/-  1:40 ping/text/-  41:4 ping/text/bold  45:1 #ffffff/text/-
+10 0:1 ping/text/bold  1:8 text/text/bold  9:9 muted/text/-  18:28 #ffffff/text/-
+11 0:1 ping/text/bold  1:38 text/text/-  39:7 #ffffff/text/-
+12 0:1 text/text/-  1:45 #ffffff/text/-
+13 0:1 text/text/-  1:20 error/text/bold  21:3 #ffffff/text/-  24:21 error/text/bold  45:1 #ffffff/text/-
+14 0:1 text/text/-  1:45 #ffffff/text/-
+15 0:1 ping/text/bold  1:4 text/text/bold  5:9 muted/text/-  14:32 #ffffff/text/-
+16 0:1 ping/text/bold  1:5 info/text/bold  6:12 text/selected/-  18:28 #ffffff/text/-
+17 0:1 ping/text/bold  1:41 text/text/-  42:4 #ffffff/text/-
+18 0:1 ping/text/bold  1:8 muted/text/-  9:19 text/selected/-  28:18 #ffffff/text/-
+19 0:1 ping/text/bold  1:7 text/text/bold+underline  8:19 muted/text/-  27:19 #ffffff/text/-
+20 0:1 text/text/-  1:45 #ffffff/text/-
+21 0:1 text/text/-  1:20 muted/text/-  21:3 #ffffff/text/-  24:21 muted/text/-  45:1 #ffffff/text/-
+22 0:1 text/text/-  1:45 #ffffff/text/-
+23 0:1 text/text/-  1:8 text/text/bold  9:9 muted/text/-  18:28 #ffffff/text/-
+24 0:1 text/text/-  1:9 muted/text/-  10:36 #ffffff/text/-
+25 0:1 text/text/-  1:45 #ffffff/text/-
+26 0:1 ping/text/bold  1:4 text/text/bold  5:9 muted/text/-  14:32 #ffffff/text/-
+27 0:1 ping/text/bold  1:5 accent/text/bold  6:13 text/selected/-  19:1 text/text/-  20:17 text/selected/-  37:9 #ffffff/text/-
+28 0:1 ping/text/bold  1:22 text/text/-  23:17 text/selected/-  40:1 text/text/-  41:5 #ffffff/text/-
+29 0:1 ping/text/bold  1:11 muted/text/-  12:27 text/selected/-  39:7 #ffffff/text/-
 30 0:2 accent/text/-  2:16 text/text/-  18:28 accent/text/-
 31 0:1 accent/text/-  1:1 #ffffff/text/-  2:39 text/text/-  41:4 #ffffff/text/-  45:1 accent/text/-
 32 0:1 accent/text/-  1:44 #ffffff/text/-  45:1 accent/text/-

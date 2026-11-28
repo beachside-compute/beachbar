@@ -1,8 +1,8 @@
  fix-auth  #general  8 pings  ●
 ──────────────────────────────────────────────
+ ↓ 1 ping below
  · 2:20 PM  worker-1 took #4
 
- · 2:21 PM  worker-2 ...#4 → held by worker-1
 ╭─ Jump to ──────────────────────────────────╮
 │ rate                                       │
 │ Tasks                                      │
@@ -23,23 +23,23 @@
 │   lead #rate-limits...’s retry boundaries. │
 │ ↑↓ move  ⇥ group  ⏎ open  esc close        │
 ╰────────────────────────────────────────────╯
+
 ▌lead  4:24 PM
 ▌◆ #4  state=taken   holder=worker-1
 ▌Add a rate limiter to apps/api/checkout.
 ▌done when  `bun test checkout` passes.
 ▌takeover ▰▰▰▰▰▰▰▰▰▰▱  in 13m if quiet
 ▌4 replies  Last reply 2m ago
-
 ╭────────────────────────────────────────────╮
-│ Message #general                    ⇥ task │
+│ Message #general            ⇥ post as task │
 ╰────────────────────────────────────────────╯
  ● syn                               esc close
 --- styles (zero-based row and column) ---
 0 0:20 muted/surface/-  20:9 muted/badge/-  29:2 muted/surface/-  31:15 #ffffff/surface/-
 1 0:46 rule/surface/-
-2 0:28 muted/text/-  28:18 #ffffff/text/-
-3 0:1 muted/text/-  1:45 #ffffff/text/-
-4 0:21 muted/text/-  21:3 #ffffff/text/-  24:21 muted/text/-  45:1 #ffffff/text/-
+2 0:15 muted/text/-  15:31 #ffffff/text/-
+3 0:28 muted/text/-  28:18 #ffffff/text/-
+4 0:1 muted/text/-  1:45 #ffffff/text/-
 5 0:2 rule/surface/-  2:9 text/surface/-  11:35 rule/surface/-
 6 0:1 rule/surface/-  1:1 #ffffff/surface/-  2:42 text/selected/-  44:1 #ffffff/surface/-  45:1 rule/surface/-
 7 0:1 rule/surface/-  1:1 #ffffff/surface/-  2:5 muted/surface/-  7:38 #ffffff/surface/-  45:1 rule/surface/-
@@ -60,14 +60,14 @@
 22 0:1 rule/surface/-  1:1 #ffffff/surface/-  2:8 text/surface/-  10:4 text/surface/bold+underline  14:7 text/surface/-  21:3 #ffffff/surface/-  24:20 text/surface/-  44:1 #ffffff/surface/-  45:1 rule/surface/-
 23 0:1 rule/surface/-  1:1 #ffffff/surface/-  2:2 text/surface/bold  4:5 muted/surface/-  9:2 text/surface/-  11:1 text/surface/bold  12:6 muted/surface/-  18:2 text/surface/-  20:1 text/surface/bold  21:5 muted/surface/-  26:2 text/surface/-  28:3 text/surface/bold  31:6 muted/surface/-  37:8 #ffffff/surface/-  45:1 rule/surface/-
 24 0:46 rule/surface/-
-25 0:14 muted/text/-  14:32 #ffffff/text/-
-26 0:6 muted/text/-  6:13 muted/selected/-  19:1 muted/text/-  20:17 muted/selected/-  37:9 #ffffff/text/-
-27 0:23 muted/text/-  23:17 muted/selected/-  40:1 muted/text/-  41:5 #ffffff/text/-
-28 0:12 muted/text/-  12:27 muted/selected/-  39:7 #ffffff/text/-
-29 0:38 muted/text/-  38:8 #ffffff/text/-
-30 0:1 muted/text/-  1:9 muted/text/underline  10:19 muted/text/-  29:17 #ffffff/text/-
-31 0:1 muted/text/-  1:45 #ffffff/text/-
+25 0:1 muted/text/-  1:45 #ffffff/text/-
+26 0:14 muted/text/-  14:32 #ffffff/text/-
+27 0:6 muted/text/-  6:13 muted/selected/-  19:1 muted/text/-  20:17 muted/selected/-  37:9 #ffffff/text/-
+28 0:23 muted/text/-  23:17 muted/selected/-  40:1 muted/text/-  41:5 #ffffff/text/-
+29 0:12 muted/text/-  12:27 muted/selected/-  39:7 #ffffff/text/-
+30 0:38 muted/text/-  38:8 #ffffff/text/-
+31 0:1 muted/text/-  1:9 muted/text/underline  10:19 muted/text/-  29:17 #ffffff/text/-
 32 0:46 rule/text/-
-33 0:1 rule/text/-  1:1 #ffffff/text/-  2:16 muted/text/-  18:20 #ffffff/text/-  38:6 muted/text/-  44:1 #ffffff/text/-  45:1 rule/text/-
+33 0:1 rule/text/-  1:1 #ffffff/text/-  2:16 muted/text/-  18:12 #ffffff/text/-  30:14 muted/text/-  44:1 #ffffff/text/-  45:1 rule/text/-
 34 0:46 rule/text/-
 35 0:1 text/surface/-  1:1 accent/surface/bold  2:4 muted/surface/-  6:31 text/surface/-  37:3 text/surface/bold  40:6 muted/surface/-

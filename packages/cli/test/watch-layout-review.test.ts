@@ -227,6 +227,12 @@ describe("Watch pane framing", () => {
     state.screen = "thread";
     state.threadFrom = "channel";
     state.focus = "thread";
+    state.threadIndex = 1;
+
+    if (state.thread === null) throw new Error("Expected a fixture thread");
+
+    state.thread.replies = [{ ...state.thread.root, id: 43, root: 42, body: "First reply" }];
+
     const width = 170;
     const frame = render(state, NOW, width, 36);
     const columns = frame.lines.flatMap((entry) => entry.spans);
@@ -259,7 +265,7 @@ describe("Watch pane framing", () => {
 
     const frame = render(state, NOW, 120, 30);
     const rows = frameText(frame).split("\n");
-    const sidebar = rows.find((row) => row.trimStart().startsWith("▌ @ Pings"));
+    const sidebar = rows.find((row) => row.trimStart().startsWith("▌@ Pings"));
 
     expect(sidebar).toBeDefined();
     expect(rows.some((row) => row.trimStart().startsWith("@1"))).toBe(false);
@@ -285,12 +291,18 @@ describe("Watch pane framing", () => {
     snapshot.tasks.push(task);
     worker.holding = [task.id];
     state.screen = "tasks";
-    state.taskFilter = "taken";
+    state.taskFilter = "active";
 
     const tasks = render(state, NOW, 46, 32);
 
     expect(tasks.lines.flatMap((entry) => entry.spans)).toContainEqual(
-      expect.objectContaining({ text: "2 Taken", role: "chip" }),
+      expect.objectContaining({
+        text: "active 1",
+        role: "heading",
+        bold: true,
+        underline: true,
+        shortcut: { key: "1" },
+      }),
     );
 
     state.screen = "agent";
@@ -345,10 +357,10 @@ describe("Watch pane framing", () => {
     const jump = frame.lines.find((row) => row.spans.some((part) => part.text.includes("Jump to")));
 
     expect(text).toContain("owner (you)");
-    expect(text).toContain("└ ○ content");
+    expect(text).toContain("○ └ content");
     expect(text).not.toContain("owner · owner");
     expect(text).not.toContain("owner (owner)");
-    expect(text).toMatch(/LEAD +0s +│/);
+    expect(text).toMatch(/LEAD *│/);
     expect(
       jump?.spans.some((part) => Boolean(part.text.match(/^ +$/)) && part.background === "chip"),
     ).toBe(true);

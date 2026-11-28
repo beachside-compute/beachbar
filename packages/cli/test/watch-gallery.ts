@@ -22,6 +22,7 @@ interface Scene {
   name: string;
   narrow?: boolean;
   worker?: boolean;
+  doneOnly?: boolean;
   show?: (context: GalleryContext) => Promise<void>;
 }
 
@@ -72,7 +73,10 @@ async function query({ controller, board }: GalleryContext): Promise<void> {
 
   controller.onChange = () => {
     redraw();
-    changed.resolve();
+
+    if (controller.state.jump?.results.some((result) => result.group === "Messages")) {
+      changed.resolve();
+    }
   };
 
   try {
@@ -88,17 +92,30 @@ async function query({ controller, board }: GalleryContext): Promise<void> {
   }
 }
 
+async function tasks(
+  context: GalleryContext,
+  filter: (typeof TASK_FILTERS)[number],
+): Promise<void> {
+  await screen(context, "T", "tasks");
+  await context.terminal.waitFor(
+    () => context.controller.state.snapshot?.tasks.some((task) => task.state === "done") === true,
+  );
+  context.controller.state.taskFilter = filter;
+}
+
 const scenes: Scene[] = [
   { name: "feed" },
   { name: "thread", show: thread },
   { name: "pings", show: (context) => screen(context, "p", "pings") },
   ...TASK_FILTERS.map((filter) => ({
     name: `tasks-${filter}`,
-    show: async (context: GalleryContext) => {
-      await screen(context, "T", "tasks");
-      context.controller.state.taskFilter = filter;
-    },
+    show: (context: GalleryContext) => tasks(context, filter),
   })),
+  {
+    name: "tasks-active-done-only",
+    doneOnly: true,
+    show: (context) => tasks(context, TASK_FILTERS[0]),
+  },
   {
     name: "agent",
     show: async ({ controller, board, terminal }) => {
@@ -159,7 +176,7 @@ const scenes: Scene[] = [
 ];
 
 async function capture(scene: Scene, width: number, height: number): Promise<string> {
-  const board = watchBoard(scene.worker ? "worker" : "owner");
+  const board = watchBoard(scene.worker ? "worker" : "owner", { doneOnly: scene.doneOnly });
 
   const controller = new WatchController(board.source, {
     writer: board.writer,

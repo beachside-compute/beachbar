@@ -452,7 +452,7 @@ describe("beachbar against a local Worker", () => {
 
       render();
       await controller.key("T");
-      await controller.key("3");
+      await controller.key("f");
       expect(controller.state.taskFilter).toBe("done");
       expect(render().join("\n")).toContain("Add a rate limiter");
 

@@ -1030,7 +1030,7 @@ describe("Watch owner actions", () => {
 });
 
 describe("interactive Watch layout and navigation", () => {
-  test("loads and selects completed tasks through the four task filters", async () => {
+  test("loads completed tasks only when needed and filters Active, Done and All", async () => {
     const source = new FakeSource();
     const read: string[] = [];
     source.tasks = async (state) => {
@@ -1046,32 +1046,48 @@ describe("interactive Watch layout and navigation", () => {
     };
 
     const { controller } = await loaded(source, false);
-    const snapshot = controller.state.snapshot;
 
-    if (snapshot === null) throw new Error("Watch did not load");
+    const taskIds = () => {
+      const snapshot = controller.state.snapshot;
 
-    expect(read).toEqual(["open", "taken", "done"]);
+      if (snapshot === null) throw new Error("Watch did not load");
+
+      return taskRows(snapshot, NOW, controller.state.taskFilter).map(({ id }) => id);
+    };
+
+    const completedReads = () => read.filter((state) => state === "done").length;
+
+    expect(read).toEqual(["open", "taken"]);
+    expect(controller.state.doneStatus).toBe("idle");
+    await controller.events([posted(20, "An earlier task ends", { type: "task.done" })]);
+    expect(completedReads()).toBe(0);
     await controller.key("T");
-    expect(controller.state.taskFilter).toBe("all");
-    expect(taskRows(snapshot, NOW, controller.state.taskFilter).map(({ id }) => id)).toEqual([
-      2, 1, 3,
-    ]);
+    expect(controller.state.taskFilter).toBe("active");
+    expect(taskIds()).toEqual([1, 2]);
+    expect(controller.state.doneStatus).toBe("ready");
+    expect(completedReads()).toBe(1);
 
-    await controller.key("right");
-    expect(controller.state.taskFilter).toBe("open");
-    expect(controller.state.selected).toBe("task:1");
-    await controller.key("2");
-    expect(controller.state.taskFilter).toBe("taken");
-    expect(controller.state.selected).toBe("task:2");
-    await controller.key("right");
+    await controller.key("f");
     expect(controller.state.taskFilter).toBe("done");
     expect(controller.state.selected).toBe("task:3");
+    expect(taskIds()).toEqual([3]);
+    await controller.key("right");
+    expect(controller.state.taskFilter).toBe("all");
+    expect(taskIds()).toEqual([1, 2, 3]);
+    await controller.dispatch({ kind: "shortcut", key: "2", pane: "feed" });
+    expect(controller.state.taskFilter).toBe("done");
+    expect(completedReads()).toBe(1);
     await controller.key("return");
     await controller.opened();
     expect(source.opened).toEqual([3]);
     await controller.key("escape");
     expect(controller.state.taskFilter).toBe("done");
     expect(controller.state.selected).toBe("task:3");
+
+    await controller.events([posted(21, "A regular message")]);
+    expect(completedReads()).toBe(1);
+    await controller.events([posted(22, "Another completed task", { type: "task.done" })]);
+    expect(completedReads()).toBe(2);
   });
 
   test("reconciles task state changes across parallel reads and stale read fallbacks", async () => {
@@ -1107,19 +1123,34 @@ describe("interactive Watch layout and navigation", () => {
     };
 
     const { controller } = await loaded(source, false);
+    await controller.key("T");
     const tasks = () => controller.state.snapshot?.tasks.map(({ id, state }) => [id, state]).sort();
     stage = "settle";
-    await controller.load();
+    await controller.events([posted(20, "Task done", { type: "task.done", task: completed })]);
     expect(tasks()).toEqual([
       [1, "taken"],
       [2, "done"],
     ]);
     stage = "reopen";
-    await controller.load();
+    await controller.events([
+      posted(21, "Task reopened", { type: "task.reopened", task: reopened }),
+    ]);
     expect(tasks()).toEqual([
       [1, "taken"],
       [2, "open"],
     ]);
+  });
+
+  test("narrow Escape opens the sidebar at the top level and returns through it", async () => {
+    const { controller } = await loaded(new FakeSource(), false);
+    controller.resize(46);
+
+    expect(await controller.key("backspace")).toBe("none");
+    expect(await controller.key("escape")).toBe("redraw");
+    expect(controller.state.screen).toBe("sidebar");
+    expect(controller.state.sidebarPlace).toBe("channel:general");
+    expect(await controller.key("escape")).toBe("redraw");
+    expect(controller.state.screen).toBe("channel");
   });
 
   test("opens an agent's held task and starts or visits their direct channel", async () => {
@@ -1309,6 +1340,7 @@ describe("interactive Watch layout and navigation", () => {
     const { controller } = await loaded(source, false);
     await controller.key("/");
     controller.updateInput("task");
+    await controller.load();
 
     const jump = controller.state.jump?.results.filter((entry) => entry.group === "Tasks");
 

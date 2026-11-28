@@ -69,6 +69,7 @@ export interface Activity {
   headline?: string;
   channel?: string | null;
   event?: BoardEvent;
+  lastAt?: number;
 }
 
 export type BoardSection = "pings" | "tasks" | "activity";
@@ -86,7 +87,7 @@ export type Screen =
 
 export type Focus = "sidebar" | "feed" | "thread";
 
-export const TASK_FILTERS = ["open", "taken", "done", "all"] as const;
+export const TASK_FILTERS = ["active", "done", "all"] as const;
 
 export type TaskFilter = (typeof TASK_FILTERS)[number];
 
@@ -150,7 +151,9 @@ export interface WatchState {
   compact: boolean;
   focus: Focus;
   taskFilter: TaskFilter;
+  doneStatus: "idle" | "loading" | "ready" | "error";
   sidebarIndex: number;
+  sidebarPlace?: string;
   threadIndex: number;
   threadId: number | null;
   threadFrom: Screen | null;
@@ -193,7 +196,8 @@ export function initialState(compact: boolean): WatchState {
     screen: compact ? "board" : "channel",
     compact,
     focus: "feed",
-    taskFilter: "all",
+    taskFilter: "active",
+    doneStatus: "idle",
     sidebarIndex: 0,
     threadIndex: 0,
     threadId: null,
@@ -379,19 +383,33 @@ export function staleByTime(task: Task, snapshot: Snapshot, now: number): boolea
 }
 
 export function needsYou(task: Task, snapshot: Snapshot, now: number): boolean {
+  const viewer = snapshot.status.me.name;
+
   return (
-    task.state !== "done" &&
-    (task.assignee === snapshot.status.me.name || staleByTime(task, snapshot, now))
+    staleByTime(task, snapshot, now) ||
+    (task.state === "open" &&
+      (task.assignee === null || task.assignee === viewer || task.assignee === baseOf(viewer)))
   );
 }
 
-export function taskRows(snapshot: Snapshot, now: number, filter: TaskFilter = "all"): Task[] {
+type TaskGroup = "Needs you" | "Taken" | "Open" | "Done";
+
+export function taskGroup(task: Task, snapshot: Snapshot, now: number): TaskGroup {
+  if (needsYou(task, snapshot, now)) return "Needs you";
+
+  if (task.state === "taken") return "Taken";
+
+  return task.state === "open" ? "Open" : "Done";
+}
+
+export function taskRows(snapshot: Snapshot, now: number, filter: TaskFilter = "active"): Task[] {
+  const order: Record<TaskGroup, number> = { "Needs you": 0, Taken: 1, Open: 2, Done: 3 };
+
   const active = activeTasks(snapshot).sort(
-    (left, right) => Number(needsYou(right, snapshot, now)) - Number(needsYou(left, snapshot, now)),
+    (left, right) => order[taskGroup(left, snapshot, now)] - order[taskGroup(right, snapshot, now)],
   );
 
-  if (filter === "open" || filter === "taken")
-    return active.filter((task) => task.state === filter);
+  if (filter === "active") return active;
 
   const completed = snapshot.tasks
     .filter((task) => task.state === "done")
@@ -460,7 +478,7 @@ function presenceOrder(agent: Agent): number {
   return agent.presence === "online" ? 0 : 1;
 }
 
-export function orderedAgents(agents: readonly Agent[]): Agent[] {
+export function orderedAgents(agents: readonly Agent[], viewer?: string): Agent[] {
   const sorted = [...agents].sort(
     (left, right) =>
       presenceOrder(left) - presenceOrder(right) || left.name.localeCompare(right.name),
@@ -479,13 +497,22 @@ export function orderedAgents(agents: readonly Agent[]): Agent[] {
     children.set(base, siblings);
   }
 
-  return sorted.flatMap((agent) => {
+  const nested = sorted.flatMap((agent) => {
     const base = baseOf(agent.name);
 
     if (base !== agent.name) return names.has(base) ? [] : [agent];
 
     return [agent, ...(children.get(base) ?? [])];
   });
+
+  const viewerIndex = nested.findIndex(({ name }) => name === viewer);
+
+  if (viewerIndex < 0 || viewerIndex === nested.length - 1) return nested;
+
+  const own = nested.splice(viewerIndex, 1);
+  nested.push(...own);
+
+  return nested;
 }
 
 export function pendingFeedTargets(
@@ -501,6 +528,28 @@ export function pendingFeedTargets(
         : [],
     ),
   );
+}
+
+export function activeSidebarKey(state: WatchState): string | undefined {
+  if (state.screen === "sidebar") return state.sidebarPlace;
+
+  const display = state.screen === "thread" ? (state.threadFrom ?? "channel") : state.screen;
+
+  switch (display) {
+    case "pings":
+    case "tasks":
+      return display;
+    case "agent":
+      return state.agent === null ? undefined : `agent:${state.agent.name}`;
+    case "channel": {
+      const channel = state.channel?.name ?? state.thread?.root.channel;
+
+      return channel === undefined ? undefined : `channel:${channel}`;
+    }
+
+    default:
+      return undefined;
+  }
 }
 
 export function sidebarRows(state: WatchState): SidebarRow[] {
@@ -523,7 +572,7 @@ export function sidebarRows(state: WatchState): SidebarRow[] {
     if (entry.event !== undefined && !canShowWatchEvent(entry.event, role)) continue;
 
     if (entry.channel != null)
-      last.set(entry.channel, Math.max(entry.at, last.get(entry.channel) ?? 0));
+      last.set(entry.channel, Math.max(entry.lastAt ?? entry.at, last.get(entry.channel) ?? 0));
   }
 
   for (const entry of snapshot.pending) {
@@ -557,7 +606,7 @@ export function sidebarRows(state: WatchState): SidebarRow[] {
       label: directLabel(channel.name, snapshot.status.me.name),
       channel,
     })),
-    ...orderedAgents(snapshot.agents).map((agent): SidebarRow => ({
+    ...orderedAgents(snapshot.agents, snapshot.status.me.name).map((agent): SidebarRow => ({
       kind: "agent",
       key: `agent:${agent.name}`,
       label: agent.name,
@@ -630,6 +679,7 @@ export function seedActivity(threads: ThreadSummary[]): Activity[] {
   return threads.map((thread) => ({
     key: `activity:t${thread.root.id}`,
     at: thread.root.createdAt,
+    lastAt: thread.lastAt,
     target: thread.root.id,
     channel: thread.root.channel,
     headline: thread.root.deleted ? "(deleted)" : thread.root.body,

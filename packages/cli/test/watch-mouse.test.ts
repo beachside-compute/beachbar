@@ -103,6 +103,19 @@ test("wheel scrolls the pane under the pointer without changing focus", async ()
   expect(controller.state.focus).toBe("sidebar");
 });
 
+test("feed pins a pending-thread hint below the top bar when a ping is out of view", async () => {
+  await using watch = await watchWithMouse(46, 22);
+  const { terminal, controller } = watch;
+  const frame = await terminal.waitForFrame((text) => /pings? (?:above|below)/.test(text));
+  const hint = frame.split("\n")[2]?.trim() ?? "";
+
+  expect(hint).toMatch(/^[↑↓] \d+ pings? (?:above|below)$/);
+
+  const { x, y } = locate(frame, hint);
+  await terminal.mockMouse.click(x, y);
+  await terminal.waitFor(() => controller.state.screen === "pings");
+});
+
 test("dragging message text selects it and y copies through the clipboard boundary", async () => {
   await using watch = await watchWithMouse();
   const { terminal, controller, copies } = watch;

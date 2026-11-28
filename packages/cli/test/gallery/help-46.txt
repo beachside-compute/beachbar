@@ -1,8 +1,8 @@
  fix-auth  #general  8 pings  ●
 ──────────────────────────────────────────────
+ ↓ 1 ping below
  · 2:20 PM  worker-1 took #4
 
- · 2:21 PM  worker-2 ...#4 → held by worker-1
 ╭─ Watch help ───────────────────────────────╮
 │ ↑↓ / j k     Move or scroll                │
 │ PgUp / PgDn  Move a page                   │
@@ -12,7 +12,7 @@
 │ ^K / /       Jump to a result              │
 │ h            Open sidebar                  │
 │ p / T        Pings / Tasks                 │
-│ f / 1–4 / ←→ Filter tasks                  │
+│ f / 1–3 / ←→ Filter tasks                  │
 │ space        Next feed ping                │
 │ [ / ]        Previous / next channel       │
 │ a / c        Agents / Channels             │
@@ -37,9 +37,9 @@
 --- styles (zero-based row and column) ---
 0 0:20 muted/surface/-  20:9 muted/badge/-  29:2 muted/surface/-  31:15 #ffffff/surface/-
 1 0:46 rule/surface/-
-2 0:28 muted/text/-  28:18 #ffffff/text/-
-3 0:1 muted/text/-  1:45 #ffffff/text/-
-4 0:21 muted/text/-  21:3 #ffffff/text/-  24:21 muted/text/-  45:1 #ffffff/text/-
+2 0:15 muted/text/-  15:31 #ffffff/text/-
+3 0:28 muted/text/-  28:18 #ffffff/text/-
+4 0:1 muted/text/-  1:45 #ffffff/text/-
 5 0:2 rule/surface/-  2:12 text/surface/-  14:32 rule/surface/-
 6 0:1 rule/surface/-  1:1 #ffffff/surface/-  2:8 accent/surface/bold  10:19 text/surface/-  29:16 #ffffff/surface/-  45:1 rule/surface/-
 7 0:1 rule/surface/-  1:1 #ffffff/surface/-  2:11 accent/surface/bold  13:13 text/surface/-  26:19 #ffffff/surface/-  45:1 rule/surface/-

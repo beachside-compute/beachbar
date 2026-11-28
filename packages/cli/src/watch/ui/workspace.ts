@@ -9,6 +9,7 @@ import { directRecipient, type Focus, type Screen } from "../model";
 import type { Theme } from "../theme";
 import { narrowTopBar, WatchChrome } from "./chrome";
 import { WatchComposer } from "./composer";
+import { offscreenPings } from "./feed-nav";
 import { WatchOverlay } from "./overlay";
 import { WatchPane } from "./pane";
 import { agentContent, sidebarContent, statusBar, type ThemePicker } from "./presentation";
@@ -33,6 +34,7 @@ export class WatchWorkspace {
   private readonly mainComposer: WatchComposer;
   private readonly threadComposer: WatchComposer;
   private readonly overlay: WatchOverlay;
+  private refreshPinned: (() => void) | undefined;
   editor: Editor | undefined;
 
   constructor(
@@ -54,8 +56,13 @@ export class WatchWorkspace {
             onFocus: () => onIntent({ kind: "pane-focus", pane: pane() }),
             onItem: (key: string, open: boolean) =>
               onIntent({ kind: "item-click", pane: pane(), key, open }),
-            onScroll: (visible: readonly string[], scroll: number) =>
-              onIntent({ kind: "pane-scroll", pane: pane(), visible, scroll }),
+            onScroll: (visible: readonly string[], scroll: number) => {
+              const focus = pane();
+
+              if (focus === "feed") this.refreshPinned?.();
+
+              onIntent({ kind: "pane-scroll", pane: focus, visible, scroll });
+            },
             onShortcut: (
               shortcut: { key: string; ctrl?: boolean; shift?: boolean },
               item?: string,
@@ -205,6 +212,7 @@ export class WatchWorkspace {
     if (!soloThread) {
       this.updateMain(display, mainWidth, height, theme, now, !wide, split, dimmed);
     } else {
+      this.refreshPinned = undefined;
       this.mainComposer.update(undefined, theme);
     }
 
@@ -294,7 +302,7 @@ export class WatchWorkspace {
         if (!isDirectChannel(channel) || recipient !== null) {
           composer ||= `Message ${recipient ?? channelLabel(channel)}`;
 
-          if (!isDirectChannel(channel)) hint = width < 55 ? "⇥ task" : "⇥ post as task";
+          if (!isDirectChannel(channel)) hint = "⇥ post as task";
         }
     }
 
@@ -321,25 +329,45 @@ export class WatchWorkspace {
       cursorFill: input === undefined,
     });
 
-    const showComposer = !compact && (!split || state.focus === "feed" || input !== undefined);
-
     this.showComposer(
       this.mainComposer,
       "feed",
-      showComposer ? composer : "",
+      compact ? "" : composer,
       hint,
       input,
       width,
       height,
       theme,
       dimmed,
+      split && state.focus !== "feed",
     );
 
-    if (!dimmed && display === "channel") {
-      this.main.scroll.afterLayout(() =>
-        controller.syncViewport({ channelScroll: this.main.scroll.scrollTop }),
-      );
-    } else if (!dimmed && !compact && controller.activeFocus() === "feed") {
+    if (display === "channel") {
+      const ordered = [...content.anchors.keys()];
+
+      const refresh = () =>
+        this.main.setPinned(
+          offscreenPings(state, now, ordered, this.main.visibleKeys()),
+          theme,
+          dimmed,
+        );
+
+      this.refreshPinned = refresh;
+      this.main.scroll.afterLayout(() => {
+        if (this.refreshPinned !== refresh) return;
+
+        refresh();
+
+        if (!dimmed) controller.syncViewport({ channelScroll: this.main.scroll.scrollTop });
+      });
+
+      return;
+    }
+
+    this.refreshPinned = undefined;
+    this.main.setPinned(undefined, theme, dimmed);
+
+    if (!dimmed && !compact && controller.activeFocus() === "feed") {
       this.main.scroll.afterLayout(() =>
         controller.syncViewport({ scroll: this.main.scroll.scrollTop }),
       );
@@ -385,7 +413,18 @@ export class WatchWorkspace {
       scrollTop: controller.activeFocus() === "thread" ? state.scroll : undefined,
       cursorFill: form === undefined,
     });
-    this.showComposer(this.threadComposer, "thread", title, "", form, width, height, theme, dimmed);
+    this.showComposer(
+      this.threadComposer,
+      "thread",
+      title,
+      "",
+      form,
+      width,
+      height,
+      theme,
+      dimmed,
+      split && state.focus !== "thread",
+    );
 
     if (!dimmed && controller.activeFocus() === "thread") {
       this.thread.scroll.afterLayout(() =>
@@ -404,6 +443,7 @@ export class WatchWorkspace {
     height: number,
     theme: Theme,
     dimmed: boolean,
+    collapsed: boolean,
   ): void {
     const { state } = this.controller;
     const visible = title !== "" && width >= 9 && height >= 8 && writable(state.snapshot?.status);
@@ -419,6 +459,7 @@ export class WatchWorkspace {
             width,
             height,
             dimmed,
+            collapsed,
             onFocus: click
               ? () => this.onIntent({ kind: "shortcut", pane, key: pane === "thread" ? "r" : "n" })
               : undefined,

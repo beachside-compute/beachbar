@@ -1,8 +1,8 @@
  fix-auth  #general › #4  8 pings  ●
 ──────────────────────────────────────────────
-▌lead  4:24 PM
-▌◆ #4  state=taken   holder=worker-1
-▌Add a rate limiter to apps/api/checkout.
+ lead  4:24 PM
+ ◆ #4  state=taken   holder=worker-1
+ Add a rate limiter to apps/api/checkout.
 ╭─ Reassign #4 ──────────────────────────────╮
 │ ▌ anyone                                   │
 │   lead                                     │

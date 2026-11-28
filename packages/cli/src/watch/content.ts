@@ -33,13 +33,13 @@ import {
   TASK_FILTERS,
   activityFrom,
   canShowWatchEvent,
-  needsYou,
   holderSeen,
   pendingFeedTargets,
   pingLabel,
   pings,
   selectedIndex,
   staleByTime,
+  taskGroup,
   taskRows,
 } from "./model";
 import { PING_DISPLAY } from "./stacked";
@@ -128,7 +128,7 @@ function actionHint(key: string, label: string): Span[] {
   const shortcut = { key: key === "⏎" ? "return" : key };
 
   return [
-    { ...span(key, "heading"), shortcut },
+    { ...span(key), bold: true, shortcut },
     { ...span(` ${label}`, "muted"), shortcut },
   ];
 }
@@ -482,7 +482,7 @@ export function threadContent(
   ];
 
   card(content, rootLines, `message:${root.id}`, {
-    selected: state.threadIndex === 0,
+    selected: false,
     focused,
   });
 
@@ -741,58 +741,103 @@ export function taskContent(
   narrow: boolean,
 ): PaneContent {
   const { snapshot } = state;
-  const tasks = snapshot === null ? [] : taskRows(snapshot, now, state.taskFilter);
-  const open = snapshot?.tasks.filter((task) => task.state === "open").length ?? 0;
-  const taken = snapshot?.tasks.filter((task) => task.state === "taken").length ?? 0;
-  const done = snapshot?.tasks.filter((task) => task.state === "done").length ?? 0;
-
-  const counts =
-    snapshot === null ? "" : `${open} open · ${taken} taken${done > 0 ? ` · ${done} done` : ""}`;
-
-  const content = pane(narrow ? "" : "Tasks", width, "", counts);
+  const content = pane(narrow ? "" : "Tasks", width);
 
   if (snapshot === null) return content;
 
-  const filters = TASK_FILTERS.flatMap((filter, index) => [
-    span(" "),
-    span(
-      `${index + 1} ${filter[0]?.toUpperCase()}${filter.slice(1)}`,
-      filter === state.taskFilter ? "chip" : "muted",
-    ),
-  ]);
+  const tasks = taskRows(snapshot, now, state.taskFilter);
+  const done = snapshot.tasks.filter((task) => task.state === "done").length;
+  const active = snapshot.tasks.length - done;
+  const doneKnown = state.doneStatus === "ready" || done > 0;
+  const counts = { active, done: doneKnown ? done : null, all: doneKnown ? active + done : null };
 
-  content.header.push(line(...filters), blank());
+  const filters = TASK_FILTERS.flatMap((filter, index) => {
+    const selected = filter === state.taskFilter;
+    const count = counts[filter];
+    const label = count === null ? filter : `${filter} ${count}`;
+
+    const entry: Span = {
+      ...span(label, selected ? "heading" : "muted"),
+      shortcut: { key: String(index + 1) },
+    };
+
+    if (selected) {
+      entry.bold = true;
+      entry.underline = true;
+    }
+
+    return index === 0 ? [entry] : [span("  "), entry];
+  });
+
+  if (narrow) {
+    content.header.push(line(span(" "), ...filters), blank());
+  } else {
+    const room = Math.max(0, width - 2);
+    const right = fit(line(...filters), room).spans;
+    const rightWidth = right.reduce((sum, part) => sum + cells(part.text), 0);
+    const title = clip("Tasks", Math.max(0, room - rightWidth - 1));
+    const gap = Math.max(0, room - rightWidth - cells(title));
+    content.header[0] = line(span(" "), span(title, "heading"), span(" ".repeat(gap)), ...right);
+  }
 
   const keys = tasks.map((task) => ({ key: `task:${task.id}` }));
   const selected = selectedIndex(state, keys);
   const room = Math.max(1, width - 1);
   const focused = narrow || state.focus === "feed";
-  let needsLabel = false;
-  let otherLabel = false;
+  let previous: ReturnType<typeof taskGroup> | undefined;
 
   if (tasks.length === 0) {
-    const qualifier = state.taskFilter === "all" ? "" : `${state.taskFilter} `;
-    content.lines.push(inset(`No ${qualifier}tasks.`));
+    const empty = taskEmpty(state, active, done, doneKnown);
+    content.lines.push(
+      ...bodyLines(empty, "", room, "muted").map((row) => line(span(" "), ...row.spans)),
+    );
   }
 
   for (const [index, task] of tasks.entries()) {
     separate(content);
 
-    if (!needsLabel && needsYou(task, snapshot, now)) {
-      content.lines.push(line(span(" Needs you", "heading")));
-      needsLabel = true;
+    const group = taskGroup(task, snapshot, now);
+
+    if (state.taskFilter !== "done" && group !== previous)
+      content.lines.push(inset(group, "heading"));
+
+    previous = group;
+    const details = taskDetails(task, null, snapshot, now, room, narrow);
+    const first = details[0];
+
+    if (
+      first !== undefined &&
+      task.state === "done" &&
+      ownerActions(task, snapshot.status).includes("reopen")
+    ) {
+      details[0] = endAligned(
+        first,
+        { ...span("o reopen", "muted"), shortcut: { key: "o" } },
+        room,
+      );
     }
 
-    if (needsLabel && !otherLabel && !needsYou(task, snapshot, now)) {
-      content.lines.push(line(span(" Other tasks", "heading")));
-      otherLabel = true;
-    }
-
-    card(content, taskDetails(task, null, snapshot, now, room, narrow), `task:${task.id}`, {
+    card(content, details, `task:${task.id}`, {
       selected: selected === index,
       focused,
     });
   }
 
   return content;
+}
+
+function taskEmpty(state: WatchState, active: number, done: number, doneKnown: boolean): string {
+  if (state.taskFilter === "active") {
+    return done === 0 ? "No active tasks." : `No active tasks. ${done} done: press f to show them.`;
+  }
+
+  if (!doneKnown) {
+    return state.doneStatus === "error"
+      ? "Completed tasks unavailable."
+      : "Loading completed tasks…";
+  }
+
+  if (state.taskFilter === "all") return "No tasks.";
+
+  return active === 0 ? "No done tasks." : `No done tasks. ${active} active: press f to show them.`;
 }

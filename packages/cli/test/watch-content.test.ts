@@ -241,6 +241,7 @@ describe("Watch conversation panes", () => {
   test("pane headers share one rule, one blank and a body inset at each breakpoint", () => {
     const state = initialState(false);
     state.snapshot = snapshot();
+    state.doneStatus = "ready";
     state.channel = {
       name: "general",
       selected: null,
@@ -267,7 +268,7 @@ describe("Watch conversation panes", () => {
       for (const pane of [feed, thread, pings, tasks]) {
         const rule = pane === feed && narrow ? 0 : 1;
 
-        expect(pane.header).toHaveLength(pane === tasks ? 5 : rule + 2);
+        expect(pane.header).toHaveLength(pane === tasks && narrow ? 5 : rule + 2);
         expect(pane.header[rule]?.spans).toEqual([{ text: "─".repeat(width), role: "rule" }]);
         expect(pane.header[rule + 1]?.spans.map(({ text }) => text).join("")).toBe("");
       }
@@ -288,9 +289,13 @@ describe("Watch conversation panes", () => {
       expect(pingsTitle?.startsWith("Pings")).toBe(!narrow);
       expect(pingsTitle).toEndWith("0 waiting");
       expect(tasksTitle?.startsWith("Tasks")).toBe(!narrow);
-      expect(tasksTitle).toEndWith("0 open · 0 taken");
-      expect(thread.lines[0]?.selected).toBe(!side);
-      expect(thread.lines[0]?.bar).toBe(side ? "muted" : "accent");
+      expect(
+        tasks.header[narrow ? 3 : 0]?.spans
+          .filter((part) => part.shortcut !== undefined)
+          .map(({ text }) => text),
+      ).toEqual(["active 0", "done 0", "all 0"]);
+      expect(thread.lines[0]?.selected).toBe(false);
+      expect(thread.lines[0]?.bar).toBeUndefined();
     }
   });
 
@@ -521,18 +526,65 @@ describe("Watch conversation panes", () => {
     expect(row?.spans[index + 1]).toEqual({ text: " ", role: "text" });
   });
 
-  test("assigned and stale tasks appear first with a rendered Needs you group", () => {
+  test("Active groups tasks into Needs you, Taken and Open", () => {
     const state = initialState(false);
     const board = snapshot();
 
-    board.tasks = [task(1, "open"), { ...task(2, "open"), assignee: "syn" }];
+    board.tasks = [
+      task(1, "open"),
+      { ...task(2, "open"), assignee: "syn" },
+      { ...task(3, "taken", "worker-1"), stale: true },
+      task(4, "taken", "worker-2"),
+      { ...task(5, "open"), assignee: "worker-2" },
+    ];
     state.snapshot = board;
 
     const text = paneText(taskContent(state, NOW, 46, true), 46);
 
-    expect(text.indexOf("Needs you")).toBeGreaterThan(-1);
+    const groups = text.split("\n").map((entry) => entry.trim());
+
+    expect(groups.filter((entry) => ["Needs you", "Taken", "Open"].includes(entry))).toEqual([
+      "Needs you",
+      "Taken",
+      "Open",
+    ]);
     expect(text.indexOf("#2")).toBeLessThan(text.indexOf("#1"));
+    expect(text.indexOf("#3")).toBeLessThan(text.indexOf("\n Taken"));
+    expect(text.indexOf("#4")).toBeLessThan(text.indexOf("\n Open"));
+    expect(text.indexOf("#5")).toBeGreaterThan(text.indexOf("\n Open"));
     expect(text).toContain("for=syn");
     expect(text).toContain("t take");
+  });
+
+  test("done-only boards show the hidden count and Done opens newest results", () => {
+    const state = initialState(false);
+    const board = snapshot();
+    board.tasks = Array.from({ length: 11 }, (_, index) => ({
+      ...task(index + 1, "done"),
+      settledAt: NOW - (10 - index) * MINUTE,
+      note: "docs/rate-limits.md",
+    }));
+    state.snapshot = board;
+    state.doneStatus = "ready";
+
+    const active = paneText(taskContent(state, NOW, 46, true), 46).replace(/\s+/g, " ");
+    expect(active).toContain("No active tasks. 11 done: press f to show them.");
+    state.taskFilter = "done";
+    const done = taskContent(state, NOW, 90, false);
+
+    expect([...done.anchors.keys()][0]).toBe("task:11");
+    expect(done.header[0]?.spans).toContainEqual({
+      text: "done 11",
+      role: "heading",
+      bold: true,
+      underline: true,
+      shortcut: { key: "2" },
+    });
+    expect(done.lines.flatMap((entry) => entry.spans)).toContainEqual({
+      text: "o reopen",
+      role: "muted",
+      shortcut: { key: "o" },
+    });
+    expect(paneText(done, 90)).toContain("result  docs/rate-limits.md");
   });
 });

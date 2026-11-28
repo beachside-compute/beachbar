@@ -2,25 +2,25 @@
 ──────────────────────────────│───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                               │
   Jump to…               ^K   │ syn  OWNER   2:15 PM
-  @ Pings                  8  │ ◆ #10  state=taken   holder=syn
-  ◆ Tasks                  2  │ Prepare the rollout handoff.
+ @ Pings                   8  │ ◆ #10  state=taken   holder=syn
+ ◆ Tasks                   2  │ Prepare the rollout handoff.
                               │ takeover ╭─ Jump to ────────────────────────────────────────────────────────────────────────────╮
  Channels                     │          │ #channel  @agent  #id  or words                                                      │
-▌ # general                6  │ · 2:20 PM│ Recent                                                                               │
-▌ # rate-limits private    1  │          │ ▌ #general                                                                        6  │
+▌# general                 5  │ · 2:20 PM│ Recent                                                                               │
+ # rate-limits private     1  │          │ ▌ #general                                                                        6  │
                               │ · 2:21 PM│ Needs you                                                                            │
  Direct                       │          │   ◆ #8 Check the staging traffic sample.                             stale  worker-3 │
-  » worker-2               1  │ ! 2:22 PM│   ◆ #5 Review the middleware refactor.                                open           │
+ » worker-2                1  │ ! 2:22 PM│   ◆ #5 Review the middleware refactor.                                open           │
                               │          │ Channels                                                                             │
  Agents                       │ ─────────│   #general                                                                        6  │──────────────────────────────────── New
-  ● lead                  1m  │▌worker-2 │   #rate-limits                                                                    1  │
-  ● syn (you)            #10  │▌Rate limi│   worker-2                                                                        1  │
-  ● worker-2              1m  │          │ Agents                                                                               │
-  ○ rate-limit-integrat… 18m  │ ! 2:23 PM│   ● lead                                                                             │
-  ○ worker-1           #4 2m  │          │   ● syn   OWNER                                                          holding #10 │
-  └ ● reviewer        #12 1m  │▌lead  2:0│   ● worker-2                                                                         │
-  ◐ worker-3          #8 31m  │▌◆ #9  sta│   ○ rate-limit-integration-audit-worker-long-name                                    │
-  ○ worker-quiet      #7 13m  │▌Document │   ○ worker-1                                                              holding #4 │
+ ● lead                       │▌worker-2 │   #rate-limits                                                                    1  │
+ ● worker-2                   │▌Rate limi│   worker-2                                                                        1  │
+ ○ rate-limit...ker-long-name │          │ Agents                                                                               │
+ ◐ worker-1             #4 2m │ ! 2:23 PM│   ● lead                                                                             │
+ ● └ reviewer          #12 1m │          │   ● worker-2                                                                         │
+ ○ worker-3            #8 31m │▌lead  2:0│   ○ rate-limit-integration-audit-worker-long-name                                    │
+ ◐ worker-quiet        #7 13m │▌◆ #9  sta│   ○ worker-1                                                              holding #4 │
+ ● syn (you)     OWNER #10 0s │▌Document │   ● reviewer via worker-1                                                holding #12 │
                               │▌result  d│ ↑↓ move  ⇥ group  ⏎ open  esc close                                                  │
                               │▌1 reply  ╰──────────────────────────────────────────────────────────────────────────────────────╯
                               │
@@ -59,14 +59,14 @@
 12 0:29 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:2 ping/surface/bold  47:66 text/surface/-  113:4 ping/surface/bold  117:10 muted/surface/-  127:1 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
 13 0:1 muted/surface/-  1:29 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:9 #ffffff/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:8 muted/surface/-  51:77 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
 14 0:7 muted/surface/-  7:23 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:81 text/surface/-  124:3 badge/badge/bold  127:1 #ffffff/surface/-  128:1 rule/surface/-  129:40 muted/text/-  169:1 #ffffff/text/-
-15 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:81 text/surface/-  124:3 badge/badge/bold  127:1 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
-16 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:81 text/surface/-  124:3 badge/badge/bold  127:1 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
-17 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:9 #ffffff/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:6 muted/surface/-  49:79 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
-18 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:2 accent/surface/bold  47:4 text/surface/bold  51:77 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
-19 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:9 #ffffff/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:5 accent/surface/bold  50:2 text/surface/-  52:7 text/selected/-  59:57 text/surface/-  116:11 muted/surface/-  127:1 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
-20 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:2 accent/surface/bold  47:8 text/surface/bold  55:73 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
-21 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:6 muted/text/-  37:4 muted/selected/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:2 muted/surface/-  47:45 text/surface/bold  92:36 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
-22 0:28 muted/surface/-  28:2 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:2 muted/surface/-  47:8 text/surface/bold  55:62 text/surface/-  117:10 muted/surface/-  127:1 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
+15 0:7 muted/surface/-  7:23 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:81 text/surface/-  124:3 badge/badge/bold  127:1 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
+16 0:11 muted/surface/-  11:19 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:81 text/surface/-  124:3 badge/badge/bold  127:1 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
+17 0:13 muted/surface/-  13:3 #ffffff/surface/-  16:13 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:9 #ffffff/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:6 muted/surface/-  49:79 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
+18 0:29 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:2 accent/surface/bold  47:4 text/surface/bold  51:77 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
+19 0:29 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:9 #ffffff/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:2 accent/surface/bold  47:8 text/surface/bold  55:73 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
+20 0:29 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:2 muted/surface/-  47:45 text/surface/bold  92:36 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
+21 0:29 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:6 muted/text/-  37:4 muted/selected/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:2 muted/surface/-  47:8 text/surface/bold  55:62 text/surface/-  117:10 muted/surface/-  127:1 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
+22 0:17 muted/surface/-  17:5 muted/selected/-  22:7 muted/surface/-  29:1 #ffffff/surface/-  30:1 rule/text/-  31:10 muted/text/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/-  45:2 accent/surface/bold  47:8 text/surface/bold  55:1 text/surface/-  56:12 muted/surface/-  68:48 text/surface/-  116:11 muted/surface/-  127:1 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
 23 0:30 #ffffff/surface/-  30:1 rule/text/-  31:9 muted/text/-  40:1 muted/selected/-  41:1 rule/surface/-  42:1 #ffffff/surface/-  43:2 text/surface/bold  45:5 muted/surface/-  50:2 text/surface/-  52:1 text/surface/bold  53:6 muted/surface/-  59:2 text/surface/-  61:1 text/surface/bold  62:5 muted/surface/-  67:2 text/surface/-  69:3 text/surface/bold  72:6 muted/surface/-  78:50 #ffffff/surface/-  128:1 rule/surface/-  129:41 #ffffff/text/-
 24 0:30 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:7 muted/text/underline  39:2 muted/text/-  41:88 rule/surface/-  129:41 #ffffff/text/-
 25 0:30 #ffffff/surface/-  30:1 rule/text/-  31:1 muted/text/-  32:138 #ffffff/text/-

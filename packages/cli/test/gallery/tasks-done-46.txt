@@ -1,8 +1,8 @@
  fix-auth  Tasks  8 pings  ●
 ──────────────────────────────────────────────
- 1 Open 2 Taken 3 Done 4 All
+ active 7  done 1  all 8
 
-▌◆ #9  state=done
+▌◆ #9  state=done                    o reopen
 ▌Document the rate limit response headers.
 ▌result  docs/rate-limits.md
 
@@ -37,9 +37,9 @@
 --- styles (zero-based row and column) ---
 0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:5 text/surface/bold  16:1 text/surface/-  17:9 badge/badge/bold  26:1 text/surface/-  27:1 accent/surface/bold  28:18 #ffffff/surface/-
 1 0:46 rule/surface/-
-2 0:1 text/text/-  1:6 muted/text/-  7:1 text/text/-  8:7 muted/text/-  15:1 text/text/-  16:6 text/selected/-  22:1 text/text/-  23:5 muted/text/-  28:18 #ffffff/text/-
+2 0:1 text/text/-  1:8 muted/text/-  9:2 text/text/-  11:6 text/text/bold+underline  17:2 text/text/-  19:5 muted/text/-  24:22 #ffffff/text/-
 3 0:46 #ffffff/text/-
-4 0:1 accent/cursor/bold  1:5 info/cursor/bold  6:12 text/selected/-  18:28 #ffffff/cursor/-
+4 0:1 accent/cursor/bold  1:5 info/cursor/bold  6:12 text/selected/-  18:19 text/cursor/-  37:8 muted/cursor/-  45:1 #ffffff/cursor/-
 5 0:1 accent/cursor/bold  1:41 text/cursor/-  42:4 #ffffff/cursor/-
 6 0:1 accent/cursor/bold  1:8 muted/cursor/-  9:19 text/selected/-  28:18 #ffffff/cursor/-
 7 0:46 #ffffff/text/-

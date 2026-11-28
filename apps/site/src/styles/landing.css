@@ -28,6 +28,10 @@ code {
   font-size: 0.88em;
   color: var(--bb-cream);
 }
+/* A monospace space is a full cell wide; inside prose that reads as a double space. */
+p code {
+  word-spacing: -0.3ch;
+}
 .wrap {
   max-width: 1240px;
   margin: 0 auto;
@@ -109,6 +113,9 @@ code {
 }
 .pink {
   color: var(--bb-pink);
+}
+.coral {
+  color: var(--bb-coral);
 }
 a.teal:hover {
   color: var(--bb-pink);
@@ -539,31 +546,64 @@ a:focus-visible {
   border-radius: 999px;
   white-space: nowrap;
 }
-.tag-task {
-  background: #3a2044;
-  color: var(--bb-sun);
-}
 .tag-ok {
   background: #0f3a3e;
   color: var(--bb-teal);
-}
-.tag-err {
-  background: #4a1820;
-  color: #ff8a8a;
-}
-.tag-ping {
-  background: var(--bb-pink);
-  color: var(--bb-ink);
 }
 .msg {
   grid-column: 1 / -1;
   font-size: 14.5px;
   line-height: 1.45;
 }
-.msg-err {
+.msg-meta {
+  grid-column: 1 / -1;
+  font-family: var(--bb-font-mono);
+  font-size: 12px;
+  color: #b99cc4;
+}
+.feed-event {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--bb-panel);
   font-family: var(--bb-font-mono);
   font-size: 13px;
+  color: #b99cc4;
+}
+.feed-refused {
   color: #ff8a8a;
+}
+.feed-refused .who {
+  color: inherit;
+}
+.feed-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px 0;
+  font-family: var(--bb-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--bb-pink);
+}
+.feed-new::before {
+  flex: 1;
+  height: 1px;
+  background: var(--bb-pink);
+  content: "";
+}
+.feed-ping {
+  box-shadow: inset 4px 0 0 var(--bb-pink);
+  background: rgba(255, 90, 138, 0.08);
+}
+.mention {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 90, 138, 0.2);
+  color: #ff8fb0;
+  font-weight: 600;
 }
 
 .grid3 {
@@ -671,22 +711,10 @@ a:focus-visible {
   transform: rotate(1.2deg);
 }
 
-.watch {
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
-}
-.watch-art {
-  display: block;
-  width: 100%;
-  max-width: 520px;
-  height: auto;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
-  border-radius: 4px;
-  outline: 2px solid var(--bb-line);
-}
 .chips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
 }
 .chip {
@@ -706,63 +734,95 @@ a:focus-visible {
   color: var(--bb-ink);
   font-weight: 600;
 }
-.watch-win {
-  max-width: 100%;
-  background: var(--w-bg);
-}
-.watch-body {
-  font-size: 13.5px;
-}
-.wl {
-  white-space: pre;
-  min-height: 1.65em;
-  color: var(--w-fg);
-}
-.w-head {
-  color: var(--w-head);
+.chip strong {
   font-weight: 600;
 }
-.w-ping {
-  color: var(--w-ping);
+.chips .small {
+  margin-right: 4px;
+}
+.rex-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px 64px;
+}
+.rex-head .intro {
+  flex: 1 1 520px;
+  max-width: 720px;
+}
+.rex-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 0 1 420px;
+  min-width: 0;
+}
+.rex-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 40px;
+}
+.rex-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 20px;
+}
+.rex-cards .card {
+  gap: 14px;
+}
+.rex-code {
+  margin-top: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bb-well);
+  font-size: 13px;
+  color: var(--bb-teal);
+  overflow-wrap: anywhere;
+}
+/* As Rex draws a program status on the tab: a blue dot and the message in plain text. */
+.rex-tab {
+  margin-top: auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 1px solid var(--bb-line);
+  border-radius: 8px;
+  background: var(--bb-well);
+  font-size: 14px;
+  color: #c3bacb;
+}
+.rex-tab span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #3b8cff;
+}
+.rex-keys {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-family: var(--bb-font-mono);
+  font-size: 13px;
+  color: var(--bb-muted);
+}
+.rex-keys kbd {
+  display: inline-block;
+  min-width: 2.2ch;
+  padding: 1px 6px;
+  border: 1px solid var(--bb-line);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bb-well);
+  font-family: inherit;
   font-weight: 600;
-}
-.w-accent {
-  color: var(--w-accent);
-}
-.w-muted {
-  color: var(--w-muted);
-}
-[data-watch-theme="terminal"] {
-  --w-bg: #0e0a18;
-  --w-fg: #e8e4f0;
-  --w-muted: #8f87a6;
-  --w-accent: #6cb4ff;
-  --w-ping: #ff6fb0;
-  --w-head: #ffffff;
-}
-[data-watch-theme="tide"] {
-  --w-bg: #062a33;
-  --w-fg: #d6f4f1;
-  --w-muted: #75aeac;
-  --w-accent: #3fe0cf;
-  --w-ping: #ffb27a;
-  --w-head: #ffffff;
-}
-[data-watch-theme="sand"] {
-  --w-bg: #fbf1e2;
-  --w-fg: #3a2a1e;
-  --w-muted: #8a7262;
-  --w-accent: #b02a80;
-  --w-ping: #c4521d;
-  --w-head: #1d0f33;
-}
-[data-watch-theme="mono"] {
-  --w-bg: #111111;
-  --w-fg: #dddddd;
-  --w-muted: #8c8c8c;
-  --w-accent: #ffffff;
-  --w-ping: #ffffff;
-  --w-head: #ffffff;
+  text-align: center;
+  color: var(--bb-cream);
 }
 
 .stripe {
@@ -846,13 +906,11 @@ a:focus-visible {
     padding: 0 16px 40px;
     margin-top: -80px;
   }
-  .hero-board .feed-row:nth-child(3),
-  .hero-board .feed-row:last-child {
+  .hero-board .hide-sm {
     display: none;
   }
   .grid3,
-  .feature,
-  .watch {
+  .feature {
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
   }

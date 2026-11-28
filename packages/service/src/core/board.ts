@@ -613,8 +613,18 @@ export class BoardCore {
 
     if (decision.action === "allow") return decision.note;
 
-    // A channel membership, recipient or task holder may have changed while the guard ran.
-    const channel = this.preflight(caller, command);
+    // If the destination changed while the guard ran, preserve the public error and omit its
+    // identifiers from the owner audit entry.
+    let channel: string | null = null;
+    let error = decision.error;
+
+    try {
+      channel = this.preflight(caller, command);
+    } catch (cause) {
+      if (!(cause instanceof BoardError)) throw cause;
+
+      error = cause;
+    }
 
     const seq = this.store.transaction(() => {
       const appended = this.append(
@@ -633,7 +643,7 @@ export class BoardCore {
       return appended;
     });
 
-    throw new EventRejection(decision.error, [seq]);
+    throw new EventRejection(error, [seq]);
   }
 
   private appendGuardNote(caller: Caller, note: GuardNote, data: Json): number {

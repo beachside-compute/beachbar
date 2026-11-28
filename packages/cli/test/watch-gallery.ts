@@ -36,12 +36,6 @@ const dimensions = [
 const theme = loadTheme("ocean", {});
 const directory = join(import.meta.dir, "gallery");
 
-async function key(controller: WatchController, name: string): Promise<void> {
-  if ((await controller.key(name)) !== "redraw") {
-    throw new Error(`Gallery key ${name} did not change the Watch screen`);
-  }
-}
-
 async function screen(
   { controller, terminal }: GalleryContext,
   input: string,
@@ -51,19 +45,46 @@ async function screen(
   await terminal.waitFor(() => controller.state.screen === name);
 }
 
-async function thread({ controller, board, width }: GalleryContext): Promise<void> {
-  controller.openThread(board.threadId);
-  await controller.opened();
+async function jump({ controller, terminal }: GalleryContext, query = ""): Promise<void> {
+  terminal.mockInput.pressKey("/");
+  await terminal.waitForFrame((frame) => frame.includes("Jump to"));
 
-  if (controller.state.thread?.root.id !== board.threadId) {
-    throw new Error(`The gallery thread #${board.threadId} did not load`);
+  if (query !== "") {
+    await terminal.mockInput.typeText(query);
+    await terminal.waitFor(() => controller.state.jump?.query === query);
   }
-
-  if (width >= 150) await key(controller, "tab");
 }
 
-async function query({ controller, board }: GalleryContext): Promise<void> {
-  await key(controller, "/");
+async function openJumpResult(context: GalleryContext, query: string, key: string): Promise<void> {
+  const { controller, terminal } = context;
+  await jump(context, query);
+  const index = controller.state.jump?.results.findIndex((item) => item.key === key) ?? -1;
+
+  if (index < 0) throw new Error(`The gallery Jump query did not find ${key}`);
+
+  for (let step = 0; step < index; step += 1) {
+    terminal.mockInput.pressArrow("down");
+    await terminal.waitFor(() => controller.state.jump?.index === step + 1);
+  }
+
+  terminal.mockInput.pressEnter();
+  await terminal.waitFor(() => controller.state.jump === null);
+}
+
+async function thread(context: GalleryContext): Promise<void> {
+  const { controller, board, terminal, width } = context;
+
+  await openJumpResult(context, `#${board.threadId}`, `task:${board.threadId}`);
+  await terminal.waitFor(() => controller.state.thread?.root.id === board.threadId);
+
+  if (width >= 150) {
+    terminal.mockInput.pressTab();
+    await terminal.waitFor(() => controller.state.focus === "thread");
+  }
+}
+
+async function query(context: GalleryContext): Promise<void> {
+  const { controller, terminal, board } = context;
   const changed = Promise.withResolvers<void>();
   const redraw = controller.onChange;
 
@@ -75,21 +96,16 @@ async function query({ controller, board }: GalleryContext): Promise<void> {
   controller.onChange = () => {
     redraw();
 
-    if (controller.state.jump?.results.some((result) => result.group === "Messages")) {
-      changed.resolve();
-    }
+    if (controller.state.jump?.results.some((item) => item.group === "Messages")) changed.resolve();
   };
 
   try {
-    controller.updateInput(board.jumpQuery);
+    await jump(context, board.jumpQuery);
     await changed.promise;
+    await terminal.waitForFrame((frame) => frame.includes("Messages"));
   } finally {
     clearTimeout(timeout);
     controller.onChange = redraw;
-  }
-
-  if (!controller.state.jump?.results.some((result) => result.group === "Messages")) {
-    throw new Error("The gallery Jump query did not return a message");
   }
 }
 
@@ -101,20 +117,26 @@ async function tasks(
   await context.terminal.waitFor(
     () => context.controller.state.snapshot?.tasks.some((task) => task.state === "done") === true,
   );
-  context.controller.state.taskFilter = filter;
+  context.terminal.mockInput.pressKey(String(TASK_FILTERS.indexOf(filter) + 1));
+  await context.terminal.waitFor(() => context.controller.state.taskFilter === filter);
 }
 
 const scenes: Scene[] = [
   { name: "feed" },
   {
     name: "direct",
-    show: async ({ controller, board, terminal }) => {
+    show: async (context) => {
+      const { controller, board, terminal } = context;
       const channel = (await board.source.channels()).find(({ name }) => isDirectChannel(name));
 
       if (channel === undefined) throw new Error("The gallery fixture has no direct channel");
 
-      controller.navigate(null, { channel: channel.name });
-      await terminal.waitFor(() => controller.state.channel?.threads != null);
+      await openJumpResult(context, `#${channel.name}`, `channel:${channel.name}`);
+      await terminal.waitFor(
+        () =>
+          controller.state.channel?.name === channel.name &&
+          controller.state.channel.threads !== null,
+      );
     },
   },
   { name: "thread", show: thread },
@@ -130,17 +152,16 @@ const scenes: Scene[] = [
   },
   {
     name: "agent",
-    show: async ({ controller, board, terminal }) => {
-      await key(controller, "/");
+    show: async (context) => {
+      const { controller, board, terminal } = context;
       const agent = baseOf(board.agentName);
 
-      controller.updateInput(`@${agent}`);
-      await controller.dispatch({ kind: "jump-open", key: `agent:${agent}` });
+      await openJumpResult(context, `@${agent}`, `agent:${agent}`);
       await terminal.waitFor(() => controller.state.agent?.loading === false);
     },
   },
   { name: "sidebar", narrow: true, show: (context) => screen(context, "h", "sidebar") },
-  { name: "jump-empty", show: ({ controller }) => key(controller, "/") },
+  { name: "jump-empty", show: (context) => jump(context) },
   { name: "jump-query", show: query },
   {
     name: "help",
@@ -162,21 +183,31 @@ const scenes: Scene[] = [
     name: "confirmation",
     show: async (context) => {
       await thread(context);
-      await key(context.controller, "d");
+      const { terminal, controller } = context;
+
+      if (controller.state.threadIndex === 0) {
+        terminal.mockInput.pressArrow("down");
+        await terminal.waitFor(() => controller.state.threadIndex > 0);
+      }
+
+      terminal.mockInput.pressKey("d");
+      await terminal.waitFor(() => controller.state.confirmation?.action === "delete");
     },
   },
   {
     name: "task-menu",
     show: async (context) => {
       await thread(context);
-      await key(context.controller, "m");
+      context.terminal.mockInput.pressKey("m");
+      await context.terminal.waitForFrame((frame) => frame.includes("Clear hold"));
     },
   },
   {
     name: "agent-picker",
     show: async (context) => {
       await thread(context);
-      await key(context.controller, "A");
+      context.terminal.mockInput.pressKey("A");
+      await context.terminal.waitForFrame((frame) => frame.includes("Reassign #"));
     },
   },
   {
@@ -205,10 +236,9 @@ async function capture(scene: Scene, width: number, height: number): Promise<str
     controller.connection("live");
     await controller.events(board.events);
 
-    const mounted = mount(tui, terminal.renderer, controller, theme, null, () => {});
+    mount(tui, terminal.renderer, controller, theme, null, () => {});
 
     await scene.show?.({ controller, board, terminal, width });
-    mounted.redraw();
     await terminal.renderOnce();
 
     return galleryFrame(terminal.captureCharFrame(), terminal.captureSpans(), theme);
@@ -217,6 +247,26 @@ async function capture(scene: Scene, width: number, height: number): Promise<str
   } finally {
     controller.stop();
   }
+}
+
+function firstDifference(name: string, expected: string, actual: string): string {
+  const before = expected.split("\n");
+  const after = actual.split("\n");
+  const length = Math.max(before.length, after.length);
+  let start = 0;
+
+  while (start < length && before[start] === after[start]) start += 1;
+
+  const removed = before.slice(start, start + 3);
+  const added = after.slice(start, start + 3);
+
+  return [
+    `--- ${name} (committed)`,
+    `+++ ${name} (rendered)`,
+    `@@ -${start + 1},${removed.length} +${start + 1},${added.length} @@`,
+    ...removed.map((line) => `-${line}`),
+    ...added.map((line) => `+${line}`),
+  ].join("\n");
 }
 
 async function run(update: boolean): Promise<void> {
@@ -239,12 +289,7 @@ async function run(update: boolean): Promise<void> {
 
       if (update) await Bun.write(file, actual);
       else if (expected === null) mismatches.push(`${name}: missing`);
-      else {
-        const lines = expected.split("\n");
-        const line = actual.split("\n").findIndex((text, index) => text !== lines[index]);
-
-        mismatches.push(`${name}: differs${line < 0 ? "" : ` at line ${line + 1}`}`);
-      }
+      else mismatches.push(firstDifference(name, expected, actual));
     }
   }
 

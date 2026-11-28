@@ -15,7 +15,7 @@ export const PING_DISPLAY: Record<PingKind, { glyph: string; text: string; tone:
   mention: { glyph: "@", text: "Mention", tone: "ping" },
   dm: { glyph: "»", text: "Direct message", tone: "accent" },
   thread: { glyph: "↩", text: "Thread reply", tone: "info" },
-  task: { glyph: "#", text: "Task update", tone: "positive" },
+  task: { glyph: "◆", text: "Task update", tone: "positive" },
   stale: { glyph: "~", text: "Stale task", tone: "warn" },
   guard: { glyph: "!", text: "Guard event", tone: "error" },
 };

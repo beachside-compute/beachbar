@@ -2,6 +2,7 @@ import {
   type Agent,
   type BoardEvent,
   type Channel,
+  type GuardDetail,
   type Message,
   type Status,
   type Task,
@@ -10,6 +11,7 @@ import {
   baseOf,
   channelLabel,
   directChannel,
+  guardDetail,
   guardFindings,
   isDirectChannel,
 } from "@beachside-internal/beachbar-protocol";
@@ -108,7 +110,7 @@ export type SidebarRow =
   | { kind: "agent"; key: string; label: string; agent: Agent };
 
 export interface JumpResult {
-  group: "Recent" | "Needs you" | "Tasks" | "Channels" | "Agents" | "Messages";
+  group: "Recent" | "Needs you" | "Tasks" | "Channels" | "Direct" | "Agents" | "Messages";
   key: string;
   label: string;
   target: { kind: "thread"; id: number; task?: Task } | { kind: "channel" | "agent"; name: string };
@@ -180,8 +182,6 @@ export interface WatchState {
   selected: string | null;
   /** Where the selected row was, so the cursor moves to a neighbour when its row goes away. */
   selectedIndex: number;
-  /** The selected row's line in the last board frame, so new rows above it do not move it. */
-  anchor: { key: string; line: number } | null;
   thread: Thread | null;
   /** The thread being opened, shown as loading until it arrives. */
   opening: number | null;
@@ -221,7 +221,6 @@ export function initialState(compact: boolean): WatchState {
     activity: [],
     selected: null,
     selectedIndex: 0,
-    anchor: null,
     thread: null,
     opening: null,
     scroll: 0,
@@ -637,6 +636,15 @@ export function sidebarRows(state: WatchState): SidebarRow[] {
   ];
 }
 
+const GUARD_OPERATIONS: Record<GuardDetail["op"], string> = {
+  post: "post",
+  dm: "direct message",
+  "task.add": "task brief",
+  "task.done": "task result",
+  "task.release": "handoff note",
+  "status.set": "status update",
+};
+
 function describe(event: BoardEvent): string {
   const actor = flat(event.actor);
   const where = event.channel === null ? "" : ` ${flat(channelLabel(event.channel))}`;
@@ -666,15 +674,16 @@ function describe(event: BoardEvent): string {
       const verb =
         event.type === "guard.unavailable" ? "unchecked" : event.type.slice("guard.".length);
 
-      const checks = guardFindings(event)
-        .split(", ")
-        .map((finding) => finding.split(" ")[0])
-        .join(", ");
+      const checked = guardDetail(event);
+      const checks = checked?.findings.map(({ check }) => check).join(", ") ?? "";
+      const operation = GUARD_OPERATIONS[checked?.op ?? "post"];
 
       const findings = checks === "" ? "" : ` · ${checks}`;
-      const blocked = event.type === "guard.blocked" ? " · nothing stored" : "";
 
-      return `guard ${verb} a post by ${actor}${findings}${blocked}`;
+      const blocked =
+        event.type === "guard.blocked" || checked?.outcome === "blocked" ? " · nothing stored" : "";
+
+      return `guard ${verb} a ${operation} by ${actor}${findings}${blocked}`;
     }
 
     default:

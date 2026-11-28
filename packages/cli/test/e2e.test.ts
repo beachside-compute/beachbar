@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
+import * as tui from "@opentui/core";
+import { createTestRenderer } from "@opentui/core/testing";
 
 import type { BoardEvent } from "@beachside-internal/beachbar-protocol";
 
@@ -13,6 +15,8 @@ import type { BoardClient } from "../src/client";
 import type { Environment } from "../src/config";
 import { boardFromEnv, openSavedBoard } from "../src/lib";
 import { run } from "../src/run";
+import { mount } from "../src/watch/app";
+import { loadTheme } from "../src/watch/theme";
 import { WatchController } from "../src/watch/controller";
 import { sidebarRows } from "../src/watch/model";
 import { ADMIN_KEY, type LocalWorker, startLocalWorker } from "./local-worker";
@@ -309,11 +313,14 @@ describe("beachbar against a local Worker", () => {
 
     try {
       await controller.load();
-      controller.frame(46, 30);
+      controller.resize(46);
       controller.openThread(message.id);
       await controller.opened();
       await controller.key("r");
-      expect(controller.frame(46, 30).input?.label).toBe(`Reply as ${status.me.name}`);
+      expect(controller.state.action).toMatchObject({
+        kind: "input",
+        form: { action: "reply", id: message.id },
+      });
       await controller.submit("First line from Watch.\nSecond line.");
 
       const reply = z
@@ -341,7 +348,7 @@ describe("beachbar against a local Worker", () => {
 
     try {
       await controller.load();
-      controller.frame(46, 30);
+      controller.resize(46);
       await controller.key("c");
 
       const index = sidebarRows(controller.state)
@@ -355,7 +362,10 @@ describe("beachbar against a local Worker", () => {
       await controller.key("return");
       expect(controller.state.channel?.name).toBe(message.channel);
       await controller.key("n");
-      expect(controller.frame(46, 30).input?.label).toBe("Message worker-1");
+      expect(controller.state.action).toMatchObject({
+        kind: "input",
+        form: { action: "dm", channel: message.channel, recipient: "worker-1" },
+      });
       expect(await controller.key("tab")).toBe("none");
       await controller.submit("Starting a separate DM in Watch.");
       const roots = await boardFromEnv(agentEnv)?.threads(message.channel, 50);
@@ -437,24 +447,46 @@ describe("beachbar against a local Worker", () => {
   }, 30_000);
 
   test("Watch filters completed tasks, creates channels, and messages an agent", async () => {
-    const owner = openSavedBoard(ownerEnv).client;
-    const agent = boardFromEnv(agentEnv);
+    const fixtureEnv = {
+      BEACHBAR_CONFIG: join(mkdtempSync(join(tmpdir(), "beachbar-watch-")), "config.json"),
+    };
+
+    expect(
+      (await cli(["login", "--url", worker.origin, "--admin-key", "-"], fixtureEnv, ADMIN_KEY))
+        .code,
+    ).toBe(0);
+    expect((await cli(["board", "create", "watch-check"], fixtureEnv)).code).toBe(0);
+
+    const minted = Minted.parse(
+      JSON.parse((await cli(["--json", "token", "mint", "worker-1"], fixtureEnv)).out),
+    );
+
+    const owner = openSavedBoard(fixtureEnv).client;
+
+    const agent = boardFromEnv({
+      BEACHBAR_URL: minted.data.url,
+      BEACHBAR_TOKEN: minted.data.token,
+    });
 
     if (agent === null) throw new Error("Expected the test worker token.");
 
+    await agent.status();
+
+    const brief = "Completed Watch fixture";
+    const { message: completed } = await owner.addTask("general", brief, null);
+    await owner.take(completed.id, null);
+    await owner.done(completed.id, "Verified by the Watch integration test");
+
     const controller = new WatchController(owner, { writer: owner });
+    await using screen = await createTestRenderer({ width: 46, height: 36 });
 
     try {
       await controller.load();
-
-      const render = () =>
-        controller.frame(46, 36).lines.map((row) => row.spans.map((span) => span.text).join(""));
-
-      render();
+      mount(tui, screen.renderer, controller, loadTheme("ocean", {}), null, () => {});
       await controller.key("T");
-      await controller.key("f");
+      screen.mockInput.pressKey("f");
+      await screen.waitForFrame((frame) => frame.includes(brief));
       expect(controller.state.taskFilter).toBe("done");
-      expect(render().join("\n")).toContain("Add a rate limiter");
 
       await controller.key("C");
       await controller.submit("watch-review");

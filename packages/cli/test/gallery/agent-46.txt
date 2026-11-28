@@ -1,11 +1,11 @@
  fix-auth  @worker-1  8 pings  ●
 ──────────────────────────────────────────────
-  WORKER  ◐ idle                      seen 2m
+ WORKER  ◐ idle                       seen 2m
 
  Holding
 ▌◆ #4  state=taken   holder=worker-1
 ▌Add a rate limiter to apps/api/checkout.
-▌done when  `bun test checkout` passes.
+▌done when  bun test checkout passes.
 ▌takeover ▰▰▰▰▰▰▰▰▰▰▱  in 13m if quiet
 
  Recent
@@ -20,7 +20,7 @@
  I’ll use one bucket per route.
 
  Sub-agents
- ● └ reviewer                             #12
+ └ ● reviewer                             #12
 
 
 
@@ -33,41 +33,41 @@
 ╭────────────────────────────────────────────╮
 │ Message worker-1                           │
 ╰────────────────────────────────────────────╯
- ● syn   ↑↓  ⏎ open  n message  h menu  ? help
+ ● live syn on fix-auth ⏎ open  h menu  ? help
 --- styles (zero-based row and column) ---
-0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:9 text/surface/bold  20:1 text/surface/-  21:9 badge/badge/bold  30:1 text/surface/-  31:1 accent/surface/bold  32:14 #ffffff/surface/-
+0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:9 text/surface/bold  20:1 text/surface/-  21:9 badge/badge/bold  30:1 text/surface/-  31:1 accent/surface/bold  32:14 default/surface/-
 1 0:46 rule/surface/-
-2 0:1 text/text/-  1:8 text/selected/-  9:2 warn/text/-  11:5 muted/text/-  16:22 text/text/-  38:7 muted/text/-  45:1 #ffffff/text/-
-3 0:1 text/text/-  1:45 #ffffff/text/-
-4 0:1 text/text/-  1:7 text/text/bold  8:38 #ffffff/text/-
-5 0:6 accent/cursor/bold  6:13 text/selected/-  19:1 text/cursor/-  20:17 text/selected/-  37:9 #ffffff/cursor/-
-6 0:1 accent/cursor/bold  1:22 text/cursor/-  23:17 text/selected/-  40:1 text/cursor/-  41:5 #ffffff/cursor/-
-7 0:1 accent/cursor/bold  1:11 muted/cursor/-  12:27 text/selected/-  39:7 #ffffff/cursor/-
-8 0:1 accent/cursor/bold  1:9 muted/cursor/-  10:10 accent/cursor/bold  20:1 rule/cursor/-  21:17 muted/cursor/-  38:8 #ffffff/cursor/-
-9 0:1 text/text/-  1:45 #ffffff/text/-
-10 0:1 text/text/-  1:6 text/text/bold  7:39 #ffffff/text/-
-11 0:1 text/text/-  1:23 muted/text/-  24:22 #ffffff/text/-
-12 0:1 text/text/-  1:4 ping/selected/bold  5:37 text/text/-  42:4 #ffffff/text/-
-13 0:1 text/text/-  1:45 #ffffff/text/-
-14 0:1 text/text/-  1:22 muted/text/-  23:23 #ffffff/text/-
-15 0:28 text/text/-  28:14 text/selected/-  42:4 #ffffff/text/-
-16 0:21 text/text/-  21:25 #ffffff/text/-
-17 0:1 text/text/-  1:45 #ffffff/text/-
-18 0:1 text/text/-  1:22 muted/text/-  23:23 #ffffff/text/-
-19 0:31 text/text/-  31:15 #ffffff/text/-
-20 0:1 text/text/-  1:45 #ffffff/text/-
-21 0:1 text/text/-  1:10 text/text/bold  11:35 #ffffff/text/-
-22 0:1 text/text/-  1:2 accent/text/bold  3:2 muted/text/-  5:8 text/text/bold  13:29 text/text/-  42:3 accent/text/bold  45:1 #ffffff/text/-
-23 0:46 #ffffff/text/-
-24 0:46 #ffffff/text/-
-25 0:46 #ffffff/text/-
-26 0:46 #ffffff/text/-
-27 0:46 #ffffff/text/-
-28 0:46 #ffffff/text/-
-29 0:46 #ffffff/text/-
-30 0:46 #ffffff/text/-
-31 0:46 #ffffff/text/-
-32 0:46 rule/text/-
-33 0:1 rule/text/-  1:1 #ffffff/text/-  2:16 muted/text/-  18:27 #ffffff/text/-  45:1 rule/text/-
-34 0:46 rule/text/-
-35 0:1 text/surface/-  1:1 accent/surface/bold  2:4 muted/surface/-  6:3 text/surface/-  9:2 text/surface/bold  11:2 text/surface/-  13:1 text/surface/bold  14:5 muted/surface/-  19:2 text/surface/-  21:1 text/surface/bold  22:8 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-
+2 0:1 text/bg/-  1:7 text/selected/-  8:2 warn/bg/-  10:5 muted/bg/-  15:23 text/bg/-  38:7 muted/bg/-  45:1 default/bg/-
+3 0:1 text/bg/-  1:45 default/bg/-
+4 0:1 text/bg/-  1:7 text/bg/bold  8:38 default/bg/-
+5 0:6 accent/cursor/bold  6:13 text/selected/-  19:1 text/cursor/-  20:17 text/selected/-  37:9 default/cursor/-
+6 0:1 accent/cursor/bold  1:22 text/cursor/-  23:17 text/selected/-  40:1 text/cursor/-  41:5 default/cursor/-
+7 0:1 accent/cursor/bold  1:11 muted/cursor/-  12:25 text/selected/-  37:9 default/cursor/-
+8 0:1 accent/cursor/bold  1:9 muted/cursor/-  10:10 accent/cursor/bold  20:1 rule/cursor/-  21:17 muted/cursor/-  38:8 default/cursor/-
+9 0:1 text/bg/-  1:45 default/bg/-
+10 0:1 text/bg/-  1:6 text/bg/bold  7:39 default/bg/-
+11 0:1 text/bg/-  1:23 muted/bg/-  24:22 default/bg/-
+12 0:1 text/bg/-  1:4 ping/selected/bold  5:37 text/bg/-  42:4 default/bg/-
+13 0:1 text/bg/-  1:45 default/bg/-
+14 0:1 text/bg/-  1:22 muted/bg/-  23:23 default/bg/-
+15 0:28 text/bg/-  28:14 text/selected/-  42:4 default/bg/-
+16 0:21 text/bg/-  21:25 default/bg/-
+17 0:1 text/bg/-  1:45 default/bg/-
+18 0:1 text/bg/-  1:22 muted/bg/-  23:23 default/bg/-
+19 0:31 text/bg/-  31:15 default/bg/-
+20 0:1 text/bg/-  1:45 default/bg/-
+21 0:1 text/bg/-  1:10 text/bg/bold  11:35 default/bg/-
+22 0:1 text/bg/-  1:2 muted/bg/-  3:2 accent/bg/bold  5:8 text/bg/bold  13:29 text/bg/-  42:3 accent/bg/bold  45:1 default/bg/-
+23 0:46 default/bg/-
+24 0:46 default/bg/-
+25 0:46 default/bg/-
+26 0:46 default/bg/-
+27 0:46 default/bg/-
+28 0:46 default/bg/-
+29 0:46 default/bg/-
+30 0:46 default/bg/-
+31 0:46 default/bg/-
+32 0:46 rule/bg/-
+33 0:1 rule/bg/-  1:1 default/bg/-  2:16 muted/bg/-  18:27 default/bg/-  45:1 rule/bg/-
+34 0:46 rule/bg/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:16 muted/surface/-  23:1 text/surface/-  24:1 text/surface/bold  25:5 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-

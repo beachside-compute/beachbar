@@ -1,6 +1,6 @@
  fix-auth  Tasks  6 pings  ●
 ──────────────────────────────────────────────
- active 0  done 1  all 1
+ active 0  done 1  all 1             f filter
 
  No active tasks. 1 done: press f to show
  them.
@@ -33,41 +33,41 @@
 
 
 
- ● syn      ↑↓  ⏎ open  t take  m task  ? help
+ ● live syn on fix-auth ⏎ open  h menu  ? help
 --- styles (zero-based row and column) ---
-0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:5 text/surface/bold  16:1 text/surface/-  17:9 badge/badge/bold  26:1 text/surface/-  27:1 accent/surface/bold  28:18 #ffffff/surface/-
+0 0:1 text/surface/-  1:8 muted/surface/-  9:2 text/surface/-  11:5 text/surface/bold  16:1 text/surface/-  17:9 badge/badge/bold  26:1 text/surface/-  27:1 accent/surface/bold  28:18 default/surface/-
 1 0:46 rule/surface/-
-2 0:1 text/text/-  1:8 text/text/bold+underline  9:2 text/text/-  11:6 muted/text/-  17:2 text/text/-  19:5 muted/text/-  24:22 #ffffff/text/-
-3 0:46 #ffffff/text/-
-4 0:1 text/text/-  1:40 muted/text/-  41:5 #ffffff/text/-
-5 0:1 text/text/-  1:5 muted/text/-  6:40 #ffffff/text/-
-6 0:46 #ffffff/text/-
-7 0:46 #ffffff/text/-
-8 0:46 #ffffff/text/-
-9 0:46 #ffffff/text/-
-10 0:46 #ffffff/text/-
-11 0:46 #ffffff/text/-
-12 0:46 #ffffff/text/-
-13 0:46 #ffffff/text/-
-14 0:46 #ffffff/text/-
-15 0:46 #ffffff/text/-
-16 0:46 #ffffff/text/-
-17 0:46 #ffffff/text/-
-18 0:46 #ffffff/text/-
-19 0:46 #ffffff/text/-
-20 0:46 #ffffff/text/-
-21 0:46 #ffffff/text/-
-22 0:46 #ffffff/text/-
-23 0:46 #ffffff/text/-
-24 0:46 #ffffff/text/-
-25 0:46 #ffffff/text/-
-26 0:46 #ffffff/text/-
-27 0:46 #ffffff/text/-
-28 0:46 #ffffff/text/-
-29 0:46 #ffffff/text/-
-30 0:46 #ffffff/text/-
-31 0:46 #ffffff/text/-
-32 0:46 #ffffff/text/-
-33 0:46 #ffffff/text/-
-34 0:46 #ffffff/text/-
-35 0:1 text/surface/-  1:1 accent/surface/bold  2:4 muted/surface/-  6:6 text/surface/-  12:2 text/surface/bold  14:2 text/surface/-  16:1 text/surface/bold  17:5 muted/surface/-  22:2 text/surface/-  24:1 text/surface/bold  25:5 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-
+2 0:1 text/bg/-  1:8 text/bg/bold+underline  9:2 text/bg/-  11:6 muted/bg/-  17:2 text/bg/-  19:5 muted/bg/-  24:13 text/bg/-  37:8 muted/bg/-  45:1 default/bg/-
+3 0:46 default/bg/-
+4 0:1 text/bg/-  1:40 muted/bg/-  41:5 default/bg/-
+5 0:1 text/bg/-  1:5 muted/bg/-  6:40 default/bg/-
+6 0:46 default/bg/-
+7 0:46 default/bg/-
+8 0:46 default/bg/-
+9 0:46 default/bg/-
+10 0:46 default/bg/-
+11 0:46 default/bg/-
+12 0:46 default/bg/-
+13 0:46 default/bg/-
+14 0:46 default/bg/-
+15 0:46 default/bg/-
+16 0:46 default/bg/-
+17 0:46 default/bg/-
+18 0:46 default/bg/-
+19 0:46 default/bg/-
+20 0:46 default/bg/-
+21 0:46 default/bg/-
+22 0:46 default/bg/-
+23 0:46 default/bg/-
+24 0:46 default/bg/-
+25 0:46 default/bg/-
+26 0:46 default/bg/-
+27 0:46 default/bg/-
+28 0:46 default/bg/-
+29 0:46 default/bg/-
+30 0:46 default/bg/-
+31 0:46 default/bg/-
+32 0:46 default/bg/-
+33 0:46 default/bg/-
+34 0:46 default/bg/-
+35 0:1 text/surface/-  1:6 accent/surface/bold  7:16 muted/surface/-  23:1 text/surface/-  24:1 text/surface/bold  25:5 muted/surface/-  30:2 text/surface/-  32:1 text/surface/bold  33:5 muted/surface/-  38:2 text/surface/-  40:1 text/surface/bold  41:5 muted/surface/-

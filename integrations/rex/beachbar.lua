@@ -214,8 +214,9 @@ end
 
 local function pick_channel(title, allow_other)
   local items = {}
+  local channels = call({ "channel", "ls" })
 
-  for _, channel in ipairs(call({ "channel", "ls" })) do
+  for _, channel in ipairs(channels) do
     if not channel.name:match("^dm:") then
       table.insert(items, { id = channel.name, title = "#" .. channel.name, subtitle = channel.visibility })
     end
@@ -226,31 +227,55 @@ local function pick_channel(title, allow_other)
     placeholder = "Filter channels",
     items = items,
     allow_other = allow_other,
-  }))
+  })), channels
 end
 
-local function pick_agent(title, anyone, excluded, allow_other)
+local function pick_agent(title, excluded)
   local items = {}
 
-  if anyone then table.insert(items, { id = "@anyone", title = "Anyone", icon = "person" }) end
-
   for _, agent in ipairs(call({ "agents" })) do
-    if agent.name ~= excluded and (excluded == nil or not agent.name:find("/", 1, true)) then
+    if agent.name ~= excluded and not agent.name:find("/", 1, true) then
       table.insert(items, { id = agent.name, title = agent.name, subtitle = agent.role, icon = "person" })
     end
-  end
-
-  if #items == 0 and not allow_other then
-    info("No agents to choose")
-    return nil
   end
 
   return choice(prompt(rex.ui.pick{
     title = title,
     placeholder = "Filter agents",
     items = items,
-    allow_other = allow_other,
+    allow_other = true,
   }))
+end
+
+local function pick_assignee(title, destination, requested, channels)
+  if requested == "@anyone" then return requested end
+
+  local members
+
+  for _, channel in ipairs(channels or call({ "channel", "ls" })) do
+    if channel.name == destination and channel.visibility == "private" then
+      members = {}
+
+      for _, member in ipairs(channel.members) do members[member] = true end
+      break
+    end
+  end
+
+  local items = { { id = "@anyone", title = "Anyone", icon = "person" } }
+
+  for _, agent in ipairs(call({ "agents" })) do
+    local base = agent.name:gsub("/.*$", "")
+
+    if agent.role ~= "observer" and (members == nil or agent.role == "owner" or members[base]) then
+      if requested == agent.name then return requested end
+
+      table.insert(items, { id = agent.name, title = agent.name, subtitle = agent.role, icon = "person" })
+    end
+  end
+
+  if requested ~= nil then error("Choose an agent who can take tasks in this channel", 0) end
+
+  return prompt(rex.ui.pick{ title = title, placeholder = "Filter agents", items = items })
 end
 
 local function reply(id)
@@ -265,9 +290,23 @@ end
 
 -- One line of a message or task, for a picker row.
 local function line(text, width)
-  local flat = (text or ""):gsub("%s+", " ")
+  local flat = (text or "")
+    :gsub("\27[PX%]^_][^\7\27]*\7", "")
+    :gsub("\27[PX%]^_][^\7\27]*\27\\", "")
+    :gsub("\27%[[0-?]*[ -/]*[@-~]", "")
+    :gsub("\27[ -/]*[0-~]", "")
+    :gsub("\194[\128-\159]", "")
+    :gsub("%s+", " ")
+    :gsub("%c", "")
 
-  if #flat > width then return flat:sub(1, width - 1) .. "…" end
+  local count, cutoff = 0, 1
+
+  -- Rex's Lua has no utf8.offset. Count UTF-8 leading bytes and cut on a character boundary.
+  for start in flat:gmatch("()[^\128-\191]") do
+    count = count + 1
+    if count > width then return flat:sub(1, cutoff - 1) .. "…" end
+    cutoff = start
+  end
 
   return flat
 end
@@ -309,7 +348,9 @@ rex.action{
       if id ~= nil and not seen[id] then
         seen[id] = true
 
-        local body = event.message and event.message.body or (event.task and event.task.brief) or event.type
+        local body = event.message and event.message.body or (event.task and event.task.brief)
+
+        if body == nil or body == "" then body = event.type end
 
         table.insert(items, {
           id = tostring(id),
@@ -345,7 +386,6 @@ local TASK_ACTIONS = {
   release = { id = "release", title = "Release task", icon = "link" },
   reopen = { id = "reopen", title = "Reopen task", icon = "clock" },
   assign = { id = "assign", title = "Reassign task", icon = "person" },
-  delete = { id = "delete", title = "Delete task message", icon = "document" },
 }
 
 local function pick_task(dashboard, completed)
@@ -387,7 +427,7 @@ end
 rex.action{
   name = "beachbar_tasks",
   title = "Beachbar: Open task",
-  description = "Pick a task to view, reply, take, finish, release, reopen, reassign, or delete its message.",
+  description = "Pick a task to view, reply, take, finish, release, reopen, or reassign.",
   category = CATEGORY,
   keywords = "task thread",
   args = { id = "integer?" },
@@ -424,18 +464,12 @@ rex.action{
     local note
 
     if action == "assign" then
-      local assignee = pick_agent("Reassign #" .. id, true, nil, true)
+      local assignee = pick_assignee("Reassign #" .. id, task.channel)
 
       if assignee == nil then return end
       if not confirm("Reassign #" .. id .. "?", label, assignee == "@anyone" and "Anyone" or assignee) then return end
 
       table.insert(command, assignee == "@anyone" and "--anyone" or assignee)
-    elseif action == "delete" then
-      if not confirm("Delete the message for task #" .. id .. "?", label, line(task.brief, 70)) then return end
-
-      local removed = call({ "delete", "#" .. id })
-
-      return { message = removed.id }
     elseif action == "done" or action == "release" then
       local field = action == "done" and "Result" or "Handoff note"
 
@@ -468,12 +502,14 @@ rex.action{
 
     if brief == nil or brief:match("^%s*$") then return end
 
-    local channel = args.channel or pick_channel("Channel for new task", true)
+    local channel, channels = args.channel
+
+    if channel == nil then channel, channels = pick_channel("Channel for new task", true) end
 
     if channel == nil then return end
     channel = channel_name(channel)
 
-    local assignee = args.assignee or pick_agent("Assignee for new task", true, nil, true)
+    local assignee = pick_assignee("Assignee for new task", channel, args.assignee, channels)
 
     if assignee == nil then return end
 
@@ -539,7 +575,7 @@ local function last_lines(ctx, count)
     if formatted.total == nil then error("This Rex server cannot read the end of a long pane", 0) end
 
     local offset = math.max(0, formatted.total - OUTPUT_LIMIT_BYTES)
-    local part = terminal(ctx, "blob_read", { id = formatted.id, offset = offset, max_bytes = OUTPUT_LIMIT_BYTES * 4 })
+    local part = terminal(ctx, "blob_read", { id = formatted.id, offset = offset, max_bytes = OUTPUT_LIMIT_BYTES })
 
     if not part.eof then error("Choose a smaller copied excerpt from the focused pane", 0) end
 
@@ -604,6 +640,30 @@ local function output_source(ctx, args)
   return nil
 end
 
+local function review_excerpt(lines, destination)
+  local items = {
+    { id = "cancel", title = "Cancel" },
+    { id = "continue", title = "Continue to confirmation" },
+  }
+
+  for index, row in ipairs(lines) do
+    table.insert(items, { id = "line:" .. index, title = row == "" and " " or row, icon = "code" })
+  end
+
+  -- Rex pick items do not support disabling selection. Enter on a preview row leaves the
+  -- review open. Continuing opens a separate confirmation with no excerpt rows to activate.
+  while true do
+    local decision = prompt(rex.ui.pick{
+      title = "Review excerpt for " .. destination,
+      placeholder = "Read the excerpt, then choose Continue",
+      items = items,
+    })
+
+    if decision == "continue" then return true end
+    if decision == nil or decision == "cancel" then return false end
+  end
+end
+
 rex.action{
   name = "beachbar_send_output",
   title = "Beachbar: Send terminal output",
@@ -634,21 +694,10 @@ rex.action{
     channel = channel_name(channel)
 
     local status = call({ "status" })
-    local items = { { id = "cancel", title = "Cancel" } }
+    local destination = "#" .. channel .. " on " .. status.board.name
 
-    for index, row in ipairs(excerpt.lines) do
-      table.insert(items, { id = "line:" .. index, title = row == "" and " " or row, icon = "code" })
-    end
-
-    table.insert(items, { id = "send", title = "Send " .. kind .. " to #" .. channel .. " on " .. status.board.name })
-
-    local decision = prompt(rex.ui.pick{
-      title = "Review excerpt for " .. status.board.name .. " · #" .. channel,
-      placeholder = "Review the excerpt, then choose Send",
-      items = items,
-    })
-
-    if decision ~= "send" then return end
+    if not review_excerpt(excerpt.lines, destination) then return end
+    if not confirm("Send " .. kind .. " to " .. destination .. "?", "Send " .. kind) then return end
 
     local posted = call({
       "integrations", "send-output", "-", "--kind", kind, "--channel", channel,
@@ -669,7 +718,7 @@ rex.action{
   run = function(_, args)
     local status = call({ "status" })
     local me = status.me.name:gsub("/.*$", "")
-    local recipient = args.to or pick_agent("Send a direct message", false, me, true)
+    local recipient = args.to or pick_agent("Send a direct message", me)
 
     if recipient == nil then return end
 
@@ -707,11 +756,9 @@ rex.action{
 
     if selected == nil then return end
 
-    local result = call({ "board", "use", selected })
-
     M.board = selected
 
-    return result
+    return { currentBoard = selected }
   end,
 }
 

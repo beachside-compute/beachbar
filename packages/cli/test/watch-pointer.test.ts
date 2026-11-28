@@ -158,8 +158,14 @@ describe("Watch pointer intents", () => {
     expect(writes).toEqual(["take:5", "reopen:4"]);
     await controller.key("y");
 
+    await controller.dispatch({ kind: "shortcut", key: "d", pane: "thread", item: "message:4" });
+    expect(controller.state.confirmation).toBeNull();
     await controller.dispatch({ kind: "shortcut", key: "d", pane: "thread", item: "message:22" });
-    expect(controller.state.confirmation).toMatchObject({ action: "delete", id: 22 });
+    expect(controller.state.confirmation).toMatchObject({
+      action: "delete",
+      id: 22,
+      label: "Delete message #22? y/n",
+    });
     expect(writes).toEqual(["take:5", "reopen:4", "assign:4:worker-2"]);
     await controller.key("y");
     expect(writes).toEqual(["take:5", "reopen:4", "assign:4:worker-2", "delete:22"]);

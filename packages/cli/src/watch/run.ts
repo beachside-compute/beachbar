@@ -187,11 +187,23 @@ export async function watch(
   };
 
   try {
-    const view = mount(tui, renderer, controller, theme, status, () => {
-      stopped = true;
-      halt();
-      quit();
-    });
+    const view = mount(
+      tui,
+      renderer,
+      controller,
+      theme,
+      status,
+      () => {
+        stopped = true;
+        halt();
+        quit();
+      },
+      {
+        onControllerChange: () => {
+          if (!stopped && controller.signedOut) halt(false);
+        },
+      },
+    );
 
     const redraw = (): void => {
       if (stopped) return;
@@ -201,7 +213,6 @@ export async function watch(
       view.redraw();
     };
 
-    controller.onChange = redraw;
     control = await listenForNavigation(
       board.watchScope(),
       env.REX_BLOCK,

@@ -7,34 +7,27 @@ import {
   type Task,
 } from "@beachside-internal/beachbar-protocol";
 
-import { cells, clip, flat, take } from "../cells";
-import { renderCompact, SIGNED_OUT, windowStart } from "../compact";
-import {
-  feedContent,
-  pingContent,
-  taskContent,
-  taskDetails,
-  threadContent,
-  type PaneContent,
-} from "../content";
-import { author, clock, messageBody } from "../content-format";
+import { cells, clip, flat } from "../cells";
+import { SIGNED_OUT } from "../compact";
+import { layoutFor, windowStart } from "../layout";
+import { taskDetails, type PaneContent } from "../content";
+import { author, clock, messageBody, plainSummary } from "../content-format";
 import { blank, fit, line, paneHeader, span, wrap, type Line, type Span } from "../frame";
-import { draftKey, writable, type Form } from "../management";
+import { assignableAgents, draftKey, ownerActions, writable } from "../management";
 import {
   activeSidebarKey,
   agentRecipient,
   agentProfile,
   agentRows,
   directLabel,
-  directRecipient,
   holderSeen,
   needsYou,
-  orderedAgents,
   pingLabel,
   pings,
   selectedIndex,
   sidebarRows,
   staleByTime,
+  taskRows,
   type JumpResult,
   type AgentRow,
   type Snapshot,
@@ -43,126 +36,20 @@ import {
 import { PING_DISPLAY } from "../stacked";
 import type { StyleRole } from "../theme";
 
-export { wrap } from "../frame";
-
-export type { Line, Span } from "../frame";
-
-export interface Frame {
-  lines: Line[];
-  scroll: number;
-  channelScroll?: number;
-  selection: { key: string; index: number; line: number } | null;
-  input?: {
-    top: number;
-    left: number;
-    width: number;
-    height: number;
-    placeholder: string;
-    label: string;
-    kind: "composer" | "jump";
-    key: string;
-    value: string;
-  };
-}
-
 export interface ThemePicker {
   names: readonly string[];
   active: string;
   index: number;
 }
 
-type Input = NonNullable<Frame["input"]>;
-
-interface Dock {
-  lines: Line[];
-  input?: Input;
-}
-
-interface Pane extends Dock {
-  scroll: number;
-}
-
-const SIDEBAR_WIDTH = 30;
-const THREAD_WIDTH = 56;
-
 function sized(entry: Line, width: number, background?: StyleRole): Span[] {
-  const bar = entry.bar;
-  const marker = bar === undefined ? [] : [span("▌", bar)];
+  const { spans } = fit(entry, width);
+  const used = spans.reduce((sum, part) => sum + cells(part.text), 0);
+  const parts = [...spans, span(" ".repeat(width - used))];
 
-  const source = fit({ ...entry, spans: [...marker, ...entry.spans] }, width);
-  const used = source.spans.reduce((sum, part) => sum + cells(part.text), 0);
-  const parts = [...source.spans, span(" ".repeat(width - used))];
-  const tone = entry.selected ? "cursor" : background;
-
-  return parts.map((part) =>
-    part.background !== undefined || tone === undefined ? part : { ...part, background: tone },
-  );
-}
-
-function composeColumns(
-  columns: { lines: Line[]; width: number; background?: StyleRole }[],
-  height: number,
-): Line[] {
-  return Array.from({ length: height }, (_, row) =>
-    line(
-      ...columns.flatMap((pane, index) => [
-        ...(index === 0 ? [] : [span("│", "rule")]),
-        ...sized(pane.lines[row] ?? blank(), pane.width, pane.background),
-      ]),
-    ),
-  );
-}
-
-function sliceSpans(parts: Span[], start: number, width: number): Span[] {
-  const result: Span[] = [];
-  let offset = 0;
-
-  for (const part of parts) {
-    const end = offset + cells(part.text);
-    const left = Math.max(0, start - offset);
-    const right = Math.min(end, start + width) - offset;
-
-    if (right > left) {
-      const [prefix] = take(part.text, left);
-      const missing = left - cells(prefix);
-
-      const [, rest] =
-        missing === 0 ? [prefix, part.text.slice(prefix.length)] : take(part.text, left + 1);
-
-      const pad = Math.min(missing, right - left);
-      const [text] = take(rest, right - left - pad);
-      result.push({
-        ...part,
-        text: " ".repeat(pad) + text.padEnd(text.length + right - left - pad - cells(text)),
-      });
-    }
-
-    offset = end;
-  }
-
-  return result;
-}
-
-function overlay(
-  base: Line[],
-  box: Line[],
-  top: number,
-  left: number,
-  width: number,
-  full: number,
-): void {
-  for (const [index, row] of box.entries()) {
-    const at = top + index;
-    const current = base[at];
-
-    if (current === undefined) break;
-
-    base[at] = line(
-      ...sliceSpans(current.spans, 0, left),
-      ...sized(row, width, "surface"),
-      ...sliceSpans(current.spans, left + width, full - left - width),
-    );
-  }
+  return background === undefined
+    ? parts
+    : parts.map((part) => ({ ...part, background: part.background ?? background }));
 }
 
 function splitLine(left: Span[], right: Span[], width: number): Line {
@@ -186,67 +73,6 @@ const CONNECTION: Record<
   reconnecting: { dot: "○", label: "reconnecting", role: "warn" },
   "signed-out": { dot: "×", label: "signed out", role: "error" },
 };
-
-function placeName(state: WatchState): string {
-  switch (state.screen) {
-    case "sidebar":
-      return "Sidebar";
-    case "pings":
-      return "Pings";
-    case "tasks":
-      return "Tasks";
-    case "agents":
-      return "Agents";
-    case "agent":
-      return state.agent?.name ?? "Agents";
-    case "channels":
-      return "Channels";
-    case "thread":
-      return `#${state.threadId ?? state.opening ?? "?"}`;
-    default:
-      return channelLabel(state.channel?.name ?? "general");
-  }
-}
-
-function topBar(state: WatchState, now: number, width: number): Line {
-  const snapshot = state.snapshot;
-  const count = snapshot === null ? 0 : pings(snapshot, state.cleared, now).length;
-  const connection = CONNECTION[state.connection];
-  const sidebar = state.screen === "sidebar";
-  const place = sidebar ? "← Sidebar" : placeName(state);
-  const archived = snapshot?.status.board.archived ? " archived " : "";
-  const board = snapshot?.status.board.name ?? "beachbar";
-
-  const badge =
-    snapshot !== null && (count > 0 || snapshot.more)
-      ? ` ${pingLabel(snapshot, count)} ${count === 1 && !snapshot.more ? "ping" : "pings"} `
-      : "";
-
-  const tail =
-    badge === ""
-      ? [span(connection.dot, connection.role)]
-      : [span(badge, "badge"), span(" "), span(connection.dot, connection.role)];
-
-  const tailWidth = tail.reduce((sum, part) => sum + cells(part.text), 0);
-  const indicator = sidebar || state.screen === "thread" ? "" : "▾";
-  const inner = width - tailWidth - 4;
-
-  if (inner <= 0) return line(...tail);
-
-  const title = clip(board, Math.max(0, inner - cells(place + archived + indicator)));
-  const placeWidth = Math.max(0, inner - cells(title + archived + indicator));
-
-  return line(
-    span(" "),
-    span(title, "heading"),
-    span("  "),
-    span(clip(place, placeWidth), "heading"),
-    span(indicator, "muted"),
-    ...(archived === "" ? [] : [span(archived, "chip")]),
-    span(" "),
-    ...tail,
-  );
-}
 
 function hintSpans(hints: readonly string[]): Span[] {
   return hints.flatMap((hint, index) => {
@@ -285,19 +111,19 @@ const CONTEXT_HINTS = {
   channel: ["↑↓ move", "⏎ open", "r reply", "n new", "^K jump"],
   thread: ["↑↓ move", "r reply", "m task", "esc back", "^K jump"],
   pings: ["↑↓ move", "⏎ open", "r reply", "x dismiss", "^K jump"],
-  tasks: ["↑↓ move", "⏎ open", "t take", "m task", "f filter"],
+  tasks: ["↑↓ move", "⏎ open", "f filter", "m task"],
   sidebar: ["↑↓ move", "⏎ open", "^K jump"],
   agent: ["↑↓ move", "⏎ open", "n message", "^K jump"],
 } as const;
 
-function statusHints(state: WatchState, width: number, readOnly: boolean): string[] {
-  const wide = width >= 100;
+function statusHints(state: WatchState, now: number, width: number, readOnly: boolean): string[] {
+  const wide = layoutFor(width) !== "narrow";
 
   const context =
     (wide && state.focus === "sidebar") || state.screen === "agents" || state.screen === "channels"
       ? "sidebar"
       : state.screen === "thread" &&
-          width >= 150 &&
+          layoutFor(width) === "split" &&
           state.focus === "feed" &&
           state.threadFrom !== null
         ? state.threadFrom
@@ -309,13 +135,34 @@ function statusHints(state: WatchState, width: number, readOnly: boolean): strin
       : CONTEXT_HINTS[context]),
   ];
 
-  if (wide) {
-    hints.splice(2, 0, "tab focus");
-  } else {
-    if (hints[0] === "↑↓ move") hints[0] = "↑↓";
+  const { snapshot } = state;
+  const channel = state.channel?.name;
 
-    if (state.screen !== "thread" && state.screen !== "sidebar") hints[hints.length - 1] = "h menu";
+  if (context === "channel" && channel !== undefined && isDirectChannel(channel)) {
+    hints.splice(hints.indexOf("n new"), 1);
   }
+
+  if (context === "tasks" && snapshot !== null && !readOnly) {
+    const rows = taskRows(snapshot, now, state.taskFilter);
+
+    const task =
+      rows[
+        selectedIndex(
+          state,
+          rows.map(({ id }) => ({ key: `task:${id}` })),
+        )
+      ];
+
+    if (task !== undefined) {
+      const stale = staleByTime(task, snapshot, now);
+      const actions = ownerActions({ ...task, stale }, snapshot.status);
+
+      if (actions.includes("take")) hints.splice(3, 0, stale ? "t take over" : "t take");
+      else if (task.state === "done" && actions.includes("reopen")) hints.splice(3, 0, "o reopen");
+    }
+  }
+
+  if (wide) hints.splice(2, 0, "tab focus");
 
   const canMessage = context !== "agent" || agentRecipient(state) !== null;
 
@@ -350,20 +197,25 @@ export function statusBar(
   const readOnly = status !== undefined && !writable(status);
   const expiry = status?.me.tokenExpiresAt ?? null;
 
-  const identity =
-    status === undefined
-      ? ""
-      : wide
-        ? ` ${status.me.name} on ${status.board.name}`
-        : ` ${status.me.name}`;
+  const identity = status === undefined ? "" : ` ${status.me.name}`;
+  const board = status === undefined ? "" : ` on ${status.board.name}`;
+
+  const mode = readOnly
+    ? ` read-only (${status.board.archived ? "archived" : status.me.role})`
+    : "";
+
+  const connectionText = `${connection.dot} ${connection.label}`;
+  const required = state.confirmation?.label ?? (readOnly ? "? help" : "");
+
+  const identityFits =
+    required === "" || cells(` ${connectionText}${identity}${board}${mode} ${required}`) <= width;
 
   const left = [
     span(" "),
-    span(wide ? `${connection.dot} ${connection.label}` : connection.dot, connection.role),
+    span(connectionText, connection.role),
     span(identity, "muted"),
-    ...(readOnly
-      ? [span(` read-only (${status.board.archived ? "archived" : status.me.role})`, "warn")]
-      : []),
+    ...(identityFits ? [span(board, "muted")] : []),
+    ...(readOnly ? [span(mode, "warn")] : []),
     ...(expiry !== null && expiry - now < 86_400_000
       ? [span(expiry <= now ? " · token expired" : ` · token ends in ${age(now, expiry)}`, "warn")]
       : []),
@@ -399,7 +251,7 @@ export function statusBar(
 
   const hints =
     form === undefined
-      ? statusHints(state, width, readOnly)
+      ? statusHints(state, now, width, readOnly)
       : [
           "⏎ send",
           "⇧⏎ newline",
@@ -408,10 +260,20 @@ export function statusBar(
         ];
 
   const help = form === undefined ? ["? help"] : [];
+
+  if (!wide && form === undefined && cells("h menu  ? help") <= available) help.unshift("h menu");
+
   const visible: string[] = [];
 
-  for (const hint of hints) {
-    if (cells([...visible, hint, ...help].join("  ")) > available) break;
+  const prioritized =
+    !wide && form === undefined && hints.includes("f filter")
+      ? ["f filter", ...hints.filter((hint) => hint !== "f filter")]
+      : hints;
+
+  for (const hint of prioritized) {
+    if (cells([...visible, hint, ...help].join("  ")) > available) continue;
+
+    if (visible.length + help.length >= 6) break;
 
     visible.push(hint);
   }
@@ -424,7 +286,7 @@ export function statusBar(
     visible.push("esc cancel");
   }
 
-  const right = [...visible, ...help];
+  const right = [...hints.filter((hint) => visible.includes(hint)), ...help];
 
   return cells(right.join("  ")) > available
     ? line(...left)
@@ -450,7 +312,7 @@ function sidebarAgentMeta(agent: Agent, snapshot: Snapshot, now: number, width: 
 
   meta.push(span(`#${holding}`, "accent"));
 
-  if (width < 22) return meta;
+  if (width < 22 || agent.name === snapshot.status.me.name) return meta;
 
   const task = snapshot.tasks.find((entry) => entry.id === holding);
   const window = snapshot.status.board.settings.staleMinutes * 60_000;
@@ -542,7 +404,7 @@ export function sidebarContent(
     let entry = line(span(`${lead}${row.label}`));
 
     if (row.kind === "jump" && width >= 5) {
-      const field = splitLine([span(" Jump to…", "muted")], [span("^K ", "muted")], width - 2);
+      const field = splitLine([span("Jump to…", "muted")], [span("^K ", "muted")], width - 2);
       entry = line(...(bar === undefined ? [span(" ")] : []), ...sized(field, width - 2, "chip"));
     }
 
@@ -586,8 +448,8 @@ export function sidebarContent(
       entry = splitLine(
         [
           span(lead),
+          ...(slash < 0 ? [] : [span("└ ", "muted")]),
           span(dot, role),
-          ...(slash < 0 ? [] : [span(" └", "muted")]),
           span(slash < 0 ? ` ${agent.name}` : ` ${agent.name.slice(slash + 1)}`),
           ...(self ? [span(" (you)", "muted")] : []),
         ],
@@ -601,179 +463,6 @@ export function sidebarContent(
   }
 
   return { header: heading, lines: body, anchors };
-}
-
-function sidebar(
-  state: WatchState,
-  now: number,
-  width: number,
-  height: number,
-  filter?: "agents" | "channels",
-  topHasTitle = false,
-): Pane {
-  const content = sidebarContent(state, now, width, filter, topHasTitle);
-  const index = filter === undefined ? state.sidebarIndex : state.selectedIndex;
-  const key = [...content.anchors.keys()][index];
-  const selectedLine = key === undefined ? 0 : (content.anchors.get(key) ?? 0);
-  const room = Math.max(0, height - content.header.length);
-  const scroll = windowStart(0, selectedLine, room, content.lines.length);
-
-  return {
-    lines: [...content.header, ...content.lines.slice(scroll, scroll + room)].slice(0, height),
-    scroll,
-  };
-}
-
-function boxRow(entry: Line, width: number, tone: StyleRole, fill: StyleRole = "surface"): Line {
-  return line(span("│ ", tone), ...sized(entry, width - 4, fill), span(" │", tone));
-}
-
-function boxEdge(width: number, title: string, bottom: boolean, tone: StyleRole): Line {
-  const label = title === "" ? "" : ` ${clip(title, Math.max(0, width - 6))} `;
-
-  return line(
-    span(bottom ? "╰" : "╭", tone),
-    span(label, "heading"),
-    span("─".repeat(Math.max(0, width - 2 - cells(label))), tone),
-    span(bottom ? "╯" : "╮", tone),
-  );
-}
-
-function composer(
-  state: WatchState,
-  width: number,
-  height: number,
-  kind: "channel" | "thread",
-  form: Form | undefined,
-  barrier: boolean,
-): Dock {
-  const status = state.snapshot?.status;
-
-  if (!writable(status) || width < 9 || height < 6 || barrier) return { lines: [] };
-
-  const channel = state.channel?.name ?? "general";
-  const recipient = status === undefined ? null : directRecipient(channel, status.me.name);
-
-  const title =
-    form?.title ??
-    (kind === "thread"
-      ? `Reply as ${status?.me.name}`
-      : `Message ${recipient ?? channelLabel(channel)}`);
-
-  const active = form !== undefined;
-  const tone = active ? "ping" : "rule";
-  const inputHeight = active && height >= 12 ? 3 : 1;
-
-  const hint =
-    kind === "channel" && !isDirectChannel(channel)
-      ? width < 55
-        ? "⇥ task"
-        : "⇥ post as task"
-      : "";
-
-  const filler = Array.from({ length: inputHeight }, () => blank());
-
-  if (!active) {
-    filler[0] = splitLine(
-      [span(title, "muted")],
-      hint === "" ? [] : [span(hint, "muted")],
-      width - 4,
-    );
-  }
-
-  const lines = [
-    boxEdge(width, active ? title : "", false, tone),
-    ...filler.map((entry) => line(span("│ ", tone), ...sized(entry, width - 4), span(" │", tone))),
-    boxEdge(width, "", true, tone),
-  ];
-
-  if (form === undefined) return { lines };
-
-  const key = draftKey(form);
-
-  const placeholder =
-    form.action === "new" && "channel" in form
-      ? `New task in ${channelLabel(form.channel)}: what, and how we know it is done`
-      : form.action === "reply"
-        ? "Write a reply…"
-        : form.action === "post" || form.action === "dm"
-          ? "Write a message…"
-          : "Write a note…";
-
-  return {
-    lines,
-    input: {
-      top: height - lines.length + 1,
-      left: 2,
-      width: width - 4,
-      height: inputHeight,
-      kind: "composer",
-      key,
-      label: title,
-      placeholder,
-      value: state.drafts.get(key) ?? "",
-    },
-  };
-}
-
-function contentPane(
-  content: PaneContent,
-  state: WatchState,
-  height: number,
-  selection: string | null,
-  dock?: Dock,
-  previousScroll = state.scroll,
-): Pane {
-  const footer = content.footer ?? [];
-  const composerLines = dock?.lines ?? [];
-
-  const gap =
-    composerLines.length > 0 &&
-    height > content.header.length + footer.length + composerLines.length
-      ? [blank()]
-      : [];
-
-  const room = Math.max(
-    0,
-    height - content.header.length - footer.length - composerLines.length - gap.length,
-  );
-
-  const end = Math.max(0, content.lines.length - room);
-  const anchor = selection === null ? undefined : content.anchors.get(selection);
-
-  const initialScroll =
-    content.landingLine === undefined
-      ? previousScroll
-      : Math.max(0, content.landingLine - Math.floor(room / 3));
-
-  const offset = content.end ? end : Math.min(end, initialScroll);
-
-  const start =
-    anchor === undefined || content.end
-      ? offset
-      : windowStart(offset, anchor, room, content.lines.length);
-
-  const whole = content.starts?.find((item) => item >= start) ?? content.starts?.at(-1);
-
-  const scroll =
-    start > 0 && whole !== undefined && (anchor === undefined || whole <= anchor) ? whole : start;
-
-  const visible = content.lines.slice(scroll, scroll + room);
-
-  while (visible.length < room) visible.push(blank());
-
-  const pane: Pane = {
-    lines: [...content.header, ...visible, ...footer, ...gap, ...composerLines].slice(0, height),
-    scroll,
-  };
-
-  if (dock?.input !== undefined) pane.input = dock.input;
-
-  return pane;
-}
-
-function activeKey(content: PaneContent, state: WatchState): string | null {
-  return state.selected ?? Array.from(content.anchors.keys())[state.selectedIndex] ?? null;
 }
 
 export function agentContent(
@@ -862,7 +551,7 @@ function agentIdentity(profile: Agent, now: number, width: number, showName: boo
   const name = clip(`@${profile.name}`, Math.max(0, width - metaWidth - 3));
 
   return splitLine(
-    [span(" "), ...(showName ? [span(name, "heading"), span(" ")] : []), ...left],
+    showName ? [span(" "), span(name, "heading"), span(" "), ...left] : left,
     right,
     width,
   );
@@ -883,7 +572,7 @@ function agentCard(
         : taskDetails(item.task, null, snapshot, now, width, narrow);
     case "message": {
       const { message } = item;
-      const context = ` · #${item.target}  ${clock(message.createdAt)}`;
+      const context = ` · #${item.target}  ${clock(message.createdAt, now)}`;
       const channel = clip(channelLabel(message.channel), Math.max(0, width - cells(context)));
 
       return [
@@ -900,28 +589,13 @@ function agentCard(
 
       return [
         splitLine(
-          [span(`${dot} `, role), span("└ ", "muted"), span(name, "heading")],
+          [span("└ ", "muted"), span(`${dot} `, role), span(name, "heading")],
           holding === "" ? [] : [span(holding, "accent")],
           width,
         ),
       ];
     }
   }
-}
-
-function agentPane(
-  state: WatchState,
-  now: number,
-  width: number,
-  height: number,
-  narrow: boolean,
-  dock?: Dock,
-): Pane {
-  const content = agentContent(state, now, width, narrow);
-  const rows = Array.from(content.anchors.keys(), (key) => ({ key }));
-  const selection = rows[selectedIndex(state, rows)]?.key ?? null;
-
-  return contentPane(content, state, height, selection, dock);
 }
 
 type HelpEntry = readonly [key: string, label: string, tone?: StyleRole];
@@ -946,11 +620,13 @@ const HELP_ACT: readonly HelpEntry[] = [
 ];
 
 const OWNER_HELP: readonly HelpEntry[] = [
-  ["r / n / N", "Reply / new message / task"],
-  ["n / d", "Message agent / open DM"],
+  ["r", "Reply to the selected message"],
+  ["n / N", "Feed: new message / task"],
+  ["n / d", "Agent: message / open DM"],
   ["C", "Create a channel"],
   ["t / m", "Take task / open task menu"],
-  ["o / A / d", "Reopen / reassign / delete"],
+  ["o / A", "Reopen or clear hold / reassign"],
+  ["d", "Thread: delete selected message"],
   ["⇧⏎", "Composer newline"],
 ];
 
@@ -1083,19 +759,6 @@ function overlayChoice(entry: Line, selected: boolean): Line {
   };
 }
 
-function overlayBackdrop(parts: Span[], sidebarWidth: number): Span[] {
-  let column = 0;
-
-  return parts.map((part) => {
-    const base = column < sidebarWidth ? "surface" : undefined;
-    const background = part.background === "cursor" ? base : part.background;
-
-    column += cells(part.text);
-
-    return { ...part, background, dim: true };
-  });
-}
-
 const JUMP_PLACEHOLDER = "#channel  @agent  #id  or words";
 
 function jumpHints(width: number): Span[] {
@@ -1142,6 +805,8 @@ function jumpRow(
       holding === undefined ? [] : [span("holding ", "muted"), span(`#${holding}`, "accent")];
 
     const heading = [span(`${dot} `, tone), ...name];
+
+    if (target.name === snapshot?.status.me.name) heading.push(span(" (you)", "muted"));
 
     if (role !== "") heading.push(span("  "), span(` ${role} `, "chip"));
 
@@ -1192,7 +857,7 @@ function jumpRow(
     span("◆ ", tone),
     ...highlighted(id, query, "accent"),
     span(" ".repeat(columns.id - cells(id) + 1)),
-    ...highlighted(clip(flat(task.brief), Math.max(0, briefWidth)), query),
+    ...highlighted(clip(plainSummary(task.brief), Math.max(0, briefWidth)), query),
   ];
 
   const person = clip(jumpPerson(task), columns.person);
@@ -1223,7 +888,13 @@ export interface OverlayPresentation {
   rowsHeight: number;
   scroll: number;
   footer: Line;
-  input?: Pick<Input, "kind" | "key" | "label" | "placeholder" | "value">;
+  input?: {
+    kind: "composer" | "jump";
+    key: string;
+    label: string;
+    placeholder: string;
+    value: string;
+  };
 }
 
 /** Logical overlay content. OpenTUI supplies the box, viewport and editor geometry. */
@@ -1259,9 +930,9 @@ export function presentOverlay(
 
   if (width < 6 || height < 5) return null;
 
-  const wide = width >= 100;
+  const wide = layoutFor(width) !== "narrow";
   const panelWidth = jump !== null || help !== null ? (wide ? 88 : width) : 60;
-  const size = Math.min(width, picker === undefined ? panelWidth : 40);
+  const size = width < 60 ? width : Math.min(width, picker === undefined ? panelWidth : 40);
   const top = Math.max(1, Math.floor(height * 0.15));
   const room = Math.max(0, height - top - 3);
   const inner = size - 4;
@@ -1269,11 +940,11 @@ export function presentOverlay(
   const rows: OverlayRow[] = [];
   let title = "Watch help";
   let cursor = 0;
-  let hints = "";
+  let hints: string[] = [];
 
   if (picker !== undefined) {
     title = "Watch theme";
-    hints = "↑↓ move · ⏎ apply · esc";
+    hints = ["↑↓ move", "⏎ apply", "esc close"];
     cursor = picker.index;
     rows.push(
       ...picker.names.map((name, index) => ({
@@ -1287,7 +958,7 @@ export function presentOverlay(
   } else if (jump !== null) {
     title = "Jump to";
 
-    const columns = jumpColumns(jump.results, inner, width < 100);
+    const columns = jumpColumns(jump.results, inner, !wide);
     let group = "";
 
     for (const [index, item] of jump.results.entries()) {
@@ -1306,29 +977,48 @@ export function presentOverlay(
       });
     }
 
+    if (jump.query.trim() === "" && group === "Agents") {
+      const shown = jump.results.filter((item) => item.group === "Agents").length;
+      const others = (state.snapshot?.agents.length ?? 0) - shown;
+
+      if (others > 0)
+        rows.push({ key: "more:agents", line: line(span(`+${others} more`, "muted")) });
+    }
+
     if (rows.length === 0) rows.push({ key: "empty", line: line(span("No matches", "muted")) });
   } else if (create !== null) {
     title = create.title;
-    hints = "⏎ create · esc cancel";
+    hints = ["⏎ create", "esc cancel"];
   } else if (assign !== null) {
     title = `Reassign #${assign.id}`;
-    hints = "↑↓ move · ⏎ select · esc";
+    hints = ["↑↓ move", "⏎ select", "esc close"];
+    const viewer = state.snapshot?.status.me.name ?? "";
+    const agents = assignableAgents(state.snapshot?.agents ?? [], viewer);
 
-    const names = [
-      "anyone",
-      ...orderedAgents(state.snapshot?.agents ?? []).map(({ name }) => name),
-    ];
+    const task =
+      state.snapshot?.tasks.find(({ id }) => id === assign.id) ??
+      (state.thread?.task?.id === assign.id ? state.thread.task : null);
 
-    rows.push(
-      ...names.map((name, index) => ({
-        key: index === 0 ? "anyone" : `agent:${name}`,
-        line: overlayChoice(line(span(name)), index === assign.index),
-      })),
-    );
+    rows.push({ key: "anyone", line: overlayChoice(line(span("anyone")), assign.index === 0) });
+
+    for (const [index, { name }] of agents.entries()) {
+      rows.push({
+        key: `agent:${name}`,
+        line: overlayChoice(
+          line(
+            ...author(name, viewer),
+            ...(name === viewer ? [span(" (you)", "muted")] : []),
+            ...(name === task?.holder ? [span(" (holds it)", "muted")] : []),
+          ),
+          index + 1 === assign.index,
+        ),
+      });
+    }
+
     cursor = assign.index;
   } else if (menu !== null) {
-    title = menu.title;
-    hints = "↑↓ move · ⏎ select · esc";
+    title = plainSummary(menu.title);
+    hints = ["↑↓ move", "⏎ select", "esc close"];
     rows.push(
       ...menu.choices.map((choice, index) => ({
         key: `action:${choice.action}`,
@@ -1359,7 +1049,7 @@ export function presentOverlay(
         ? jumpHints(inner)
         : help !== null
           ? hintSpans(["↑↓ scroll", "esc close"])
-          : [span(hints, "muted")]),
+          : hintSpans(hints)),
     ),
   };
 
@@ -1386,225 +1076,3 @@ export function presentOverlay(
 
   return result;
 }
-
-function popover(
-  frame: Frame,
-  state: WatchState,
-  now: number,
-  width: number,
-  height: number,
-  picker?: ThemePicker,
-): Frame {
-  const card = presentOverlay(state, now, width, height, picker);
-
-  if (card === null) return frame;
-
-  const result = { ...frame };
-  delete result.input;
-
-  const sidebarWidth = width >= 100 ? SIDEBAR_WIDTH : 0;
-  result.lines = frame.lines.map((entry, index) =>
-    index === frame.lines.length - 1
-      ? entry
-      : { ...entry, spans: overlayBackdrop(entry.spans, sidebarWidth) },
-  );
-
-  const size = card.width;
-  const left = Math.floor((width - size) / 2);
-  const input = card.input;
-
-  const body = card.rows
-    .slice(card.scroll, card.scroll + card.rowsHeight)
-    .map(({ line: left, right }) =>
-      boxRow(
-        right === undefined
-          ? left
-          : line(
-              ...sized(left, right.leftWidth),
-              span(" ".repeat(HELP_COLUMN_GAP)),
-              ...right.line.spans,
-            ),
-        size,
-        "rule",
-      ),
-    );
-
-  if (input !== undefined) {
-    const jump = input.kind === "jump";
-    const underlay = jump && input.value === "" ? line(span(input.placeholder, "chip")) : blank();
-
-    body.unshift(boxRow(underlay, size, "rule", jump ? "chip" : "text"));
-    result.input = { ...input, top: card.top + 1, left: left + 2, width: size - 4, height: 1 };
-  }
-
-  body.push(boxRow(card.footer, size, "rule"));
-  overlay(
-    result.lines,
-    [boxEdge(size, card.title, false, "rule"), ...body, boxEdge(size, "", true, "rule")],
-    card.top,
-    left,
-    size,
-    width,
-  );
-
-  if (state.helpScroll !== null && picker === undefined) result.scroll = card.scroll;
-
-  return result;
-}
-
-export function render(
-  state: WatchState,
-  now: number,
-  wide: number,
-  tall: number,
-  picker?: ThemePicker,
-): Frame {
-  const width = Math.max(1, wide);
-  const height = Math.max(1, tall);
-
-  if (state.compact) return renderCompact(state, now, width, height);
-
-  const isWide = width >= 100;
-  const top = isWide || height <= 1 ? 0 : 1;
-  const room = Math.max(0, height - top - 1);
-  const sidebarWidth = isWide ? SIDEBAR_WIDTH + 1 : 0;
-  const hasThread = state.threadId !== null || state.opening !== null || state.thread !== null;
-  const split = isWide && width >= 150 && hasThread;
-  const feedWidth = width - sidebarWidth - (split ? THREAD_WIDTH + 1 : 0);
-  const form = state.action?.kind === "input" ? state.action.form : undefined;
-  const feedForm = form !== undefined && "channel" in form ? form : undefined;
-  const replyForm = form !== undefined && "id" in form ? form : undefined;
-
-  const blocked = state.connection === "signed-out";
-
-  const channel = state.channel?.name ?? "general";
-  const viewer = state.snapshot?.status.me.name;
-
-  const thirdPartyDm =
-    isDirectChannel(channel) && (viewer === undefined || directRecipient(channel, viewer) === null);
-
-  let feed: Pane;
-  let thread: Pane | undefined;
-  let channelScroll: number | undefined;
-
-  const showingThread = state.screen === "thread" && !split;
-
-  if (showingThread || split) {
-    const threadWidth = Math.max(1, (split ? THREAD_WIDTH : feedWidth) - 1);
-    const content = threadContent(state, now, threadWidth, !isWide, split);
-
-    const selected =
-      state.threadIndex === 0 ? state.thread?.root : state.thread?.replies[state.threadIndex - 1];
-
-    const key = selected === undefined ? null : `message:${selected.id}`;
-    thread = contentPane(
-      content,
-      state,
-      room,
-      key,
-      composer(state, threadWidth, room, "thread", replyForm, blocked),
-    );
-  }
-
-  const display = state.screen === "thread" ? (state.threadFrom ?? "channel") : state.screen;
-
-  if (showingThread && thread !== undefined) {
-    feed = thread;
-  } else if (display === "sidebar" || display === "agents" || display === "channels") {
-    feed = sidebar(
-      state,
-      now,
-      feedWidth,
-      room,
-      display === "sidebar" ? undefined : display,
-      !isWide,
-    );
-  } else if (display === "agent") {
-    const agentForm = form?.action === "dm" ? form : !split ? replyForm : undefined;
-
-    feed = agentPane(
-      state,
-      now,
-      feedWidth,
-      room,
-      !isWide,
-      agentForm === undefined
-        ? undefined
-        : composer(state, feedWidth, room, "thread", agentForm, blocked),
-    );
-  } else if (display === "pings" || display === "tasks") {
-    const content =
-      display === "pings"
-        ? pingContent(state, now, feedWidth, !isWide)
-        : taskContent(state, now, feedWidth, !isWide);
-
-    feed = contentPane(
-      content,
-      state,
-      room,
-      activeKey(content, state),
-      replyForm === undefined
-        ? undefined
-        : composer(state, feedWidth, room, "thread", replyForm, blocked),
-    );
-  } else {
-    const content = feedContent(state, now, feedWidth, !isWide);
-    const key = state.channel?.selected == null ? null : `thread:${state.channel.selected}`;
-
-    const compose =
-      replyForm !== undefined && !split
-        ? composer(state, feedWidth, room, "thread", replyForm, blocked)
-        : composer(
-            state,
-            feedWidth,
-            room,
-            "channel",
-            feedForm,
-            blocked || thirdPartyDm || (split && state.focus !== "feed" && feedForm === undefined),
-          );
-
-    feed = contentPane(content, state, room, key, compose, state.channel?.scroll ?? 0);
-    channelScroll = feed.scroll;
-  }
-
-  const columns = [
-    ...(isWide
-      ? [
-          {
-            lines: sidebar(state, now, SIDEBAR_WIDTH, room).lines,
-            width: SIDEBAR_WIDTH,
-            background: "surface" as const,
-          },
-        ]
-      : []),
-    { lines: feed.lines, width: feedWidth },
-    ...(split && thread !== undefined ? [{ lines: thread.lines, width: THREAD_WIDTH }] : []),
-  ];
-
-  const editor = split && thread?.input !== undefined ? thread.input : feed.input;
-
-  const editorOffset =
-    split && thread?.input !== undefined ? sidebarWidth + feedWidth + 1 : sidebarWidth;
-
-  const lines = [
-    ...(top === 0 ? [] : [line(...sized(topBar(state, now, width), width, "surface"))]),
-    ...composeColumns(columns, room),
-    line(...sized(statusBar(state, now, width, height, isWide, picker), width, "surface")),
-  ];
-
-  const frame: Frame = {
-    lines,
-    scroll: split && state.focus === "thread" ? (thread?.scroll ?? feed.scroll) : feed.scroll,
-    selection: null,
-  };
-
-  if (channelScroll !== undefined) frame.channelScroll = channelScroll;
-
-  if (editor !== undefined) {
-    frame.input = { ...editor, top: editor.top + top, left: editor.left + editorOffset };
-  }
-
-  return popover(frame, state, now, width, height, picker);
-}
-
-export { frameText } from "../view";

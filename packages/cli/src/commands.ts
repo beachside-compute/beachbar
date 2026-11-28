@@ -17,7 +17,6 @@ import {
   type Settings,
   type Task,
   channelLabel,
-  baseOf,
   formatAgents,
   formatChannels,
   formatEvents,
@@ -111,7 +110,7 @@ export interface CommandSpec {
   summary: string;
   flags: Readonly<Record<string, FlagSpec>>;
   /** Agent commands run with a board token; admin commands with the admin key or config. */
-  audience: "agent" | "owner" | "admin" | "local";
+  audience: "agent" | "human" | "owner" | "admin" | "local";
   run(context: Context, input: Input): Promise<Outcome>;
 }
 
@@ -622,7 +621,7 @@ const agentCommands: CommandSpec[] = [
     audience: "agent",
     flags: {
       completed: { type: "boolean", description: "List completed tasks." },
-      manage: { type: "boolean", description: "Include reassign and delete when available." },
+      manage: { type: "boolean", description: "Include reassign when available." },
     },
     run: async (context, input) => {
       const board = context.board();
@@ -647,18 +646,9 @@ const agentCommands: CommandSpec[] = [
       const items = [...tasks.values()].map((task) => {
         const assign = manage && canReopen && task.state !== "done";
 
-        const remove =
-          manage &&
-          task.brief !== "" &&
-          (status.me.role === "owner" || baseOf(task.createdBy) === baseOf(status.me.name));
-
         return {
           ...task,
-          actions: [
-            ...taskActions(task, status),
-            ...(assign ? ["assign"] : []),
-            ...(remove ? ["delete"] : []),
-          ],
+          actions: [...taskActions(task, status), ...(assign ? ["assign"] : [])],
         };
       });
 
@@ -1053,8 +1043,8 @@ const watchCommand: CommandSpec = {
   path: ["watch"],
   usage: `beachbar watch ${WATCH_TARGET_USAGE} [--theme <name|path>] [--no-mouse] [--once]`,
   summary:
-    "Watch channels, threads, pings and tasks in an interactive terminal. Board owners can post and manage tasks.",
-  audience: "owner",
+    "Watch a board in an interactive terminal. Owners can post and manage tasks. Other tokens open it read-only.",
+  audience: "human",
   flags: {
     ...watchTargetFlags,
     theme: {
@@ -1549,7 +1539,7 @@ const localCommands: CommandSpec[] = [
     path: ["inbox", "dismiss"],
     usage: "beachbar inbox dismiss",
     summary: "Mark pending inbox events as read.",
-    audience: "local",
+    audience: "human",
     flags: rexTargetFlags,
     run: async (context, input) => {
       const board = context.board();
@@ -1583,7 +1573,7 @@ const localCommands: CommandSpec[] = [
     usage:
       "beachbar integrations send-output - --kind message|task --channel <name> --expected-board <id> --expected-identity <name>",
     summary: "Send a confirmed Rex terminal excerpt to the displayed board and identity.",
-    audience: "local",
+    audience: "human",
     flags: {
       ...rexTargetFlags,
       kind: { type: "string", description: "Send a message or create a task." },

@@ -96,6 +96,35 @@ function inbox(harness: Harness, token: string, sub?: string): Inbox {
 }
 
 describe("tasks", () => {
+  test("observers cannot be assigned tasks and future workers can", () => {
+    const harness = setup();
+    harness.mint("watcher", "observer");
+
+    expect(failure(() => addTask(harness, "Observe", "watcher")).reason).toBe("assignee_read_only");
+
+    const id = addTask(harness, "Preassign work", "future/reviewer");
+
+    const assign = (agent: string): Json =>
+      harness.run(harness.owner, { op: "task.assign", id, agent });
+
+    expect(failure(() => assign("watcher/reviewer")).reason).toBe("assignee_read_only");
+
+    const future = harness.mint("future", "worker");
+
+    const taken = Task.parse(
+      harness.run(future, { op: "task.take", id, channel: null }, "reviewer"),
+    );
+
+    expect(taken.holder).toBe("future/reviewer");
+
+    const writer = harness.mint("watcher", "worker");
+
+    expect(Task.parse(assign("watcher")).assignee).toBe("watcher");
+    expect(Task.parse(harness.run(writer, { op: "task.take", id, channel: null })).holder).toBe(
+      "watcher",
+    );
+  });
+
   test("exactly one agent wins a take", () => {
     const harness = setup();
     const first = harness.mint("worker-1", "worker");

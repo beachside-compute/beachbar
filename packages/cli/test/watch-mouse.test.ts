@@ -154,7 +154,14 @@ test("clicking a Take hint prompts before writing and still requires keyboard y"
   terminal.mockInput.pressKey("1");
 
   const frame = await terminal.waitForFrame((text) => text.includes("state=open"));
-  const { x, y } = locate(frame.split("\n").slice(0, 15).join("\n"), "t take");
+
+  const { x, y } = locate(
+    frame
+      .split("\n")
+      .map((line) => (line.includes("◆ #5 ") ? line : ""))
+      .join("\n"),
+    "t take",
+  );
 
   await terminal.mockMouse.click(x, y);
   await terminal.waitFor(() => controller.state.confirmation !== null);
@@ -180,7 +187,7 @@ test("thread owner hints require confirmation and the narrow place opens the sid
   await controller.opened();
 
   for (const [label, action] of [
-    ["o reopen", "reopen"],
+    ["o clear hold", "reopen"],
     ["d delete", "delete"],
   ] as const) {
     const frame = await terminal.waitForFrame((text) => text.includes(label));

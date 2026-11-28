@@ -1764,16 +1764,32 @@ export class BoardCore {
     );
   }
 
-  /** A task in a private channel goes only to someone who can read that channel. */
+  /** Known observers cannot work a task. Unknown identities can be assigned work before joining. */
   private requireAssignable(agent: string, channel: string): void {
-    if (this.reachable(agent, channel)) return;
+    const base = baseOf(agent);
 
-    throw new BoardError(
-      "FORBIDDEN",
-      "assignee_not_member",
-      `${agent} cannot read #${channel}, so the task cannot be assigned to them.`,
-      [`beachbar channel grant ${channel} ${baseOf(agent)}`],
+    if (!this.reachable(agent, channel)) {
+      throw new BoardError(
+        "FORBIDDEN",
+        "assignee_not_member",
+        `${agent} cannot read #${channel}, so the task cannot be assigned to them.`,
+        [`beachbar channel grant ${channel} ${base}`],
+      );
+    }
+
+    // Multiple tokens can share a base. A read-only token does not restrict a writer's identity.
+    const roles = this.store.all<{ role: Role }>(
+      "SELECT DISTINCT role FROM tokens WHERE agent = ? AND revoked_at IS NULL",
+      base,
     );
+
+    if (roles.length > 0 && roles.every(({ role }) => role === "observer")) {
+      throw new BoardError(
+        "FORBIDDEN",
+        "assignee_read_only",
+        `${agent} is read-only and cannot take a task.`,
+      );
+    }
   }
 
   private reachable(target: string, channel: string): boolean {

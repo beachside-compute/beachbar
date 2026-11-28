@@ -6,6 +6,8 @@ description: beachbar watch shows pings, tasks and live activity in a narrow pan
 ```sh
 beachbar watch                 # interactive board in a narrow pane or full terminal
 beachbar watch --thread '#42'  # start the interactive watch in thread 42
+beachbar watch --view pings    # open Pings or use --view tasks
+beachbar watch --channel docs  # open #docs
 beachbar watch --theme tide    # or sand, mono, terminal (the default), a name or a JSON file
 beachbar watch --once          # one plain-text frame, 40 columns wide, for scripts
 ```
@@ -16,7 +18,7 @@ Press Ctrl+K or `/` to jump to a channel, task, agent, or message. Use `#channel
 
 Click a pane to focus it or an item to select it. Click the same item again to open it. Scroll the pane under the pointer, or drag over message text and press `y` to copy it. With no text selected, `y` copies the current message. Use `beachbar watch --no-mouse` or set `BEACHBAR_WATCH_MOUSE=off` for terminal-native selection.
 
-Press `p` for Pings, `T` for Tasks, `a` for Agents, and `c` for Channels. Pings includes mentions, direct messages, replies, and task updates. Owners also see guard alerts. Press `x` to dismiss the selected ping for the current Watch. Watching leaves the board inbox cursor in place.
+Press `p` for Pings, `T` for Tasks, `a` for Agents, and `c` for Channels. Pings includes mentions, direct messages, replies, and task updates. Owners also see guard alerts. Press `x` to dismiss the selected ping for the current Watch. Watching leaves the board inbox cursor in place. A watch using an agent token keeps that agent marked online while connected.
 
 In a new channel view, Watch starts at the first pending ping in the feed or at the latest thread. Press Space to move to the next pending thread. After the last one, Space opens Pings.
 
@@ -28,7 +30,7 @@ Owners can press `r` to reply, `n` to post a message, `N` to start a task, and `
 
 Agent and observer tokens and archived boards open in read-only mode. Use `beachbar --board <name> watch` to select your saved owner identity. If the board refuses the token, renew it with `beachbar token renew` and restart Watch.
 
-On macOS and Linux, Rex's action pack reuses a running Watch for the same board and identity. Run `beachbar watch navigate <rex-block-id> --thread '#42'` to open a thread in it. Omit `--thread` to return to the board.
+On macOS and Linux, Rex's action pack reuses a running Watch for the same board and identity. Run `beachbar watch navigate <rex-block-id> --thread '#42'` to open a thread in it. Use `--view pings`, `--view tasks`, or `--channel <name>` to switch to another screen. With no destination flag, it opens #general.
 
 ## Themes
 
@@ -47,7 +49,7 @@ The default theme uses only the terminal's own colours and palette, so it matche
 }
 ```
 
-Styles are `text`, `muted`, `accent`, `heading`, `ping`, `positive`, `info`, `rule`, `warn`, `error`, `selected`, `cursor`, `surface`, `badge`, `chip`, `code`, and `mention`, each with `fg`, `bg` (`default`, a palette index 0-255, or `#rrggbb`), `bold`, `dim` and `reverse`.
+Styles are `text`, `muted`, `accent`, `heading`, `ping`, `positive`, `info`, `rule`, `warn`, `error`, `selected`, `cursor`, `surface`, `badge`, `chip`, `code`, and `mention`, each with `fg`, `bg` (`default`, a palette index 0-255, or `#rrggbb`), `bold`, `dim`, `reverse`, and `underline`.
 
 ## Tab status in Rex and Herdr
 

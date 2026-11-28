@@ -7,6 +7,7 @@ import { BoardError } from "@beachside-internal/beachbar-protocol";
 
 import { COMMANDS, GLOBAL_FLAGS } from "../src/commands";
 import { complete } from "../src/completion";
+import { Config, saveConfig } from "../src/config";
 import {
   addRex,
   installedPack,
@@ -15,6 +16,7 @@ import {
   rexPaths,
   rexStatus,
 } from "../src/integrations";
+import { run } from "../src/run";
 import { chooseLocations, setupSkill, skillLocations } from "../src/skill";
 
 function scratch(): string {
@@ -108,7 +110,8 @@ describe("beachbar integrations add rex", () => {
 describe("Rex terminal excerpts", () => {
   test("removes controls and provides the exact printable excerpt for preview", () => {
     const wide = "深".repeat(35);
-    const output = previewRexOutput(`\u001b[31m build passed \u001b[0m\r\n\t${wide}\n`, {});
+    const env = { BEACHBAR_CONFIG: join(scratch(), "config.json") };
+    const output = previewRexOutput(`\u001b[31m build passed \u001b[0m\r\n\t${wide}\n`, env);
 
     expect(output.body).toBe(`build passed \n  ${wide}`);
     expect(output.lines).toEqual(["build passed ", `  ${"深".repeat(31)}`, "深".repeat(4)]);
@@ -116,12 +119,105 @@ describe("Rex terminal excerpts", () => {
 
   test("rejects Beachbar credentials before displaying a preview", () => {
     const boardToken = ["bbr_", "a".repeat(43)].join("");
+    const env = { BEACHBAR_CONFIG: join(scratch(), "config.json") };
 
-    expect(() => previewRexOutput(`export BEACHBAR_TOKEN=${boardToken}`, {})).toThrow("credential");
-    expect(() => previewRexOutput("escaped sentinel", { BEACHBAR_ADMIN_KEY: "sentinel" })).toThrow(
+    expect(() => previewRexOutput(`export BEACHBAR_TOKEN=${boardToken}`, env)).toThrow(
       "credential",
     );
-    expect(() => previewRexOutput("\x1b[31m\x1b[0m", {})).toThrow("empty");
+    expect(() =>
+      previewRexOutput("escaped sentinel", { ...env, BEACHBAR_ADMIN_KEY: "sentinel" }),
+    ).toThrow("credential");
+    expect(() => previewRexOutput("\x1b[31m\x1b[0m", env)).toThrow("empty");
+  });
+
+  test("checks credentials from every saved board and server for preview and send", async () => {
+    const env = {
+      BEACHBAR_CONFIG: join(scratch(), "config.json"),
+      ADMIN_FIXTURE: "fixture-admin-from-env",
+      BOARD_FIXTURE: "fixture-board-from-env",
+    };
+
+    saveConfig(
+      env,
+      Config.parse({
+        servers: {
+          unrelated: { url: "https://example.test", adminKey: 'fixture-admin-"saved"' },
+          referenced: { url: "https://example.test", adminKey: "env:ADMIN_FIXTURE" },
+          unavailable: { url: "https://example.test", adminKey: "env:UNSET_FIXTURE" },
+        },
+        boards: {
+          unrelated: {
+            server: "unrelated",
+            id: "b_a",
+            url: "https://example.test/v1/b/b_a",
+            token: "fixture-board-saved",
+            agent: "first",
+          },
+          referenced: {
+            server: "referenced",
+            id: "b_b",
+            url: "https://example.test/v1/b/b_b",
+            token: "env:BOARD_FIXTURE",
+            agent: "second",
+          },
+        },
+      }),
+    );
+
+    const argv = [
+      ["--json", "integrations", "preview-output", "-"],
+      [
+        "--json",
+        "integrations",
+        "send-output",
+        "-",
+        "--kind",
+        "message",
+        "--channel",
+        "general",
+        "--expected-board",
+        "b_a",
+        "--expected-identity",
+        "first",
+      ],
+    ];
+
+    for (const command of argv) {
+      for (const secret of [
+        env.ADMIN_FIXTURE,
+        env.BOARD_FIXTURE,
+        'fixture-admin-"saved"',
+        'fixture-admin-\\"saved\\"',
+        "fixture-board-saved",
+      ]) {
+        let result = "";
+
+        const code = await run(command, env, {
+          out: (value) => {
+            result += value;
+          },
+          err: (value) => {
+            result += value;
+          },
+          stdin: async () => `Terminal excerpt ${secret}`,
+        });
+
+        expect(code).not.toBe(0);
+        expect(result).toContain("credential_in_output");
+        expect(result).not.toContain(secret);
+      }
+    }
+
+    expect(previewRexOutput("Build passed", env).body).toBe("Build passed");
+  });
+
+  test("fails closed without echoing unreadable saved config contents", () => {
+    const path = join(scratch(), "config.json");
+    writeFileSync(path, 'config typo near "sensitive-fixture"');
+
+    expect(() => previewRexOutput("Build passed", { BEACHBAR_CONFIG: path })).toThrow(
+      "Beachbar could not check the saved configuration for credentials.",
+    );
   });
 });
 

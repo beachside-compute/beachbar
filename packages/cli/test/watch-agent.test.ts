@@ -59,7 +59,7 @@ for (const width of [46, 120]) {
     const y = lines.findIndex((line) => {
       const main = width >= 100 ? line.slice(31) : line;
 
-      return main.includes("└ reviewer") && main.includes("#12");
+      return main.includes("└ ● reviewer") && main.includes("#12");
     });
 
     const x = lines[y]?.lastIndexOf("reviewer") ?? -1;

@@ -284,7 +284,7 @@ describe("Watch conversation panes", () => {
       expect(feedTitle?.includes("#general")).toBe(!narrow);
 
       if (!narrow) expect(feedTitle).toEndWith("0 threads · 0 tasks");
-      expect(threadTitle).toStartWith(narrow ? "Thread · #general" : "Thread  #general · #42");
+      expect(threadTitle).toStartWith(narrow ? "Thread · #general" : "Thread #general · #42");
       expect(threadTitle).toEndWith(side ? "×" : "esc");
       expect(pingsTitle?.startsWith("Pings")).toBe(!narrow);
       expect(pingsTitle).toEndWith("0 waiting");
@@ -293,7 +293,9 @@ describe("Watch conversation panes", () => {
         tasks.header[narrow ? 3 : 0]?.spans
           .filter((part) => part.shortcut !== undefined)
           .map(({ text }) => text),
-      ).toEqual(["active 0", "done 0", "all 0"]);
+      ).toEqual(
+        narrow ? ["active 0", "done 0", "all 0", "f filter"] : ["active 0", "done 0", "all 0"],
+      );
       expect(thread.lines[0]?.selected).toBe(false);
       expect(thread.lines[0]?.bar).toBeUndefined();
     }
@@ -453,7 +455,7 @@ describe("Watch conversation panes", () => {
     expect(text).toContain("@syn actual text");
     expect(text).toContain("» worker-1  direct message");
     expect(text).toContain("↩ worker-1  thread reply · #1");
-    expect(text).toContain("# #4 done  task update");
+    expect(text).toContain("◆ #4 done  task update");
     expect(text).toContain("→ docs/setup.md");
     expect(text).toContain("~ #5 is stale");
     expect(text).toContain("! guard blocked · secret 0.95 · worker-1");

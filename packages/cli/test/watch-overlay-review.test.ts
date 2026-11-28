@@ -3,13 +3,10 @@ import { describe, expect, test } from "bun:test";
 import type { Message, Status, Task } from "@beachside-internal/beachbar-protocol";
 
 import { mount } from "../src/watch/app";
-import { cells } from "../src/watch/cells";
 import { WatchController, type WatchIntent } from "../src/watch/controller";
 import { type WatchState, initialState } from "../src/watch/model";
-import { PING_DISPLAY } from "../src/watch/stacked";
 import { loadTheme } from "../src/watch/theme";
 import { WatchOverlay } from "../src/watch/ui/overlay";
-import { frameText, render } from "../src/watch/ui/presentation";
 import { themeColor } from "../src/watch/ui/styled";
 import { watchBoard } from "./fixtures/watch-board";
 
@@ -70,108 +67,6 @@ function task(id: number, state: Task["state"], holder: string | null = null): T
 }
 
 describe("Watch overlay visual review", () => {
-  test.each(["Jump to", "Watch help", "Task menu", "Reassign #42"])(
-    "applies dim treatment outside %s and leaves overlay text bright",
-    (title) => {
-      const state = watch();
-
-      switch (title) {
-        case "Jump to":
-          state.jump = { query: "", results: [], index: 0, resultsFocused: false };
-          break;
-        case "Watch help":
-          state.helpScroll = 0;
-          break;
-        case "Task menu":
-          state.action = { kind: "menu", title, choices: [], index: 0 };
-          break;
-        case "Reassign #42":
-          state.assign = { id: 42, index: 0 };
-          break;
-      }
-
-      const frame = render(state, NOW, 160, 30);
-      const spans = frame.lines.flatMap((entry) => entry.spans);
-
-      expect(spans).toContainEqual(
-        expect.objectContaining({ text: "overlay-board", dim: true, background: "surface" }),
-      );
-      expect(spans).toContainEqual(
-        expect.objectContaining({ text: ` ${title} `, role: "heading" }),
-      );
-      expect(spans.find((part) => part.text === ` ${title} `)?.dim).toBeUndefined();
-      expect(spans.some((part) => part.dim && part.background === "cursor")).toBe(false);
-    },
-  );
-
-  test.each([46, 160])(
-    "aligns task states and truncates shared brief space at %i columns",
-    (width) => {
-      const state = watch();
-      const tasks = [task(42, "taken", "a-long-agent-name"), task(43, "open"), task(44, "done")];
-
-      state.jump = {
-        query: "long",
-        index: 0,
-        resultsFocused: false,
-        results: tasks.map((entry) => ({
-          group: "Tasks",
-          key: `task:${entry.id}`,
-          label: `#${entry.id} ${entry.brief}`,
-          target: { kind: "thread", id: entry.id, task: entry },
-        })),
-      };
-
-      const frame = render(state, NOW, width, 32);
-
-      const columns = tasks.map((entry) => {
-        const row = frame.lines.find(({ spans }) =>
-          spans.some((part) => part.text === `#${entry.id}`),
-        );
-
-        if (row === undefined) throw new Error(`Task #${entry.id} is missing from Jump`);
-
-        const statusIndex = row.spans.findIndex((part) => part.text === entry.state);
-
-        const brief = row.spans
-          .slice(0, statusIndex)
-          .map(({ text }) => text)
-          .join("");
-
-        expect(statusIndex).toBeGreaterThan(0);
-        expect(brief).toContain("…");
-
-        return {
-          status: cells(brief + entry.state),
-          ellipsis: cells(brief.slice(0, brief.indexOf("…"))),
-        };
-      });
-
-      expect(columns[0]).toEqual(columns[1]);
-      expect(columns[1]).toEqual(columns[2]);
-    },
-  );
-
-  test("aligns the Help legend glyphs and fits owner action labels in a narrow pane", () => {
-    const state = watch();
-    state.helpScroll = 0;
-
-    const help = frameText(render(state, NOW, 46, 46));
-    const labels = ["Mention", "Direct message", "Thread reply", "Task update", "Guard event"];
-
-    const labelColumn =
-      4 + Math.max(...Object.values(PING_DISPLAY).map(({ glyph }) => cells(glyph)));
-
-    for (const label of labels) {
-      const row = help.split("\n").find((line) => line.includes(label)) ?? "";
-
-      expect(cells(row.split(label)[0] ?? "")).toBe(labelColumn);
-    }
-
-    expect(help).toContain("↩");
-    expect(help).toContain("Reopen / reassign / delete");
-  });
-
   test("scrolls narrow Help with native rows and keeps its footer fixed", async () => {
     const tui = await import("@opentui/core");
     const { createTestRenderer } = await import("@opentui/core/testing");

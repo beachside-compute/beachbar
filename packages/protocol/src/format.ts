@@ -108,7 +108,7 @@ export function formatThreads(threads: ThreadSummary[], now: number): string {
 }
 
 /** A guard event's detail, or null when it is missing or not JSON the board would write. */
-function guardDetail(event: BoardEvent): GuardDetail | null {
+export function guardDetail(event: BoardEvent): GuardDetail | null {
   try {
     const parsed = GuardDetail.safeParse(JSON.parse(event.detail ?? "null"));
 

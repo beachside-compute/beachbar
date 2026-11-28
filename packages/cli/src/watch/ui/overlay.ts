@@ -8,9 +8,9 @@ import type {
 } from "@opentui/core";
 
 import { cells, clip, safeText } from "../cells";
-import { windowStart } from "../compact";
+import { windowStart } from "../layout";
 import type { WatchIntent } from "../controller";
-import { span } from "../frame";
+import { fit, span } from "../frame";
 import type { WatchState } from "../model";
 import type { Theme } from "../theme";
 import {
@@ -192,8 +192,8 @@ export class WatchOverlay {
     this.scroller.visible = view.rowsHeight > 0;
     const jump = picker === undefined ? state.jump : null;
     this.jumpKeys = new Set(jump?.results.map(({ key }) => key));
-    this.updateRows(view.rows, theme);
-    this.footer.content = styled(tui, view.footer.spans, theme, false, "surface");
+    this.updateRows(view.rows, theme, bodyWidth);
+    this.footer.content = styled(tui, fit(view.footer, bodyWidth).spans, theme, false, "surface");
 
     const selected = view.rows.findIndex(({ line }) => line.selected);
     const sameJumpQuery = jump !== null && this.jumpViewport?.query === jump.query;
@@ -268,12 +268,11 @@ export class WatchOverlay {
       height: 1,
       flexShrink: 0,
       wrapMode: "none",
-      truncate: true,
       selectable: false,
     });
   }
 
-  private updateRows(rows: OverlayPresentation["rows"], theme: Theme): void {
+  private updateRows(rows: OverlayPresentation["rows"], theme: Theme, width: number): void {
     const keys = new Set(rows.map(({ key }) => key));
 
     for (const [key, row] of this.rows) {
@@ -314,7 +313,7 @@ export class WatchOverlay {
 
       if (current !== row.box) this.scroller.insertBefore(row.box, current);
 
-      this.paintRow(row, entry, theme);
+      this.paintRow(row, entry, theme, width);
     }
   }
 
@@ -336,14 +335,21 @@ export class WatchOverlay {
     this.onIntent?.({ kind, key });
   }
 
-  private paintRow(row: Row, { line: entry, right }: OverlayRow, theme: Theme): void {
+  private paintRow(
+    row: Row,
+    { line: entry, right }: OverlayRow,
+    theme: Theme,
+    width: number,
+  ): void {
     const { tui } = this;
     const background = entry.selected ? "cursor" : "surface";
     const marker = entry.bar === undefined ? [] : [span("▌", entry.bar)];
 
     row.box.backgroundColor = themeColor(tui, theme.styles[background].bg, true);
     row.text.width = right?.leftWidth ?? "100%";
-    row.text.content = styled(tui, [...marker, ...entry.spans], theme, false, background);
+    const first = fit({ ...entry, spans: [...marker, ...entry.spans] }, right?.leftWidth ?? width);
+
+    row.text.content = styled(tui, first.spans, theme, false, background);
 
     if (right !== undefined) {
       if (row.right === undefined) {
@@ -356,7 +362,9 @@ export class WatchOverlay {
       }
 
       row.right.visible = true;
-      row.right.content = styled(tui, right.line.spans, theme, false, background);
+      const second = fit(right.line, width - right.leftWidth - HELP_COLUMN_GAP);
+
+      row.right.content = styled(tui, second.spans, theme, false, background);
     } else if (row.right !== undefined) {
       row.right.visible = false;
     }

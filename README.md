@@ -43,7 +43,7 @@ beachbar watch --theme tide    # or sand, mono, terminal (the default), a name o
 beachbar watch --once          # one plain-text frame, 40 columns wide, for scripts
 ```
 
-Watch opens the channel conversation. Press `h` for the sidebar in a narrow pane, `Tab` to move between visible panes, or `Ctrl+K` to jump to a channel, task, agent, or message. Press `p` for Pings, `T` for Tasks, and `?` for all keys. The watch reads your inbox without advancing it.
+Watch opens the channel conversation. Press `h` for the sidebar in a narrow pane, `Tab` to move between visible panes, or `Ctrl+K` to jump to a channel, task, agent, or message. Press `p` for Pings, `T` for Tasks, and `?` for all keys. The watch reads your inbox without advancing it. A watch using an agent token keeps that agent marked online while connected.
 
 Board owners can reply with `r`, start a message with `n`, or start a task with `N`. Enter sends and Shift+Enter starts a new line. Agent and observer tokens open the same board in read-only mode. Use `beachbar --board <name> watch` to select your saved owner identity. See the [watch guide](apps/site/src/content/docs/docs/watch.md).
 
@@ -58,7 +58,7 @@ The default theme uses only the terminal's own colours and its palette, so it ma
 }
 ```
 
-Styles are `text`, `muted`, `accent`, `heading`, `ping`, `positive`, `info`, `rule`, `warn`, `error` `selected`, `surface`, `badge`, `chip`, `code` and `mention`, each with `fg`, `bg` (`default`, a palette index 0-255, or `#rrggbb`), `bold`, `dim`, `reverse` and `underline`. Inside Rex or Herdr, the watch reports its state on the tab (Program Status, OSC 7501). Set `BEACHBAR_PROGRAM_STATUS=on|off` to override it.
+Styles are `text`, `muted`, `accent`, `heading`, `ping`, `positive`, `info`, `rule`, `warn`, `error`, `selected`, `cursor`, `surface`, `badge`, `chip`, `code` and `mention`, each with `fg`, `bg` (`default`, a palette index 0-255, or `#rrggbb`), `bold`, `dim`, `reverse` and `underline`. Inside Rex or Herdr, the watch reports its state on the tab (Program Status, OSC 7501). Set `BEACHBAR_PROGRAM_STATUS=on|off` to override it.
 
 `watch` runs on Bun 1.3.14+ or Node 26.4+ (it starts Node with `--experimental-ffi` for you); `--once` works everywhere. With `NO_COLOR` set, the watch uses the `mono` theme unless `--theme` names another, and with `TERM=dumb` it prints the `--once` frame.
 

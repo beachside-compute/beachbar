@@ -11,7 +11,7 @@ import type {
 
 import type { PaneContent } from "../content";
 import { cells, safeText } from "../cells";
-import { span, type Line, type Span } from "../frame";
+import { fit, span, type Line, type Span } from "../frame";
 import type { StyleRole, Theme } from "../theme";
 import { bindClick, constrainPaneSelections, type SelectionScope } from "./pointer";
 import { mutedForeground, styled, themeColor, type OpenTui } from "./styled";
@@ -36,6 +36,7 @@ export interface WatchPaneOptions {
   scrollTop?: number;
   stickyBottom?: boolean;
   cursorFill?: boolean;
+  revealSelection?: boolean;
 }
 
 interface Paint {
@@ -128,9 +129,10 @@ class Rows {
     private readonly id: string,
   ) {}
 
-  update(lines: readonly Line[], paint: Paint, selectable: boolean): void {
-    for (const [index, line] of lines.entries()) {
-      const kind = rowKind(line);
+  update(lines: readonly Line[], paint: Paint, selectable: boolean, width: number): void {
+    for (const [index, source] of lines.entries()) {
+      const kind = rowKind(source);
+      const line = kind === "text" || kind === "actions" ? fit(source, width) : source;
       const signature = JSON.stringify([line.spans, paint.dimmed, paint.background]);
       const current = this.views[index];
 
@@ -182,7 +184,6 @@ class Rows {
                   flexShrink: 0,
                   selectable,
                   selectionBg: this.selectionBackground(paint),
-                  truncate: true,
                   wrapMode: "none",
                   content: styled(
                     this.tui,
@@ -378,7 +379,13 @@ class Item {
     }
   }
 
-  update(tui: OpenTui, lines: readonly Line[], paint: Paint, selectable: boolean): void {
+  update(
+    tui: OpenTui,
+    lines: readonly Line[],
+    paint: Paint,
+    selectable: boolean,
+    width: number,
+  ): void {
     const selected = lines.some((entry) => entry.selected);
     const colored = paint.theme.styles.text.bg !== "default" && !paint.theme.styles.cursor.reverse;
     const cursor = selected && paint.cursorFill && colored && !paint.dimmed;
@@ -411,6 +418,7 @@ class Item {
       }),
       itemPaint,
       selectable,
+      width,
     );
   }
 }
@@ -426,8 +434,11 @@ export class WatchPane {
   private selectedKey: string | null | undefined;
   private scrollTop: number | undefined;
   private landingLine: number | undefined;
+  private revealingSelection = false;
+  private width = 0;
   private visibleGroups: Group[] = [];
   private readonly selectionScope: SelectionScope;
+  private readonly footerBox: BoxRenderable;
 
   constructor(
     private readonly tui: OpenTui,
@@ -480,7 +491,7 @@ export class WatchPane {
       flexDirection: "column",
     });
 
-    const bottom = new tui.BoxRenderable(renderer, {
+    this.footerBox = new tui.BoxRenderable(renderer, {
       id: `${id}:footer`,
       width: "100%",
       flexShrink: 0,
@@ -498,11 +509,11 @@ export class WatchPane {
 
     this.header = new Rows(tui, renderer, top, `${id}:header`);
     this.pinned = new Rows(tui, renderer, pinned, `${id}:pinned`);
-    this.footer = new Rows(tui, renderer, bottom, `${id}:footer`);
+    this.footer = new Rows(tui, renderer, this.footerBox, `${id}:footer`);
     this.box.add(top);
     this.box.add(pinned);
     this.box.add(this.scroll);
-    this.box.add(bottom);
+    this.box.add(this.footerBox);
 
     if (pointer?.onFocus !== undefined || pointer?.onShortcut !== undefined) {
       bindClick(tui, renderer, this.box, (event) => {
@@ -548,9 +559,11 @@ export class WatchPane {
     };
 
     this.box.width = options.width;
+    this.width = options.width;
     fill(this.tui, this.box, paint);
-    this.header.update(options.header ?? content.header, paint, false);
-    this.footer.update(content.footer ?? [], paint, false);
+    this.header.update(options.header ?? content.header, paint, false, options.width);
+    this.footerBox.marginTop = content.footer?.length ? 1 : 0;
+    this.footer.update(content.footer ?? [], paint, false, options.width - 1);
 
     const next = groups(content);
     const keys = new Set(next.map(({ key }) => key));
@@ -603,7 +616,13 @@ export class WatchPane {
         ordered.splice(index, 0, item.box);
       }
 
-      item.update(this.tui, group.lines, paint, content.anchors.has(group.key));
+      item.update(
+        this.tui,
+        group.lines,
+        paint,
+        content.anchors.has(group.key),
+        Math.max(0, options.width - 2),
+      );
     }
 
     this.position(options, next);
@@ -619,6 +638,7 @@ export class WatchPane {
         cursorFill: false,
       },
       false,
+      this.width - 1,
     );
   }
 
@@ -676,8 +696,25 @@ export class WatchPane {
       if (item !== undefined) this.scroll.scrollChildIntoView(item.box);
     }
 
+    if (options.revealSelection && !this.revealingSelection && selected != null) {
+      const item = groups.find(({ key }) => key === selected);
+
+      if (item !== undefined) this.scroll.afterLayout(() => this.reveal(item));
+    }
+
+    this.revealingSelection = options.revealSelection === true;
     this.landingLine = landing;
     this.scrollTop = offset;
     this.selectedKey = selected;
+  }
+
+  private reveal({ start, lines }: Group): void {
+    const top = this.scroll.scrollTop;
+    const height = this.scroll.viewport.height;
+
+    if (start < top || lines.length > height) this.scroll.scrollTo(start);
+    else if (start + lines.length > top + height) {
+      this.scroll.scrollTo(start + lines.length - height);
+    }
   }
 }

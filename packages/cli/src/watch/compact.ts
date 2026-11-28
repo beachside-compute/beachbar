@@ -4,7 +4,6 @@ import { cells, clip, flat } from "./cells";
 import { blank, fit, line, span, type Line, type Span } from "./frame";
 import { activeTasks, pingLabel, pings, type PingKind, type WatchState } from "./model";
 import { activityAge, PING_DISPLAY } from "./stacked";
-import type { Frame } from "./view";
 
 const CONNECTION: Readonly<Record<WatchState["connection"], Span>> = {
   connecting: span("○ connecting", "muted"),
@@ -141,15 +140,8 @@ function boardSections(state: WatchState, now: number): Line[] {
   return lines;
 }
 
-/** Keeps `index` inside a window of `size` lines starting near `start`. */
-export function windowStart(start: number, index: number, size: number, total: number): number {
-  let first = start;
-
-  if (index < first) first = index;
-
-  if (index >= first + size) first = index - size + 1;
-
-  return Math.max(0, Math.min(first, Math.max(0, total - size)));
+export interface CompactFrame {
+  lines: Line[];
 }
 
 export function renderCompact(
@@ -157,7 +149,7 @@ export function renderCompact(
   now: number,
   width: number,
   height: number,
-): Frame {
+): CompactFrame {
   const bodyHeight = Math.max(1, height - 2);
   const body = boardSections(state, now).slice(0, bodyHeight);
 
@@ -170,7 +162,5 @@ export function renderCompact(
 
   return {
     lines: [header(state, now, width), ...body, line(hint)].map((entry) => fit(entry, width)),
-    scroll: 0,
-    selection: null,
   };
 }

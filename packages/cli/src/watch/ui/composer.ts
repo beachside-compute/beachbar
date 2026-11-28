@@ -17,6 +17,7 @@ interface ComposerView {
   height: number;
   dimmed: boolean;
   collapsed?: boolean;
+  gap?: boolean;
   onFocus?: () => void;
   onTask?: () => void;
 }
@@ -54,7 +55,6 @@ export class WatchComposer {
       flexGrow: 1,
       minWidth: 0,
       wrapMode: "none",
-      truncate: true,
     });
 
     this.hint = new tui.TextRenderable(renderer, {
@@ -91,13 +91,17 @@ export class WatchComposer {
     const title = safeText(view.title);
     const hint = safeText(view.hint);
     const hintVisible = !active && hint !== "" && cells(hint) <= view.width - 7;
+    const labelWidth = Math.max(0, view.width - 4 - (hintVisible ? cells(hint) + 1 : 0));
 
     this.box.title = active ? clip(title, Math.max(0, view.width - 4)) : undefined;
     this.box.titleColor = foreground;
     this.box.border = collapsed ? ["left", "right"] : true;
     this.box.borderColor = border;
-    this.box.backgroundColor = background;
+    this.box.backgroundColor = collapsed
+      ? themeColor(tui, theme.styles.surface.bg, true)
+      : background;
     this.box.height = collapsed ? 1 : fieldHeight + 2;
+    this.box.marginTop = view.gap ? 1 : 0;
     this.label.visible = !active;
     this.hint.visible = hintVisible;
     this.box.onMouseDown =
@@ -132,7 +136,13 @@ export class WatchComposer {
             view.onTask?.();
           };
 
-    this.label.content = styled(tui, [span(title, "muted")], theme, view.dimmed);
+    this.label.content = styled(
+      tui,
+      [span(clip(title, labelWidth), "muted")],
+      theme,
+      view.dimmed,
+      collapsed ? "surface" : "text",
+    );
     this.hint.content = styled(tui, [span(hint, "muted")], theme, view.dimmed);
 
     if (!active || view.form === undefined) return;

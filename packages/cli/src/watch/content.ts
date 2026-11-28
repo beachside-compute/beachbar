@@ -19,11 +19,12 @@ import {
   dayChanged,
   dayName,
   messageBody,
+  plainSummary,
   resultRole,
   rule,
 } from "./content-format";
 import { type Line, type Span, blank, fit, line, paneHeader, span } from "./frame";
-import { ownerActions, writable } from "./management";
+import { deletableMessage, ownerActions, writable } from "./management";
 import {
   type Activity,
   type Ping,
@@ -183,13 +184,13 @@ function taskChips(task: Task, snapshot: Snapshot, now: number, width: number): 
 
   if (task.assignee !== null) labels.push(span(" "), identityChip("for", task.assignee));
 
-  const eligible = task.assignee === null || task.assignee === snapshot.status.me.name;
-
-  if (task.state !== "open" || !eligible || !ownerActions(task, snapshot.status).includes("take")) {
+  if (!ownerActions({ ...task, stale: state === "stale" }, snapshot.status).includes("take")) {
     return line(...labels);
   }
 
-  return endAligned(line(...labels), { ...span("t take", "muted"), shortcut: { key: "t" } }, width);
+  const hint = state === "stale" ? "t take over" : "t take";
+
+  return endAligned(line(...labels), { ...span(hint, "muted"), shortcut: { key: "t" } }, width);
 }
 
 export function taskDetails(
@@ -214,7 +215,7 @@ export function taskDetails(
     );
 
     if (done !== null) {
-      const condition = flat(brief.slice(done.index + done[0].length));
+      const condition = plainSummary(brief.slice(done.index + done[0].length));
 
       if (condition !== "") lines.push(line(span("done when  ", "muted"), span(condition, "code")));
     }
@@ -243,12 +244,21 @@ const FEED_EVENTS = new Set<BoardEvent["type"]>([
   "guard.unavailable",
 ]);
 
-function activityLine(entry: Activity): Line {
+function activityLines(entry: Activity, now: number, width: number): Line[] {
   const guard = entry.event?.type.startsWith("guard.");
   const symbol = guard ? "!" : "·";
 
+  return bodyLines(
+    `${symbol} ${clock(entry.at, now)}  ${plainSummary(entry.text)}`,
+    "",
+    width,
+    guard ? "error" : "muted",
+  ).map((row) => line(span(" "), ...row.spans));
+}
+
+function deletedLine(message: Message, now: number): Line {
   return line(
-    span(` ${symbol} ${clock(entry.at)}  ${flat(entry.text)}`, guard ? "error" : "muted"),
+    span(`· ${clock(message.createdAt, now)}  ${flat(message.author)} deleted a message`, "muted"),
   );
 }
 
@@ -374,7 +384,7 @@ export function feedContent(
 
     previous = at;
 
-    if (event !== undefined) content.lines.push(activityLine(event));
+    if (event !== undefined) content.lines.push(...activityLines(event, now, room));
 
     if (thread === undefined) continue;
 
@@ -390,12 +400,14 @@ export function feedContent(
       showedNew = true;
     }
 
-    const rows = [
-      authorLine(root, viewer, room),
-      ...(task === null
-        ? messageBody(root, viewer, room)
-        : taskDetails(task, root, snapshot, now, room, narrow)),
-    ];
+    const rows = root.deleted
+      ? [deletedLine(root, now)]
+      : [
+          authorLine(root, viewer, room, now),
+          ...(task === null
+            ? messageBody(root, viewer, room)
+            : taskDetails(task, root, snapshot, now, room, narrow)),
+        ];
 
     if (thread.replies > 0) {
       rows.push(
@@ -437,15 +449,17 @@ function threadFooter(
 
   const available: Span[][] = [];
 
-  if (actions.includes("take")) available.push(actionHint("t", "take"));
+  if (actions.includes("take"))
+    available.push(actionHint("t", task?.state === "taken" ? "take over" : "take"));
 
   if (actions.includes("done")) available.push(actionHint("m", "done or release"));
 
-  if (actions.includes("reopen")) available.push(actionHint("o", "reopen"));
+  if (actions.includes("reopen"))
+    available.push(actionHint("o", task?.state === "taken" ? "clear hold" : "reopen"));
 
   if (actions.includes("assign")) available.push(actionHint("A", "reassign"));
 
-  if (message !== undefined && !message.deleted) available.push(actionHint("d", "delete"));
+  if (deletableMessage(message, task)) available.push(actionHint("d", "delete"));
 
   return available.length === 0
     ? []
@@ -493,36 +507,45 @@ export function threadContent(
   const focused =
     state.focus === "thread" || (!inSidePane && (narrow || state.focus !== "sidebar"));
 
-  const rootLines = [
-    authorLine(root, viewer, room),
-    ...(task === null
-      ? messageBody(root, viewer, room)
-      : taskDetails(task, root, snapshot, now, room, narrow)),
-  ];
+  const rootLines = root.deleted
+    ? [deletedLine(root, now)]
+    : [
+        authorLine(root, viewer, room, now),
+        ...(task === null
+          ? messageBody(root, viewer, room)
+          : taskDetails(task, root, snapshot, now, room, narrow)),
+      ];
+
+  if (dayChanged(root.createdAt, now))
+    content.lines.push(rule(dayName(root.createdAt, now), width));
 
   card(content, rootLines, `message:${root.id}`, {
     selected: false,
     focused,
   });
 
-  if (replies.length > 0) {
-    content.lines.push(blank(), rule(plural(replies.length, "reply", "replies"), width));
-  }
-
   let previous = root.createdAt;
 
   for (const [index, reply] of replies.entries()) {
     separate(content);
 
-    if (dayChanged(previous, reply.createdAt)) {
-      content.lines.push(rule(dayName(reply.createdAt, now), width));
+    const day = dayChanged(previous, reply.createdAt) ? dayName(reply.createdAt, now) : null;
+
+    if (index === 0) {
+      const count = plural(replies.length, "reply", "replies");
+
+      content.lines.push(rule(day === null ? count : `${count} · ${day}`, width));
+    } else if (day !== null) {
+      content.lines.push(rule(day, width));
     }
 
     previous = reply.createdAt;
 
     card(
       content,
-      [authorLine(reply, viewer, room), ...messageBody(reply, viewer, room)],
+      reply.deleted
+        ? [deletedLine(reply, now)]
+        : [authorLine(reply, viewer, room, now), ...messageBody(reply, viewer, room)],
       `message:${reply.id}`,
       { selected: state.threadIndex === index + 1, focused },
     );
@@ -576,7 +599,12 @@ function guardAllowed(event: BoardEvent | undefined, snapshot: Snapshot): boolea
   return snapshot.status.board.settings.guard.onError === "allow";
 }
 
-function guardPing(ping: Ping, snapshot: Snapshot, now: number): [Line, string, Span[]] {
+function guardPing(
+  ping: Ping,
+  snapshot: Snapshot,
+  now: number,
+  narrow: boolean,
+): [Line, string, Span[]] {
   const event = ping.event;
   const since = age(ping.at, now);
   const tone = event?.type === "guard.unavailable" ? "warn" : "error";
@@ -588,7 +616,15 @@ function guardPing(ping: Ping, snapshot: Snapshot, now: number): [Line, string, 
         ? "unchecked"
         : "blocked";
 
-  const checks = event === undefined ? "" : guardFindings(event);
+  const checks =
+    event === undefined
+      ? ""
+      : narrow
+        ? (guardEventDetail(event)
+            ?.findings.map(({ check }) => check)
+            .join(", ") ?? "")
+        : guardFindings(event);
+
   const channel = ping.where === "" ? "" : `${ping.where} · `;
 
   const title = line(
@@ -628,6 +664,7 @@ function pingRows(
   now: number,
   width: number,
   narrow: boolean,
+  selected: boolean,
 ): Line[] {
   const since = age(ping.at, now);
   const viewer = snapshot.status.me.name;
@@ -640,7 +677,7 @@ function pingRows(
 
   switch (ping.kind) {
     case "guard":
-      [title, body, hints] = guardPing(ping, snapshot, now);
+      [title, body, hints] = guardPing(ping, snapshot, now, narrow);
       break;
     case "stale": {
       title = line(
@@ -658,7 +695,7 @@ function pingRows(
 
         if (actions.includes("take")) hints.push(...actionHint("t", "take over"));
 
-        if (actions.includes("reopen")) hints.push(span("  "), ...actionHint("o", "reopen"));
+        if (actions.includes("reopen")) hints.push(span("  "), ...actionHint("o", "clear hold"));
 
         if (actions.includes("assign")) hints.push(span("  "), ...actionHint("A", "reassign"));
       }
@@ -706,7 +743,9 @@ function pingRows(
     narrow ? 2 : 1,
   );
 
-  return hints.length === 0 ? [title, ...wrapped] : [title, ...wrapped, line(...hints)];
+  const show = hints.length > 0 && (selected || hints.every((part) => part.shortcut === undefined));
+
+  return show ? [title, ...wrapped, line(...hints)] : [title, ...wrapped];
 }
 
 export function pingContent(
@@ -730,10 +769,15 @@ export function pingContent(
 
   for (const [index, ping] of found.entries()) {
     separate(content);
-    card(content, pingRows(ping, snapshot, now, room, narrow), ping.key, {
-      selected: index === selected,
-      focused,
-    });
+    card(
+      content,
+      pingRows(ping, snapshot, now, room, narrow, focused && index === selected),
+      ping.key,
+      {
+        selected: index === selected,
+        focused,
+      },
+    );
   }
 
   if (snapshot.more) {
@@ -741,9 +785,9 @@ export function pingContent(
     content.lines.push(inset("more waiting: read them with beachbar inbox"));
   }
 
-  if (narrow) {
+  if (narrow && width >= 59) {
     content.footer = bodyLines(
-      "@ mention » DM ↩ reply # task ~ stale ! guard",
+      "@ mention » DM ↩ reply ◆ task ~ stale ! guard",
       "",
       room,
       "muted",
@@ -789,7 +833,14 @@ export function taskContent(
   });
 
   if (narrow) {
-    content.header.push(line(span(" "), ...filters), blank());
+    content.header.push(
+      endAligned(
+        line(span(" "), ...filters),
+        { ...span("f filter", "muted"), shortcut: { key: "f" } },
+        width,
+      ),
+      blank(),
+    );
   } else {
     const room = Math.max(0, width - 2);
     const right = fit(line(...filters), room).spans;

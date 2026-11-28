@@ -4,6 +4,7 @@ import { channelLabel, isDirectChannel } from "@beachside-internal/beachbar-prot
 import type { OpenTui } from "../app";
 import { feedContent, pingContent, taskContent, threadContent, type PaneContent } from "../content";
 import type { WatchController, WatchIntent } from "../controller";
+import { layoutFor, SIDEBAR_WIDTH, THREAD_WIDTH } from "../layout";
 import { draftKey, writable, type Form } from "../management";
 import { agentRecipient, directRecipient, type Focus, type Screen } from "../model";
 import type { Theme } from "../theme";
@@ -16,9 +17,6 @@ import { agentContent, sidebarContent, statusBar, type ThemePicker } from "./pre
 import { themeColor } from "./styled";
 
 type Editor = { widget: TextareaRenderable; kind: "composer" | "jump" };
-
-const SIDEBAR_WIDTH = 30;
-const THREAD_WIDTH = 56;
 
 export class WatchWorkspace {
   readonly root: BoxRenderable;
@@ -161,9 +159,10 @@ export class WatchWorkspace {
 
     const { state } = controller;
     const now = controller.now();
-    const wide = width >= 100;
+    const layout = layoutFor(width);
+    const wide = layout !== "narrow";
     const hasThread = state.threadId !== null || state.opening !== null || state.thread !== null;
-    const split = width >= 150 && hasThread;
+    const split = layout === "split" && hasThread;
     const soloThread = state.screen === "thread" && !split;
 
     const mainWidth = Math.max(
@@ -324,7 +323,8 @@ export class WatchWorkspace {
       dimmed,
       header: narrow ? (display === "tasks" ? content.header.slice(3) : []) : undefined,
       background: compact ? "surface" : undefined,
-      selectedKey: selectedKey ?? null,
+      selectedKey:
+        selectedKey ?? (input === undefined ? null : [...content.anchors.keys()].at(-1)) ?? null,
       scrollTop:
         display === "channel"
           ? state.channel?.scroll
@@ -333,6 +333,7 @@ export class WatchWorkspace {
             : undefined,
       stickyBottom: display === "channel" && content.end === true,
       cursorFill: input === undefined,
+      revealSelection: input !== undefined && !dimmed,
     });
 
     this.showComposer(
@@ -346,6 +347,7 @@ export class WatchWorkspace {
       theme,
       dimmed,
       split && state.focus !== "feed",
+      !content.footer?.length,
     );
 
     if (display === "channel") {
@@ -418,6 +420,7 @@ export class WatchWorkspace {
       selectedKey: selected === undefined ? null : `message:${selected.id}`,
       scrollTop: controller.activeFocus() === "thread" ? state.scroll : undefined,
       cursorFill: form === undefined,
+      revealSelection: form !== undefined && !dimmed,
     });
     this.showComposer(
       this.threadComposer,
@@ -430,6 +433,7 @@ export class WatchWorkspace {
       theme,
       dimmed,
       split && state.focus !== "thread",
+      !content.footer?.length,
     );
 
     if (!dimmed && controller.activeFocus() === "thread") {
@@ -450,6 +454,7 @@ export class WatchWorkspace {
     theme: Theme,
     dimmed: boolean,
     collapsed: boolean,
+    gap: boolean,
   ): void {
     const { state } = this.controller;
     const visible = title !== "" && width >= 9 && height >= 8 && writable(state.snapshot?.status);
@@ -466,6 +471,7 @@ export class WatchWorkspace {
             height,
             dimmed,
             collapsed,
+            gap,
             onFocus: click
               ? () => this.onIntent({ kind: "shortcut", pane, key: pane === "thread" ? "r" : "n" })
               : undefined,

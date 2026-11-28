@@ -46,7 +46,7 @@ export function paneHeader(title: string, width: number, context = "", meta = ""
   const inner = Math.max(0, width - 2);
   const right = clip(meta, inner);
   const available = inner - cells(right);
-  const details = title !== "" && context !== "" ? `  ${context}` : context;
+  const details = title !== "" && context !== "" ? ` ${context}` : context;
 
   const label = fit(
     line(span(title, "heading"), span(details, "muted")),

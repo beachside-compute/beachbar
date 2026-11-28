@@ -17,6 +17,7 @@ export interface Mounted {
 
 interface MountOptions {
   copy?: (text: string) => boolean;
+  onControllerChange?: () => void;
 }
 
 export function mount(
@@ -69,7 +70,7 @@ export function mount(
   );
 
   const redraw = (): void => {
-    if (closed) return;
+    if (closed || renderer.isDestroyed) return;
 
     if (controller.signedOut) picker = undefined;
 
@@ -202,8 +203,21 @@ export function mount(
     void controller.key(name, key.ctrl, key.shift).then(handleKeyResult);
   });
 
-  controller.onChange = redraw;
+  const previousChange = controller.onChange;
+
+  const controllerChanged = () => {
+    options.onControllerChange?.();
+    redraw();
+  };
+
+  controller.onChange = controllerChanged;
   renderer.on("resize", redraw);
+  renderer.once("destroy", () => {
+    closed = true;
+    renderer.off("resize", redraw);
+
+    if (controller.onChange === controllerChanged) controller.onChange = previousChange;
+  });
   redraw();
 
   return { redraw };

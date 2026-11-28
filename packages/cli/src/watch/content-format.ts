@@ -16,8 +16,16 @@ const dayFormat = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 
-export function clock(at: number): string {
-  return clockFormat.format(at);
+const shortDateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
+export function clock(at: number, now = at): string {
+  const time = clockFormat.format(at);
+
+  if (!dayChanged(at, now)) return time;
+
+  const date = dayName(at, now) === "Yesterday" ? "Yesterday" : shortDateFormat.format(at);
+
+  return `${date} ${time}`;
 }
 
 function localDate(at: number): number {
@@ -71,23 +79,24 @@ export function author(name: string, viewer: string): Span[] {
     : [span(safe.slice(base.length + 1), role), span(` via ${base}`, "muted")];
 }
 
-export function authorLine(message: Message, viewer: string, width: number): Line {
+export function authorLine(message: Message, viewer: string, width: number, now: number): Line {
   const [name, via] = author(message.author, viewer);
-  const time = `  ${clock(message.createdAt)}`;
+  const time = clock(message.createdAt, now);
 
   const tag =
     message.role === "owner" || (message.role === "lead" && message.author !== "lead")
       ? ` ${message.role.toUpperCase()} `
       : "";
 
-  const available = Math.max(0, width - cells(time) - (tag === "" ? 0 : cells(tag) + 1));
+  const available = Math.max(0, width - cells(time) - (tag === "" ? 2 : cells(tag)));
   const display = name === undefined ? [] : [span(clip(name.text, available), name.role)];
 
   if (via !== undefined && name !== undefined && cells(name.text) < available) {
     display.push(span(clip(via.text, available - cells(name.text)), via.role));
   }
 
-  if (tag !== "") display.push(span(" "), span(tag, "chip"));
+  if (tag !== "") display.push(span(tag, "chip"));
+  else display.push(span("  "));
 
   return line(...display, span(time, "muted"));
 }
@@ -125,6 +134,10 @@ function inlineSpans(text: string, viewer: string) {
   }
 
   return { plain: plain + text.slice(cursor), ranges };
+}
+
+export function plainSummary(text: string): string {
+  return inlineSpans(flat(text), "").plain;
 }
 
 function styledSlice(

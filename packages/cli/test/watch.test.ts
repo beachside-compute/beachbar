@@ -15,6 +15,8 @@ import type {
 } from "@beachside-internal/beachbar-protocol";
 
 import stringWidth from "string-width";
+import * as tui from "@opentui/core";
+import { createTestRenderer } from "@opentui/core/testing";
 
 import { BoardError } from "@beachside-internal/beachbar-protocol";
 
@@ -25,7 +27,10 @@ import { watchOnce } from "../src/watch/run";
 import { programStatus, sequence } from "../src/watch/program-status";
 import { BUILT_IN_THEMES, loadTheme } from "../src/watch/theme";
 import { agentProfile, agentRows, pingCount, rows, taskRows } from "../src/watch/model";
-import { frameText, wrap } from "../src/watch/ui/presentation";
+import { mount } from "../src/watch/app";
+import { wrap } from "../src/watch/frame";
+import { themeColor } from "../src/watch/ui/styled";
+import { frameText, render } from "../src/watch/view";
 
 const NOW = 1_800_000_000_000;
 
@@ -198,6 +203,22 @@ class FakeSource implements WatchSource {
   }
 }
 
+function compactText(controller: WatchController, width: number, height: number): string {
+  return frameText(render(controller.state, controller.now(), width, height));
+}
+
+async function liveText(
+  controller: WatchController,
+  width: number,
+  height: number,
+): Promise<string> {
+  await using screen = await createTestRenderer({ width, height });
+  mount(tui, screen.renderer, controller, loadTheme("ocean", {}), null, () => {});
+  await screen.renderOnce();
+
+  return screen.captureCharFrame();
+}
+
 async function loaded(source = new FakeSource(), compact = true) {
   const controller = new WatchController(source, { now: () => NOW, debounceMs: 0, compact });
 
@@ -230,7 +251,7 @@ function fakeWriter(overrides: Partial<WatchWriter>): WatchWriter {
 describe("beachbar watch", () => {
   test("the board screen fits 40 columns: header, pings, tasks, activity and hints", async () => {
     const { controller } = await loaded();
-    const text = frameText(controller.frame(40, 16));
+    const text = compactText(controller, 40, 16);
     const lines = text.split("\n");
 
     expect(lines).toHaveLength(16);
@@ -243,25 +264,6 @@ describe("beachbar watch", () => {
     expect(text).toContain("#4 worker-1 Add a rate limiter");
     expect(text).toContain("Activity");
     expect(lines[15]).toBe("? help · ↑↓ ⏎ open · x dismiss · q quit");
-  });
-
-  test("help explains ping symbols, scrolls in a short pane, and preserves the selection", async () => {
-    const { controller } = await loaded(new FakeSource(), false);
-    await controller.key("p");
-    await controller.key("?");
-    expect(frameText(controller.frame(40, 12))).toContain("Watch help");
-    await controller.key("pagedown");
-    await controller.key("pagedown");
-    await controller.key("pagedown");
-    await controller.key("pagedown");
-    const legend = frameText(controller.frame(40, 16));
-    expect(legend).toMatch(/@ +Mention/);
-    expect(legend).toMatch(/» +Direct message/);
-    expect(legend).toMatch(/↩ +Thread reply/);
-    expect(await controller.key("x")).toBe("none");
-    await controller.key("escape");
-    expect(controller.state.screen).toBe("pings");
-    expect(controller.state.cleared.size).toBe(0);
   });
 
   test("never advances the viewer's inbox", async () => {
@@ -280,11 +282,11 @@ describe("beachbar watch", () => {
 
     await controller.key("p");
     await controller.key("return");
-    expect(frameText(controller.frame(46, 26))).toContain("Loading thread…");
+    expect(await liveText(controller, 46, 26)).toContain("Loading thread…");
     arrive();
     await controller.opened();
     expect(source.opened).toEqual([4]);
-    expect(frameText(controller.frame(46, 26))).toContain("should the limiter be per route?");
+    expect(await liveText(controller, 46, 26)).toContain("should the limiter be per route?");
     await controller.key("escape");
 
     expect(controller.state.screen).toBe("pings");
@@ -318,9 +320,9 @@ describe("beachbar watch", () => {
     const { controller } = await loaded(new FakeSource(), false);
 
     await controller.key("a");
-    expect(frameText(controller.frame(46, 26))).toMatch(/● worker-1 +#4/);
+    expect(await liveText(controller, 46, 26)).toMatch(/● worker-1 +#4/);
     await controller.key("c");
-    expect(frameText(controller.frame(46, 26))).toContain("# general");
+    expect(await liveText(controller, 46, 26)).toContain("# general");
   });
 
   test("with takeover off, a silent holder's task becomes a ping", async () => {
@@ -331,7 +333,7 @@ describe("beachbar watch", () => {
     source.agentsValue = [{ ...source.agentsValue[0]!, lastSeen: NOW - 40 * MINUTE }];
 
     const { controller } = await loaded(source);
-    const text = frameText(controller.frame(40, 16));
+    const text = compactText(controller, 40, 16);
 
     expect(text).toContain("~ worker-1 40m #general task #4");
     expect(controller.tabStatus()).toMatchObject({ state: "blocked", message: "fix-auth: 1 ping" });
@@ -350,7 +352,7 @@ describe("beachbar watch", () => {
       },
     ]);
 
-    const text = frameText(controller.frame(60, 20));
+    const text = compactText(controller, 60, 20);
 
     expect(text.indexOf("worker-2 #general: branch pushed")).toBeLessThan(
       text.indexOf("owner #general: Add a rate limiter"),
@@ -376,7 +378,7 @@ describe("beachbar watch", () => {
     ] as const) {
       now = NOW + 1000 * seconds;
       await controller.key("up");
-      expect(frameText(controller.frame(40, 16))).toContain(`${label} activity to age`);
+      expect(compactText(controller, 40, 16)).toContain(`${label} activity to age`);
     }
   });
 
@@ -425,13 +427,13 @@ describe("beachbar watch: hostile and wide text", () => {
     source.agentsValue = [{ ...source.agentsValue[0]!, status: "\x1b[31mred status" }];
 
     const { controller } = await loaded(source);
-    const board = frameText(controller.frame(80, 16));
+    const board = compactText(controller, 80, 16);
 
     clean(board);
     expect(board).toContain("grab red evil done next");
 
     await controller.key("a");
-    clean(frameText(controller.frame(80, 10)));
+    clean(compactText(controller, 80, 10));
 
     expect(safeText(HOSTILE)).toBe("grab red evil done\nnext");
   });
@@ -450,11 +452,11 @@ describe("beachbar watch: hostile and wide text", () => {
     controller.openThread(4);
     await controller.opened();
 
-    const text = frameText(controller.frame(46, 26));
+    const text = await liveText(controller, 46, 26);
 
     clean(text);
-    expect(text).toMatch(/line one\n[^\n]*line two/);
-    expect(text).toContain("(deleted)");
+    expect(text).toMatch(/line one *\n[^\n]*line two/);
+    expect(text).toContain("deleted a message");
     expect(text).not.toContain("secret");
   });
 
@@ -469,7 +471,7 @@ describe("beachbar watch: hostile and wide text", () => {
     const { controller } = await loaded(source);
 
     for (const width of [40, 23, 12]) {
-      const lines = frameText(controller.frame(width, 16)).split("\n");
+      const lines = compactText(controller, width, 16).split("\n");
 
       expect(lines.every((entry) => stringWidth(entry) <= width)).toBe(true);
       // A ZWJ sequence is never cut in half.
@@ -496,7 +498,7 @@ describe("beachbar watch: hostile and wide text", () => {
     const { controller } = await loaded();
 
     for (const width of [1, 5, 9]) {
-      const lines = frameText(controller.frame(width, 8)).split("\n");
+      const lines = compactText(controller, width, 8).split("\n");
 
       expect(lines).toHaveLength(8);
       expect(lines.every((entry) => stringWidth(entry) <= width)).toBe(true);
@@ -527,29 +529,29 @@ describe("beachbar watch: pings and selection", () => {
     }));
 
     const { controller } = await loaded(source, false);
-    const frame = controller.frame(80, 36);
-    const rows = frameText(frame).split("\n");
-    const newRule = rows.findIndex((row) => row.endsWith(" New"));
+    const feed = await liveText(controller, 80, 36);
+    const rows = feed.split("\n");
+    const newRule = rows.findIndex((row) => row.trimEnd().endsWith(" New"));
 
     expect(controller.state.channel?.selected).toBe(12);
     expect(newRule).toBeGreaterThan(1);
     expect(newRule).toBeLessThan(15);
-    expect(rows).toContain("▌Thread 12 body");
+    expect(rows.map((row) => row.trimEnd())).toContain("▌Thread 12 body");
     expect(await controller.key("space")).toBe("redraw");
     expect(controller.state.channel?.selected).toBe(18);
-    controller.frame(80, 36);
+    await liveText(controller, 80, 36);
     const savedScroll = controller.state.channel?.scroll;
 
     await controller.key("space");
     expect(controller.state.screen).toBe("pings");
     await controller.key("escape");
-    controller.frame(80, 36);
+    await liveText(controller, 80, 36);
     expect(controller.state.channel?.selected).toBe(18);
     expect(controller.state.channel?.scroll).toBe(savedScroll);
 
     source.pending = [];
     const unpinged = await loaded(source, false);
-    const bottom = frameText(unpinged.controller.frame(80, 36));
+    const bottom = await liveText(unpinged.controller, 80, 36);
 
     expect(unpinged.controller.state.channel?.selected).toBeNull();
     expect(bottom).toContain("▌Thread 2 body");
@@ -563,7 +565,7 @@ describe("beachbar watch: pings and selection", () => {
     const { controller } = await loaded(source);
 
     expect(source.limits).toEqual([200]);
-    expect(frameText(controller.frame(40, 100))).toContain("Pings 60");
+    expect(compactText(controller, 40, 100)).toContain("Pings 60");
     expect(controller.tabStatus()).toMatchObject({
       state: "blocked",
       message: "fix-auth: 60 pings",
@@ -577,7 +579,7 @@ describe("beachbar watch: pings and selection", () => {
     source.more = true;
 
     const { controller } = await loaded(source);
-    const text = frameText(controller.frame(60, 20));
+    const text = compactText(controller, 60, 20);
 
     expect(text).toContain("Pings 0+");
     expect(text).toContain("more waiting");
@@ -661,7 +663,7 @@ describe("beachbar watch: pings and selection", () => {
 
     expect(await controller.key("x")).toBe("redraw");
     expect(pingCount(controller.state, NOW)).toBe(1);
-    controller.frame(40, 30);
+    controller.resize(40);
     expect(await controller.key("x")).toBe("redraw");
     expect(pingCount(controller.state, NOW)).toBe(0);
     expect(source.opened).toEqual([]);
@@ -716,10 +718,10 @@ describe("beachbar watch: loading", () => {
     source.failAgents = true;
     await controller.load();
 
-    const text = frameText(controller.frame(46, 26));
+    const text = await liveText(controller, 100, 26);
     expect(controller.state.snapshot?.agents).toHaveLength(1);
     expect(text).toContain("Add a rate limiter");
-    expect(text.split("\n").at(-1)).toContain("agents read failed");
+    expect(text.trimEnd().split("\n").at(-1)).toContain("agents read failed");
   });
 
   test("a thread that arrives after the viewer left is dropped", async () => {
@@ -757,10 +759,10 @@ describe("beachbar watch: loading", () => {
 
     expect(source.statusCalls).toBe(calls);
     expect(controller.state.connection).toBe("signed-out");
-    expect(frameText(controller.frame(40, 8)).split("\n").at(-1)).toBe(
+    expect(compactText(controller, 40, 8).split("\n").at(-1)).toBe(
       "token refused · renew it, then restart",
     );
-    expect(frameText(controller.frame(40, 8))).toContain("× signed out");
+    expect(compactText(controller, 40, 8)).toContain("× signed out");
     expect(controller.tabStatus().state).toBe("error");
   });
 
@@ -774,11 +776,11 @@ describe("beachbar watch: loading", () => {
     };
 
     const { controller } = await loaded(source);
-    const header = frameText(controller.frame(80, 8)).split("\n")[0] ?? "";
+    const header = compactText(controller, 80, 8).split("\n")[0] ?? "";
 
     expect(header).toContain("archived");
     expect(header).toContain("token ends in 2h");
-    expect(frameText(controller.frame(30, 8)).split("\n")[0]).toEndWith("● live");
+    expect(compactText(controller, 30, 8).split("\n")[0]).toEndWith("● live");
   });
 
   test("a full task read shows a plus", async () => {
@@ -791,7 +793,7 @@ describe("beachbar watch: loading", () => {
 
     const { controller } = await loaded(source);
 
-    expect(frameText(controller.frame(40, 10))).toContain("Tasks 100+ open · 0+ taken");
+    expect(compactText(controller, 40, 10)).toContain("Tasks 100+ open · 0+ taken");
   });
 });
 
@@ -1011,7 +1013,7 @@ describe("Watch owner actions", () => {
     expect(ownerActions(task(4, "done", "Done"), viewer)).toEqual(["reply", "reopen"]);
   });
 
-  test.each(["worker", "lead", "archived"] as const)(
+  test.each(["worker", "lead", "observer", "archived"] as const)(
     "shows read-only mode for %s",
     async (mode) => {
       const source = new FakeSource();
@@ -1019,11 +1021,10 @@ describe("Watch owner actions", () => {
       source.statusValue.board.archived = mode === "archived";
 
       const { controller } = await loaded(source, false);
-      const frame = controller.frame(100, 30);
+      const frame = await liveText(controller, 100, 30);
 
-      expect(frame.input).toBeUndefined();
-      expect(frameText(frame)).toContain(`read-only (${mode})`);
-      expect(frameText(frame)).not.toContain("Message #general");
+      expect(frame).toContain(`read-only (${mode})`);
+      expect(frame).not.toContain("Message #general");
       expect(ownerActions(task(1, "open", "Open"), source.statusValue)).toEqual([]);
     },
   );
@@ -1268,40 +1269,20 @@ describe("interactive Watch layout and navigation", () => {
     expect(writes).toHaveLength(1);
   });
 
-  test("fits every pane and overlay at both width breakpoints", async () => {
-    const { controller } = await loaded(new FakeSource(), false);
-    controller.openThread(4);
-    await controller.opened();
-
-    for (const width of [1, 8, 40, 46, 99, 100, 149, 150, 160, 200]) {
-      for (const overlay of ["", "?", "/"]) {
-        if (overlay !== "") await controller.key(overlay);
-        const frame = controller.frame(width, 32);
-        expect(frame.lines).toHaveLength(32);
-
-        for (const line of frame.lines) {
-          expect(stringWidth(line.spans.map((span) => span.text).join(""))).toBe(width);
-        }
-
-        if (overlay !== "") await controller.key("escape");
-      }
-    }
-
-    const narrow = frameText(controller.frame(46, 30));
-    const medium = frameText(controller.frame(100, 30));
-    const wide = frameText(controller.frame(160, 30));
-    expect(narrow).not.toContain("Jump to");
-    expect(medium).toContain("Jump to");
-    expect(medium).not.toContain("1 thread · 0 tasks");
-    expect(wide).toContain("1 thread · 0 tasks");
-    expect(wide).toMatch(/Thread.*#4/);
-    expect(controller.state.thread?.root.id).toBe(4);
-  });
-
   test("jump resolves prefixed results locally and only searches plain words", async () => {
     const source = new FakeSource();
+    const search = source.search.bind(source);
+    const { promise: searched, resolve } = Promise.withResolvers<void>();
+
+    source.search = async (query) => {
+      const matches = await search(query);
+      resolve();
+
+      return matches;
+    };
+
     const { controller } = await loaded(source, false);
-    controller.frame(100, 30);
+    controller.resize(100);
     await controller.key("tab");
     const focus = controller.state.focus;
 
@@ -1316,7 +1297,7 @@ describe("interactive Watch layout and navigation", () => {
     expect(controller.state.jump?.results[0]?.label).toContain("#4");
     expect(source.searchCalls).toEqual([]);
     controller.updateInput("limiter");
-    await Bun.sleep(300);
+    await searched;
     expect(source.searchCalls).toEqual(["limiter"]);
     await controller.key("escape");
 
@@ -1401,12 +1382,9 @@ describe("interactive Watch layout and navigation", () => {
     expect(needs).toEqual(["task:5"]);
     expect(results?.some(({ key }) => key === "task:7")).toBe(false);
 
-    const spans = controller.frame(160, 36).lines.flatMap((entry) => entry.spans);
+    const visible = await liveText(controller, 160, 36);
 
-    expect(spans).toContainEqual(expect.objectContaining({ text: "● ", role: "positive" }));
-    expect(spans).toContainEqual(expect.objectContaining({ text: " LEAD ", role: "chip" }));
-    expect(spans).toContainEqual(expect.objectContaining({ text: "holding ", role: "muted" }));
-    expect(spans).toContainEqual(expect.objectContaining({ text: "#6", role: "accent" }));
+    expect(visible).toMatch(/● .*LEAD.*holding #6/);
 
     await controller.key("escape");
   });
@@ -1430,15 +1408,15 @@ describe("interactive Watch layout and navigation", () => {
     };
 
     const { controller } = await loaded(source, false);
-    const frame = () => frameText(controller.frame(65, 20));
+    const frame = () => liveText(controller, 65, 20);
 
     await controller.key("a");
-    expect(frame()).toContain("○ worker-2");
+    expect(await frame()).toContain("○ worker-2");
     await controller.key("down");
     await controller.key("return");
     expect(reads).toEqual([["worker-2", null]]);
-    expect(frame()).toContain("dm owner + worker-2");
-    expect(frame()).toContain("A short DM.");
+    expect(await frame()).toContain("dm owner + worker-2");
+    expect(await frame()).toContain("A short DM.");
     await controller.key("return");
     await controller.opened();
     expect(source.opened).toEqual([42]);
@@ -1468,7 +1446,7 @@ describe("interactive Watch layout and navigation", () => {
 
     await controller.key("a");
     await controller.key("return");
-    expect(frameText(controller.frame(60, 20))).toContain("Loading messages…");
+    expect(await liveText(controller, 60, 20)).toContain("Loading messages…");
     await controller.key("f5");
     expect(reads).toEqual([["worker-1", null, 10]]);
 
@@ -1484,7 +1462,7 @@ describe("interactive Watch layout and navigation", () => {
     expect(controller.state.agent?.messages.map(({ id }) => id)).toEqual([
       60, 59, 58, 57, 56, 55, 54, 53, 52, 51,
     ]);
-    expect(frameText(controller.frame(60, 20))).not.toContain("Older messages");
+    expect(await liveText(controller, 60, 20)).not.toContain("Older messages");
   });
 
   test("browses private channels using the board's scoped thread read", async () => {
@@ -1503,7 +1481,7 @@ describe("interactive Watch layout and navigation", () => {
     ];
 
     const { controller } = await loaded(source, false);
-    const frame = () => frameText(controller.frame(60, 20));
+    const frame = () => liveText(controller, 60, 20);
 
     source.threads = async function (channel?: string | null) {
       reads.push(channel ?? "");
@@ -1512,11 +1490,11 @@ describe("interactive Watch layout and navigation", () => {
     };
 
     await controller.key("c");
-    expect(frame()).toContain("# dm-owner-worker private");
+    expect(await frame()).toContain("# dm-owner-worker private");
     await controller.key("down");
     await controller.key("return");
     expect(reads).toEqual(["dm-owner-worker"]);
-    expect(frame()).toContain("Add a rate limiter");
+    expect(await frame()).toContain("Add a rate limiter");
     await controller.key("return");
     await controller.opened();
     await controller.key("escape");
@@ -1586,12 +1564,13 @@ describe("on OpenTUI", () => {
     await controller.opened();
 
     const reports: string[] = [];
+    const theme = loadTheme("ocean", {});
 
     mount(
       tui,
       setup.renderer,
       controller,
-      loadTheme("ocean", {}),
+      theme,
       (state, text) => reports.push(`${state} ${text}`),
       () => {
         quit = true;
@@ -1644,8 +1623,10 @@ describe("on OpenTUI", () => {
       .captureSpans()
       .lines[0]?.spans.map((part) => part.bg.toInts().slice(0, 3));
 
-    expect(surface).toContainEqual([11, 16, 32]);
-    expect(reports.some((report) => report.includes("fix-auth"))).toBe(true);
+    expect(surface).toContainEqual(
+      themeColor(tui, theme.styles.text.bg, true).toInts().slice(0, 3),
+    );
+    expect(reports).toContain("blocked fix-auth: 1 ping");
 
     setup.mockInput.pressEscape();
     await until(() => input() === undefined);

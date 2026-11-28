@@ -18,12 +18,16 @@ import {
 
 import type { BoardClient } from "../client";
 import { safeText } from "./cells";
+import { author, plainSummary } from "./content-format";
 import type { WatchPlace } from "./control";
+import { layoutFor, type WatchLayout } from "./layout";
 import {
   TASK_LABELS,
   type Choice,
   type Form,
   type OwnerAction,
+  assignableAgents,
+  deletableMessage,
   draftKey,
   ownerActions,
   writable,
@@ -47,7 +51,6 @@ import {
   directRecipient,
   initialState,
   needsYou,
-  orderedAgents,
   pendingFeedTargets,
   pingCount,
   pingLabel,
@@ -61,7 +64,6 @@ import {
 } from "./model";
 import type { ProgramState } from "./program-status";
 import { type SelectableRow, stackedGroups } from "./stacked";
-import { type Frame, type ThemePicker, render } from "./ui/presentation";
 
 /** The reads the watch needs. `BoardClient` has them all. */
 export interface WatchSource {
@@ -124,7 +126,6 @@ export interface WatchViewport {
   scroll?: number;
   channelScroll?: number;
   helpScroll?: number;
-  selection?: { key: string; index: number; line: number } | null;
 }
 
 function message(cause: unknown): string {
@@ -178,15 +179,7 @@ function loadedTasks(
 
 type Location = Pick<
   WatchState,
-  | "screen"
-  | "section"
-  | "channel"
-  | "agent"
-  | "selected"
-  | "selectedIndex"
-  | "anchor"
-  | "scroll"
-  | "focus"
+  "screen" | "section" | "channel" | "agent" | "selected" | "selectedIndex" | "scroll" | "focus"
 >;
 
 const GENERAL = "general";
@@ -237,7 +230,7 @@ export class WatchController {
 
   private channelRequest = 0;
 
-  private width = 0;
+  private layout: WatchLayout = "narrow";
 
   private readonly channels = new Map<string, ChannelView>();
 
@@ -440,16 +433,24 @@ export class WatchController {
   }
 
   /**
-   * Live events from the board: they join the activity list at once, and the board is read again
-   * after `debounceMs`, once for a burst. Resolves when that read is done.
+   * Live events join activity at once. Changes from a burst trigger one board read after
+   * `debounceMs`. Refused takes only update activity.
    */
   events(events: BoardEvent[]): Promise<void> {
-    if (this.signedOut) return Promise.resolve();
+    if (this.signedOut || events.length === 0) return Promise.resolve();
 
     this.live = true;
     this.state.activity = addActivity(this.state.activity, events, this.state.compact);
 
-    if (this.state.doneStatus !== "idle" && events.some(({ type }) => type.startsWith("task."))) {
+    const changed = events.filter(({ type }) => type !== "task.take_refused");
+
+    if (changed.length === 0) {
+      this.onChange();
+
+      return this.pending ?? Promise.resolve();
+    }
+
+    if (this.state.doneStatus !== "idle" && changed.some(({ type }) => type.startsWith("task."))) {
       this.completedDirty = true;
     }
 
@@ -534,12 +535,13 @@ export class WatchController {
   private paneAvailable(pane: Focus): boolean {
     const { screen, threadFrom } = this.state;
 
-    if (pane === "sidebar") return screen === "sidebar" || this.width >= 100;
+    if (pane === "sidebar") return screen === "sidebar" || this.layout !== "narrow";
 
     if (pane === "thread") return screen === "thread";
 
     return (
-      screen !== "sidebar" && (screen !== "thread" || (threadFrom !== null && this.width >= 150))
+      screen !== "sidebar" &&
+      (screen !== "thread" || (threadFrom !== null && this.layout === "split"))
     );
   }
 
@@ -713,6 +715,8 @@ export class WatchController {
 
       const staticRoot = pane === "thread" && item === `message:${this.state.thread?.root.id}`;
 
+      if (key === "d" && staticRoot) return this.askToDelete(this.state.thread?.root);
+
       if (item !== undefined && !staticRoot) {
         const keys = this.paneKeys(pane);
 
@@ -765,7 +769,7 @@ export class WatchController {
 
     if (assign === null || snapshot === null) return "none";
 
-    const agents = orderedAgents(snapshot.agents);
+    const agents = assignableAgents(snapshot.agents, snapshot.status.me.name);
 
     const position =
       key === "anyone" ? 0 : agents.findIndex(({ name }) => key === `agent:${name}`) + 1;
@@ -789,6 +793,27 @@ export class WatchController {
     this.state.action = null;
     this.closeJump();
     this.state.confirmation = { action: "take", id: task.id, label: `Take #${task.id}? y/n` };
+
+    return "redraw";
+  }
+
+  private askToDelete(selected: Message | undefined): KeyResult {
+    const { snapshot, thread } = this.state;
+
+    if (
+      this.writer === undefined ||
+      !writable(snapshot?.status) ||
+      thread === null ||
+      !deletableMessage(selected, thread.task)
+    ) {
+      return "none";
+    }
+
+    this.state.confirmation = {
+      action: "delete",
+      id: selected.id,
+      label: `Delete message #${selected.id}? y/n`,
+    };
 
     return "redraw";
   }
@@ -864,7 +889,7 @@ export class WatchController {
         previous === "none" &&
         name === "escape" &&
         !this.state.compact &&
-        this.width < 100 &&
+        this.layout === "narrow" &&
         ["channel", "pings", "tasks", "agents", "channels"].includes(this.state.screen)
       ) {
         return this.show("sidebar");
@@ -873,22 +898,22 @@ export class WatchController {
       return previous;
     }
 
-    if (name === "tab" && this.width >= 100) return this.cycleFocus(shift);
+    if (name === "tab" && this.layout !== "narrow") return this.cycleFocus(shift);
 
     switch (name) {
       case "h":
-        if (this.width < 100) return this.show("sidebar");
+        if (this.layout === "narrow") return this.show("sidebar");
         break;
       case "p":
         return this.show("pings");
       case "T":
         return this.showTasks();
       case "a":
-        return this.width >= 100 && !this.state.compact
+        return this.layout !== "narrow" && !this.state.compact
           ? this.focusSidebarGroup("agent")
           : this.show("agents");
       case "c":
-        return this.width >= 100 && !this.state.compact
+        return this.layout !== "narrow" && !this.state.compact
           ? this.focusSidebarGroup("channel")
           : this.showChannels();
       case "[":
@@ -947,13 +972,7 @@ export class WatchController {
         case "d": {
           if (focus === "feed" && screen === "agent") return this.messageAgent(true);
 
-          const selected = focus === "thread" ? this.selectedMessage() : undefined;
-
-          if (selected !== undefined && !selected.deleted) {
-            this.state.confirmation = { action: "delete", id: selected.id, label: "Delete? y/n" };
-
-            return "redraw";
-          }
+          if (focus === "thread") return this.askToDelete(this.selectedMessage());
 
           break;
         }
@@ -1014,9 +1033,12 @@ export class WatchController {
   activeFocus(): WatchState["focus"] {
     const { focus, screen, threadFrom } = this.state;
 
-    if (screen === "sidebar" || (this.width >= 100 && focus === "sidebar")) return "sidebar";
+    if (screen === "sidebar" || (this.layout !== "narrow" && focus === "sidebar")) return "sidebar";
 
-    if (screen === "thread" && (threadFrom === null || this.width < 150 || focus === "thread")) {
+    if (
+      screen === "thread" &&
+      (threadFrom === null || this.layout !== "split" || focus === "thread")
+    ) {
       return "thread";
     }
 
@@ -1036,7 +1058,6 @@ export class WatchController {
 
     this.state.taskFilter = filter;
     this.state.scroll = 0;
-    this.state.anchor = null;
     this.select(null, 0);
     this.reconcileSelection();
 
@@ -1048,7 +1069,9 @@ export class WatchController {
   private cycleFocus(reverse: boolean): KeyResult {
     const { screen } = this.state;
     const panes: WatchState["focus"][] = ["sidebar"];
-    const replaced = screen === "thread" && (this.width < 150 || this.state.threadFrom === null);
+
+    const replaced =
+      screen === "thread" && (this.layout !== "split" || this.state.threadFrom === null);
 
     if (!replaced) panes.push("feed");
 
@@ -1492,12 +1515,17 @@ export class WatchController {
 
     if (id === undefined) return undefined;
 
-    const { snapshot, thread, channel } = this.state;
+    if (this.activeFocus() === "thread") return this.state.thread?.task ?? undefined;
 
-    if (this.activeFocus() === "thread") return thread?.task ?? undefined;
+    return this.taskAt(id);
+  }
+
+  private taskAt(id: number): Task | undefined {
+    const { snapshot, thread, channel } = this.state;
 
     return (
       snapshot?.tasks.find((task) => task.id === id) ??
+      (thread?.task?.id === id ? thread.task : undefined) ??
       channel?.threads?.find(({ task }) => task?.id === id)?.task ??
       snapshot?.pending.find(({ task }) => task?.id === id)?.task ??
       undefined
@@ -1523,7 +1551,7 @@ export class WatchController {
     const choices = this.allowedActions(task).map((action) => ({
       action,
       id: task.id,
-      label: TASK_LABELS[action],
+      label: action === "reopen" && task.state === "taken" ? "Clear hold" : TASK_LABELS[action],
     }));
 
     if (choices.length === 0) return "none";
@@ -1626,13 +1654,19 @@ export class WatchController {
       }
 
       case "take":
-        return task === undefined ? "none" : this.takeTask(task.id);
+        return task?.id === id && this.allowedActions(task).includes("take")
+          ? this.takeTask(id)
+          : "none";
       case "assign":
         this.state.assign = { id, index: 0 };
 
         return "redraw";
       case "reopen":
-        this.state.confirmation = { action, id, label: `Reopen #${id}? y/n` };
+        this.state.confirmation = {
+          action,
+          id,
+          label: task?.state === "taken" ? `Clear the hold on #${id}? y/n` : `Reopen #${id}? y/n`,
+        };
 
         return "redraw";
     }
@@ -1661,7 +1695,7 @@ export class WatchController {
       return "redraw";
     }
 
-    const agents = orderedAgents(snapshot.agents);
+    const agents = assignableAgents(snapshot.agents, snapshot.status.me.name);
 
     if (step !== 0) {
       assign.index = clampIndex(assign.index + step, agents.length + 1);
@@ -1695,7 +1729,13 @@ export class WatchController {
 
     const { action, id, assignee } = confirmation;
 
-    if (action === "take") return this.takeTask(id);
+    if (action === "take") {
+      const task = this.taskAt(id);
+
+      return task !== undefined && this.allowedActions(task).includes("take")
+        ? this.takeTask(id)
+        : "redraw";
+    }
 
     return this.writeAction(async () => {
       switch (action) {
@@ -1864,10 +1904,9 @@ export class WatchController {
   }
 
   private location(): Location {
-    const { screen, section, channel, agent, selected, selectedIndex, anchor, scroll, focus } =
-      this.state;
+    const { screen, section, channel, agent, selected, selectedIndex, scroll, focus } = this.state;
 
-    return { screen, section, channel, agent, selected, selectedIndex, anchor, scroll, focus };
+    return { screen, section, channel, agent, selected, selectedIndex, scroll, focus };
   }
 
   private visit(screen: WatchState["screen"]): void {
@@ -1881,7 +1920,6 @@ export class WatchController {
     this.state.agent = null;
     this.state.selected = null;
     this.state.selectedIndex = 0;
-    this.state.anchor = null;
     this.state.scroll = 0;
     this.state.focus = screen === "sidebar" ? "sidebar" : "feed";
   }
@@ -1938,7 +1976,6 @@ export class WatchController {
       // Selection can move in the main pane while a thread is open beside it.
       previous.selected = this.state.selected;
       previous.selectedIndex = this.state.selectedIndex;
-      previous.anchor = this.state.anchor;
       previous.scroll = this.state.scroll;
     }
 
@@ -1999,7 +2036,6 @@ export class WatchController {
       agent: null,
       selected: null,
       selectedIndex: 0,
-      anchor: null,
       scroll: 0,
       focus: "feed",
     });
@@ -2200,15 +2236,23 @@ export class WatchController {
   }
 
   private jumpMessages(messages: Message[]): JumpResult[] {
+    const viewer = this.state.snapshot?.status.me.name ?? "";
+
     return messages
       .filter(({ deleted }) => !deleted)
       .slice(0, 5)
-      .map((entry) => ({
-        group: "Messages",
-        key: `message:${entry.id}`,
-        label: `${entry.author} ${channelLabel(entry.channel)} · ${entry.body}`,
-        target: { kind: "thread", id: entry.root ?? entry.id },
-      }));
+      .map((entry) => {
+        const sender = author(entry.author, viewer)
+          .map(({ text }) => text)
+          .join("");
+
+        return {
+          group: "Messages",
+          key: `message:${entry.id}`,
+          label: `${sender} ${channelLabel(entry.channel)} · ${plainSummary(entry.body)}`,
+          target: { kind: "thread", id: entry.root ?? entry.id },
+        };
+      });
   }
 
   private jumpResults(query: string): JumpResult[] {
@@ -2322,7 +2366,7 @@ export class WatchController {
 
         return [
           {
-            group: "Channels",
+            group: row.kind === "direct" ? "Direct" : "Channels",
             key: row.key,
             label: row.label,
             target: { kind: "channel", name: row.channel.name },
@@ -2424,16 +2468,16 @@ export class WatchController {
   }
 
   resize(width: number): void {
-    this.width = Math.max(1, width);
+    this.layout = layoutFor(width);
 
-    if (width >= 100 && this.state.screen === "sidebar") {
+    if (this.layout !== "narrow" && this.state.screen === "sidebar") {
       this.back();
       this.state.focus = "sidebar";
     }
   }
 
   /** Records layout offsets without depending on the renderer used to measure a pane. */
-  syncViewport({ scroll, channelScroll, helpScroll, selection }: WatchViewport): void {
+  syncViewport({ scroll, channelScroll, helpScroll }: WatchViewport): void {
     if (this.state.helpScroll !== null) {
       if (helpScroll !== undefined) this.state.helpScroll = helpScroll;
 
@@ -2449,27 +2493,6 @@ export class WatchController {
     }
 
     if (scroll !== undefined) this.state.scroll = scroll;
-
-    if (selection != null && this.activeFocus() === "feed" && this.mainScreen() !== "channel") {
-      this.state.anchor = { key: selection.key, line: selection.line };
-      this.select(selection.key, selection.index);
-    }
-  }
-
-  frame(width: number, height: number, picker?: ThemePicker): Frame {
-    this.resize(width);
-    const frame = render(this.state, this.now(), width, height, picker);
-
-    if (picker === undefined) {
-      this.syncViewport({
-        scroll: frame.scroll,
-        channelScroll: frame.channelScroll,
-        helpScroll: frame.scroll,
-        selection: frame.selection,
-      });
-    }
-
-    return frame;
   }
 
   /** What the tab should say: blocked while pings wait, idle otherwise. */

@@ -436,6 +436,61 @@ describe("beachbar against a local Worker", () => {
     }
   }, 30_000);
 
+  test("Watch filters completed tasks, creates channels, and messages an agent", async () => {
+    const owner = openSavedBoard(ownerEnv).client;
+    const agent = boardFromEnv(agentEnv);
+
+    if (agent === null) throw new Error("Expected the test worker token.");
+
+    const controller = new WatchController(owner, { writer: owner });
+
+    try {
+      await controller.load();
+
+      const render = () =>
+        controller.frame(46, 36).lines.map((row) => row.spans.map((span) => span.text).join(""));
+
+      render();
+      await controller.key("T");
+      await controller.key("3");
+      expect(controller.state.taskFilter).toBe("done");
+      expect(render().join("\n")).toContain("Add a rate limiter");
+
+      await controller.key("C");
+      await controller.submit("watch-review");
+      expect(controller.state.channel?.name).toBe("watch-review");
+      expect(await owner.channels()).toContainEqual(
+        expect.objectContaining({ name: "watch-review" }),
+      );
+      await controller.key("]");
+      expect(controller.state.channel?.name).not.toBe("watch-review");
+
+      await controller.key("a");
+
+      const workerIndex = sidebarRows(controller.state)
+        .filter((row) => row.kind === "agent")
+        .findIndex((row) => row.agent.name === "worker-1");
+
+      expect(workerIndex).toBeGreaterThanOrEqual(0);
+
+      for (let row = 0; row < workerIndex; row += 1) await controller.key("down");
+
+      await controller.key("return");
+      await controller.key("n");
+      await controller.submit("Watch agent profile integration.");
+
+      const channel = controller.state.channel?.name;
+
+      if (channel === undefined) throw new Error("Expected Watch to open the direct channel.");
+
+      expect((await agent.threads(channel, 50)).map(({ root }) => root.body)).toContain(
+        "Watch agent profile integration.",
+      );
+    } finally {
+      controller.stop();
+    }
+  }, 30_000);
+
   test("revoked tokens are refused", async () => {
     const tokens = z
       .object({ data: z.array(z.object({ id: z.string(), agent: z.string() })) })

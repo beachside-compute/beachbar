@@ -15,7 +15,7 @@ import {
 } from "@beachside-internal/beachbar-protocol";
 
 import { flat } from "./cells";
-import type { ActionPanel } from "./management";
+import { type ActionPanel, writable } from "./management";
 
 /** How long a holder can be silent before the watch marks its task stale when takeover is off. */
 const STALE_HINT_MS = 15 * 60_000;
@@ -86,6 +86,10 @@ export type Screen =
 
 export type Focus = "sidebar" | "feed" | "thread";
 
+export const TASK_FILTERS = ["open", "taken", "done", "all"] as const;
+
+export type TaskFilter = (typeof TASK_FILTERS)[number];
+
 export interface ChannelView {
   name: string;
   threads: ThreadSummary[] | null;
@@ -130,6 +134,11 @@ export interface AgentView {
   error: string | null;
 }
 
+export type AgentRow =
+  | { kind: "holding"; key: string; target: number; task: Task | undefined }
+  | { kind: "message"; key: string; target: number; message: Message }
+  | { kind: "older"; key: string; older: number };
+
 export const AGENT_PAGE_SIZE = 50;
 
 /** `signed-out` is final: the token was refused, and the watch stops reading the board. */
@@ -139,6 +148,7 @@ export interface WatchState {
   screen: Screen;
   compact: boolean;
   focus: Focus;
+  taskFilter: TaskFilter;
   sidebarIndex: number;
   threadIndex: number;
   threadId: number | null;
@@ -182,6 +192,7 @@ export function initialState(compact: boolean): WatchState {
     screen: compact ? "board" : "channel",
     compact,
     focus: "feed",
+    taskFilter: "all",
     sidebarIndex: 0,
     threadIndex: 0,
     threadId: null,
@@ -367,13 +378,67 @@ export function staleByTime(task: Task, snapshot: Snapshot, now: number): boolea
 }
 
 export function needsYou(task: Task, snapshot: Snapshot, now: number): boolean {
-  return task.assignee === snapshot.status.me.name || staleByTime(task, snapshot, now);
+  return (
+    task.state !== "done" &&
+    (task.assignee === snapshot.status.me.name || staleByTime(task, snapshot, now))
+  );
 }
 
-export function taskRows(snapshot: Snapshot, now: number): Task[] {
-  return activeTasks(snapshot).sort(
+export function taskRows(snapshot: Snapshot, now: number, filter: TaskFilter = "all"): Task[] {
+  const active = activeTasks(snapshot).sort(
     (left, right) => Number(needsYou(right, snapshot, now)) - Number(needsYou(left, snapshot, now)),
   );
+
+  if (filter === "open" || filter === "taken")
+    return active.filter((task) => task.state === filter);
+
+  const completed = snapshot.tasks
+    .filter((task) => task.state === "done")
+    .sort((left, right) => (right.settledAt ?? 0) - (left.settledAt ?? 0) || right.id - left.id);
+
+  return filter === "done" ? completed : [...active, ...completed];
+}
+
+export function agentProfile(state: WatchState): Agent | undefined {
+  return state.snapshot?.agents.find(({ name }) => name === state.agent?.name);
+}
+
+export function agentRows(state: WatchState): AgentRow[] {
+  const agent = state.agent;
+
+  if (agent === null) return [];
+
+  const holding = agentProfile(state)?.holding ?? [];
+  const tasks = new Map(state.snapshot?.tasks.map((task) => [task.id, task]));
+
+  return [
+    ...holding.map((id): AgentRow => ({
+      kind: "holding",
+      key: `agent-task:${id}`,
+      target: id,
+      task: tasks.get(id),
+    })),
+    ...agent.messages.map((message): AgentRow => ({
+      kind: "message",
+      key: `agent-message:${message.id}`,
+      target: message.root ?? message.id,
+      message,
+    })),
+    ...(agent.next === null
+      ? []
+      : [{ kind: "older", key: "agent-older", older: agent.next } as const]),
+  ];
+}
+
+export function agentRecipient(state: WatchState): string | null {
+  const status = state.snapshot?.status;
+  const name = agentProfile(state)?.name;
+
+  if (!writable(status) || status === undefined || name === undefined) return null;
+
+  const recipient = baseOf(name);
+
+  return recipient === baseOf(status.me.name) ? null : recipient;
 }
 
 export function directRecipient(channel: string, me: string): string | null {

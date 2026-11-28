@@ -14,7 +14,6 @@ export interface Line {
   spans: Span[];
   selected: boolean;
   bar?: StyleRole;
-  cursor?: boolean;
 }
 
 export const span = (text: string, role: StyleRole = "text"): Span => ({ text, role });

@@ -7,7 +7,14 @@ import { BoardError } from "@beachside-internal/beachbar-protocol";
 
 import { COMMANDS, GLOBAL_FLAGS } from "../src/commands";
 import { complete } from "../src/completion";
-import { addRex, installedPack, removeRex, rexPaths, rexStatus } from "../src/integrations";
+import {
+  addRex,
+  installedPack,
+  previewRexOutput,
+  removeRex,
+  rexPaths,
+  rexStatus,
+} from "../src/integrations";
 import { chooseLocations, setupSkill, skillLocations } from "../src/skill";
 
 function scratch(): string {
@@ -95,6 +102,26 @@ describe("beachbar integrations add rex", () => {
     await expect(install).rejects.toBe(validationError);
     expect(readFileSync(paths.init, "utf8")).toBe(init);
     expect(readFileSync(paths.pack, "utf8")).toBe(pack);
+  });
+});
+
+describe("Rex terminal excerpts", () => {
+  test("removes controls and provides the exact printable excerpt for preview", () => {
+    const wide = "深".repeat(35);
+    const output = previewRexOutput(`\u001b[31m build passed \u001b[0m\r\n\t${wide}\n`, {});
+
+    expect(output.body).toBe(`build passed \n  ${wide}`);
+    expect(output.lines).toEqual(["build passed ", `  ${"深".repeat(31)}`, "深".repeat(4)]);
+  });
+
+  test("rejects Beachbar credentials before displaying a preview", () => {
+    const boardToken = ["bbr_", "a".repeat(43)].join("");
+
+    expect(() => previewRexOutput(`export BEACHBAR_TOKEN=${boardToken}`, {})).toThrow("credential");
+    expect(() => previewRexOutput("escaped sentinel", { BEACHBAR_ADMIN_KEY: "sentinel" })).toThrow(
+      "credential",
+    );
+    expect(() => previewRexOutput("\x1b[31m\x1b[0m", {})).toThrow("empty");
   });
 });
 

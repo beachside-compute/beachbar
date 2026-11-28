@@ -31,6 +31,7 @@ export const STYLE_ROLES = [
   "warn",
   "error",
   "selected",
+  "cursor",
   "surface",
   "badge",
   "chip",
@@ -83,6 +84,7 @@ const terminal: ThemeStyles = {
   warn: { fg: 3 },
   error: { fg: 1, bold: true },
   selected: { reverse: true },
+  cursor: { bg: 237 },
   surface: {},
   badge: { fg: 3, reverse: true, bold: true },
   chip: { reverse: true },
@@ -108,6 +110,16 @@ interface Palette {
 
 function colorTheme(palette: Palette): ThemeStyles {
   const ink = (fg: string, bold = false) => ({ fg, bg: palette.background, bold });
+  const surface = palette.surface ?? palette.background;
+
+  const cursor = [1, 3, 5].map((offset) => {
+    const base = Number.parseInt(surface.slice(offset, offset + 2), 16);
+    const foreground = Number.parseInt(palette.text.slice(offset, offset + 2), 16);
+
+    return Math.round(base + 0.05 * (foreground - base))
+      .toString(16)
+      .padStart(2, "0");
+  });
 
   return {
     text: ink(palette.text),
@@ -121,7 +133,8 @@ function colorTheme(palette: Palette): ThemeStyles {
     warn: ink(palette.warn ?? palette.ping),
     error: ink(palette.error, true),
     selected: { fg: palette.heading, bg: palette.selection },
-    surface: { fg: palette.text, bg: palette.surface ?? palette.background },
+    cursor: { fg: palette.text, bg: `#${cursor.join("")}` },
+    surface: { fg: palette.text, bg: surface },
     badge: { fg: palette.background, bg: palette.ping, bold: true },
     chip: { fg: palette.text, bg: palette.selection },
     code: { fg: palette.heading, bg: palette.selection },
@@ -144,6 +157,7 @@ const BUILT_IN = new Map<string, ThemeStyles>(
       warn: { bold: true },
       error: { bold: true },
       selected: { reverse: true },
+      cursor: { reverse: true },
       surface: {},
       badge: { reverse: true, bold: true },
       chip: { reverse: true },

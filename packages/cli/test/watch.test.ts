@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type {
   Agent,
   BoardEvent,
+  Channel,
   Message,
   Status,
   Task,
@@ -18,12 +19,12 @@ import stringWidth from "string-width";
 import { BoardError } from "@beachside-internal/beachbar-protocol";
 
 import { cells, safeText } from "../src/watch/cells";
-import { type WatchSource, WatchController } from "../src/watch/controller";
+import { type WatchSource, type WatchWriter, WatchController } from "../src/watch/controller";
 import { ownerActions } from "../src/watch/management";
 import { watchOnce } from "../src/watch/run";
 import { programStatus, sequence } from "../src/watch/program-status";
 import { BUILT_IN_THEMES, loadTheme } from "../src/watch/theme";
-import { pingCount, rows } from "../src/watch/model";
+import { agentProfile, agentRows, pingCount, rows, taskRows } from "../src/watch/model";
 import { frameText, wrap } from "../src/watch/view";
 
 const NOW = 1_800_000_000_000;
@@ -204,6 +205,26 @@ async function loaded(source = new FakeSource(), compact = true) {
   controller.connection("live");
 
   return { controller, source };
+}
+
+function fakeWriter(overrides: Partial<WatchWriter>): WatchWriter {
+  const unexpected = async (): Promise<never> => {
+    throw new Error("Unexpected Watch write");
+  };
+
+  return {
+    addTask: unexpected,
+    assign: unexpected,
+    createChannel: unexpected,
+    deleteMessage: unexpected,
+    dm: unexpected,
+    done: unexpected,
+    post: unexpected,
+    release: unexpected,
+    reopen: unexpected,
+    take: unexpected,
+    ...overrides,
+  };
 }
 
 describe("beachbar watch", () => {
@@ -959,6 +980,213 @@ describe("Watch owner actions", () => {
 });
 
 describe("interactive Watch layout and navigation", () => {
+  test("loads and selects completed tasks through the four task filters", async () => {
+    const source = new FakeSource();
+    const read: string[] = [];
+    source.tasks = async (state) => {
+      read.push(state);
+
+      const tasks = [
+        task(1, "open", "Open task"),
+        task(2, "taken", "Taken task", "worker-1"),
+        { ...task(3, "done", "Completed task"), settledAt: NOW },
+      ];
+
+      return tasks.filter((entry) => entry.state === state);
+    };
+
+    const { controller } = await loaded(source, false);
+    const snapshot = controller.state.snapshot;
+
+    if (snapshot === null) throw new Error("Watch did not load");
+
+    expect(read).toEqual(["open", "taken", "done"]);
+    await controller.key("T");
+    expect(controller.state.taskFilter).toBe("all");
+    expect(taskRows(snapshot, NOW, controller.state.taskFilter).map(({ id }) => id)).toEqual([
+      2, 1, 3,
+    ]);
+
+    await controller.key("right");
+    expect(controller.state.taskFilter).toBe("open");
+    expect(controller.state.selected).toBe("task:1");
+    await controller.key("2");
+    expect(controller.state.taskFilter).toBe("taken");
+    expect(controller.state.selected).toBe("task:2");
+    await controller.key("right");
+    expect(controller.state.taskFilter).toBe("done");
+    expect(controller.state.selected).toBe("task:3");
+    await controller.key("return");
+    await controller.opened();
+    expect(source.opened).toEqual([3]);
+    await controller.key("escape");
+    expect(controller.state.taskFilter).toBe("done");
+    expect(controller.state.selected).toBe("task:3");
+  });
+
+  test("reconciles task state changes across parallel reads and stale read fallbacks", async () => {
+    const source = new FakeSource();
+    const open = task(1, "open", "Recently taken");
+    const taken = task(2, "taken", "Recently completed", "worker-1");
+    const recentlyTaken = { ...open, state: "taken", holder: "worker-2", takenAt: NOW } as const;
+    const completed = { ...taken, state: "done", settledAt: NOW } as const;
+    const reopened = { ...taken, state: "open", holder: null, takenAt: null } as const;
+    let stage = "initial";
+
+    source.tasks = async (state) => {
+      if (stage === "initial") {
+        if (state === "open") return [open];
+
+        if (state === "taken") return [taken];
+
+        return [];
+      }
+
+      if (stage === "settle") {
+        if (state === "open")
+          throw new BoardError("UNAVAILABLE", "flaky", "Open tasks unavailable");
+
+        if (state === "taken") return [recentlyTaken, taken];
+
+        return [completed];
+      }
+
+      if (state === "done") throw new BoardError("UNAVAILABLE", "flaky", "Done tasks unavailable");
+
+      return state === "open" ? [reopened] : [recentlyTaken];
+    };
+
+    const { controller } = await loaded(source, false);
+    const tasks = () => controller.state.snapshot?.tasks.map(({ id, state }) => [id, state]).sort();
+    stage = "settle";
+    await controller.load();
+    expect(tasks()).toEqual([
+      [1, "taken"],
+      [2, "done"],
+    ]);
+    stage = "reopen";
+    await controller.load();
+    expect(tasks()).toEqual([
+      [1, "taken"],
+      [2, "open"],
+    ]);
+  });
+
+  test("opens an agent's held task and starts or visits their direct channel", async () => {
+    const source = new FakeSource();
+    source.statusValue.me = { ...source.statusValue.me, name: "owner", role: "owner" };
+    const writes: Array<[string, string]> = [];
+
+    const channel = {
+      name: "dm:owner:worker-1",
+      visibility: "private",
+      createdBy: "owner",
+      members: ["owner", "worker-1"],
+    } as const;
+
+    const channels = await source.channels();
+    source.channels = async () => channels;
+
+    const writer = fakeWriter({
+      dm: async (recipient, body) => {
+        writes.push([recipient, body]);
+        channels.push({ ...channel, members: [...channel.members] });
+
+        return {
+          message: { ...message(21, "owner", body), channel: channel.name },
+          task: null,
+          warnings: [],
+        };
+      },
+    });
+
+    const controller = new WatchController(source, { now: () => NOW, writer });
+    await controller.load();
+    await controller.key("a");
+    await controller.key("return");
+    expect(agentProfile(controller.state)?.lastSeen).toBe(NOW - MINUTE);
+    expect(agentRows(controller.state)[0]?.key).toBe("agent-task:4");
+    await controller.key("return");
+    await controller.opened();
+    expect(source.opened).toEqual([4]);
+    await controller.key("escape");
+
+    await controller.key("n");
+    expect(controller.state.action).toMatchObject({
+      kind: "input",
+      form: { action: "dm", recipient: "worker-1" },
+    });
+    await controller.key("escape");
+    await controller.key("d");
+    expect(controller.state.action).toMatchObject({ kind: "input", form: { action: "dm" } });
+    await controller.submit("Please check the handoff");
+    expect(controller.state.channel?.name).toBe(channel.name);
+    expect(writes).toEqual([["worker-1", "Please check the handoff"]]);
+    await controller.key("escape");
+    await controller.key("d");
+    expect(controller.state.channel?.name).toBe(channel.name);
+    expect(controller.state.action).toBeNull();
+    expect(writes).toHaveLength(1);
+
+    source.statusValue.me.role = "worker";
+    await controller.load();
+    await controller.key("escape");
+    expect(await controller.key("n")).toBe("none");
+    expect(writes).toHaveLength(1);
+  });
+
+  test("creates a channel from the channel list and cycles open and private channels", async () => {
+    const source = new FakeSource();
+    source.statusValue.me = { ...source.statusValue.me, name: "owner", role: "owner" };
+
+    const channels: Channel[] = [
+      ...(await source.channels()),
+      { name: "website", visibility: "private", createdBy: "owner", members: ["owner"] },
+    ];
+
+    source.channels = async () => channels;
+    const writes: Array<[string, boolean, string[]]> = [];
+
+    const writer = fakeWriter({
+      createChannel: async (name, isPrivate, members) => {
+        writes.push([name, isPrivate, members]);
+        const channel: Channel = { name, visibility: "open", createdBy: "owner", members };
+        channels.push(channel);
+
+        return channel;
+      },
+    });
+
+    const controller = new WatchController(source, { now: () => NOW, writer });
+
+    await controller.load();
+    await controller.key("c");
+    expect(controller.state.selected).toBe("channel:general");
+    await controller.key("n");
+    expect(controller.state.action).toMatchObject({
+      kind: "input",
+      form: { action: "createChannel" },
+    });
+    await controller.submit("Invalid channel");
+    expect(controller.state.actionError).toMatch(/^Bad channel name/);
+    expect(writes).toEqual([]);
+    await controller.submit("#design");
+    expect(writes).toEqual([["design", false, []]]);
+    expect(controller.state.channel?.name).toBe("design");
+    await controller.key("]");
+    expect(controller.state.channel?.name).toBe("website");
+    await controller.key("[");
+    expect(controller.state.channel?.name).toBe("design");
+    await controller.key("c");
+    expect(controller.state.selected).toBe("channel:design");
+
+    source.statusValue.me.role = "worker";
+    await controller.load();
+    expect(await controller.key("C")).toBe("none");
+    expect(await controller.key("n")).toBe("none");
+    expect(writes).toHaveLength(1);
+  });
+
   test("fits every pane and overlay at both width breakpoints", async () => {
     const { controller } = await loaded(new FakeSource(), false);
     controller.openThread(4);
@@ -1014,6 +1242,26 @@ describe("interactive Watch layout and navigation", () => {
     expect(controller.state.jump).toBeNull();
     expect(controller.state.focus).toBe(focus);
     expect(source.peeks.every(Boolean)).toBe(true);
+  });
+
+  test("jump lists open and taken tasks before recently completed tasks", async () => {
+    const source = new FakeSource();
+
+    const tasks = [
+      { ...task(7, "done", "Earlier task"), settledAt: NOW - 2 * MINUTE },
+      task(6, "taken", "Taken task", "worker-1"),
+      { ...task(3, "done", "Latest task"), settledAt: NOW - MINUTE },
+      task(5, "open", "Open task"),
+    ];
+
+    source.tasks = async (state) => tasks.filter((entry) => entry.state === state);
+
+    const { controller } = await loaded(source, false);
+    await controller.key("/");
+
+    const jump = controller.state.jump?.results.filter((entry) => entry.group === "Tasks");
+
+    expect(jump?.map((entry) => entry.key)).toEqual(["task:5", "task:6", "task:3", "task:7"]);
   });
 
   test("opens an agent's visible messages and keeps the selection when leaving a thread", async () => {
@@ -1075,8 +1323,9 @@ describe("interactive Watch layout and navigation", () => {
     await controller.key("a");
     await controller.key("return");
 
-    for (let page = 0; page < 10; page += 1) await controller.key("pagedown");
+    for (let page = 0; page < 11; page += 1) await controller.key("pagedown");
 
+    expect(controller.state.selected).toBe("agent-older");
     expect(frameText(controller.frame(60, 20))).toContain("More messages · ⏎ load");
 
     const request = controller.key("return");
@@ -1152,6 +1401,12 @@ describe("on OpenTUI", () => {
     const controller = new WatchController(source, {
       now: () => NOW,
       writer: {
+        createChannel: async (name) => ({
+          name,
+          visibility: "open",
+          createdBy: "lead",
+          members: [],
+        }),
         addTask: async (_channel, body) => ({
           message: message(11, "syn", body),
           task: null,

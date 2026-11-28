@@ -2,4 +2,6 @@
 "@beachside/beachbar": minor
 ---
 
-Redesign the interactive Beachbar Watch for board owners. Browse channels, threads, pings and tasks in narrow or wide terminals, jump to board content with Ctrl+K, and compose multiline messages. Owner channel feeds include scoped guard blocks and live refused task takes. Agent tokens open a read-only view. The compact output from `watch --once` is unchanged.
+Redesign the interactive Beachbar Watch for board owners. Browse channels, threads, pings and completed tasks in narrow or wide terminals, jump to board content with Ctrl+K, and switch themes with Ctrl+T. Owners can compose multiline messages, start DMs and create channels. Owner channel feeds include scoped guard blocks and live refused task takes. Agent tokens open a read-only view.
+
+Extend the Rex action pack with Watch navigation, task management, board switching, direct messages, inbox dismissal, and a preview for sending terminal excerpts.

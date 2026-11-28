@@ -164,7 +164,7 @@ describe("Watch pane framing", () => {
     const rows = frameText(frame).split("\n");
 
     expect(rows[0]).toMatch(/^ my-local-board  #general▾ +1 ping +●$/);
-    expect(rows.some((row) => row.startsWith("▌›worker"))).toBe(true);
+    expect(rows.some((row) => row.startsWith("▌worker"))).toBe(true);
   });
 
   test.each([46, 100, 120, 170])("applies the same thread framing at %i columns", (width) => {
@@ -183,7 +183,95 @@ describe("Watch pane framing", () => {
     expect(rule).toMatch(/^─+$/);
     expect(gap.trim()).toBe("");
 
-    if (width < 100) expect(header).not.toContain("#43");
+    if (width < 100) {
+      expect(header).not.toContain("#43");
+      expect(rows[0]).toContain("#43");
+      expect(rows[0]).not.toContain("▾");
+    }
+  });
+
+  test("uses independent ping and focus treatments in the split layout", () => {
+    const state = ownerPreview();
+    state.screen = "thread";
+    state.threadFrom = "channel";
+    state.focus = "thread";
+    const width = 170;
+    const frame = render(state, NOW, width, 36);
+    const columns = frame.lines.flatMap((entry) => entry.spans);
+
+    expect(columns).toContainEqual(expect.objectContaining({ text: "▌", role: "ping" }));
+    expect(
+      columns.find(({ text, role }) => text === "▌" && role === "ping")?.background,
+    ).toBeUndefined();
+    expect(columns).toContainEqual(
+      expect.objectContaining({ text: "▌", role: "accent", background: "cursor" }),
+    );
+    expect(
+      columns.filter(({ text }) => text === "│").every(({ background }) => background !== "cursor"),
+    ).toBe(true);
+    expect(frameText(frame)).not.toContain("Message #general");
+    expect(frameText(frame).split("\n").at(-1)).toMatch(/^● live owner /);
+
+    state.focus = "feed";
+    const focused = render(state, NOW, width, 36).lines.flatMap((entry) => entry.spans);
+
+    expect(focused).toContainEqual(
+      expect.objectContaining({ text: "▌", role: "ping", background: "cursor" }),
+    );
+    expect(focused).toContainEqual(expect.objectContaining({ text: "▌", role: "muted" }));
+  });
+
+  test("marks open destinations in the sidebar without extending keyboard focus", () => {
+    const state = ownerPreview();
+    state.screen = "pings";
+
+    const frame = render(state, NOW, 120, 30);
+    const rows = frameText(frame).split("\n");
+    const sidebar = rows.find((row) => row.trimStart().startsWith("▌ @ Pings"));
+
+    expect(sidebar).toBeDefined();
+    expect(rows.some((row) => row.trimStart().startsWith("@1"))).toBe(false);
+    expect(rows.some((row) => row.includes("◆ Tasks") && row.includes(" 0 "))).toBe(true);
+  });
+
+  test("renders task filters, agent history controls, and a one-line channel form", () => {
+    const state = ownerPreview();
+    const snapshot = state.snapshot;
+
+    if (snapshot === null) throw new Error("Expected a board fixture");
+
+    const task = held("worker");
+    const worker = snapshot.agents.find((agent) => agent.name === "worker");
+
+    if (worker === undefined) throw new Error("Expected a worker fixture");
+
+    snapshot.tasks.push(task);
+    worker.holding = [task.id];
+    state.screen = "tasks";
+    state.taskFilter = "taken";
+
+    const tasks = render(state, NOW, 46, 32);
+
+    expect(tasks.lines.flatMap((entry) => entry.spans)).toContainEqual(
+      expect.objectContaining({ text: "2 Taken", role: "chip" }),
+    );
+
+    state.screen = "agent";
+    state.agent = { name: worker.name, messages: [], error: null, loading: false, next: null };
+
+    const profile = frameText(render(state, NOW, 120, 32));
+
+    expect(profile).toContain("last seen");
+    expect(profile).toContain("Holding");
+    expect(profile).toContain("#42");
+    expect(profile).toContain("n message · d DM");
+
+    state.screen = "channels";
+    state.action = { kind: "input", form: { action: "createChannel", title: "New channel" } };
+    const form = render(state, NOW, 46, 32);
+
+    expect(frameText(form)).toContain("New channel");
+    expect(form.input).toMatchObject({ kind: "composer", height: 1, placeholder: "Channel name" });
   });
 
   test("starts an overflowing channel viewport at a whole card", () => {
@@ -206,12 +294,12 @@ describe("Watch pane framing", () => {
 
     const text = frameText(render(state, NOW, 46, 16)).split("\n");
 
-    expect(text[4]).toMatch(/^›worker-5 /);
-    expect(text[5]).toBe(" Preview content.");
+    expect(text[3]).toMatch(/^▌worker-5 /);
+    expect(text[5]).toBe("▌Preview content.");
 
     const short = frameText(render(state, NOW, 46, 14)).split("\n");
 
-    expect(short[4]).toMatch(/^›worker-5 /);
+    expect(short[3]).toMatch(/^▌worker-5 /);
   });
 
   test("uses one full-width sidebar jump field and shows the owner's identity once", () => {
@@ -223,7 +311,7 @@ describe("Watch pane framing", () => {
     expect(text).toContain("└ ○ content");
     expect(text).not.toContain("owner · owner");
     expect(text).not.toContain("owner (owner)");
-    expect(text).toMatch(/LEAD +│/);
+    expect(text).toMatch(/LEAD +0s +│/);
     expect(
       jump?.spans.some((part) => Boolean(part.text.match(/^ +$/)) && part.background === "chip"),
     ).toBe(true);
@@ -316,14 +404,14 @@ describe("Watch visual feedback", () => {
       const taskText = taskRow?.spans.map((part) => part.text).join("") ?? "";
 
       expect(taskText).toContain("◆ #42 Update");
-      expect(taskText).toMatch(/taken · worker-1 │/);
+      expect(taskText).toMatch(width < 100 ? /taken │/ : /taken +worker-1 │/);
       expect(taskRow?.spans).toContainEqual(
         expect.objectContaining({ text: "◆ ", role: "positive" }),
       );
       expect(taskRow?.spans).toContainEqual(
-        expect.objectContaining({ text: "taken", role: "positive", background: "selected" }),
+        expect.objectContaining({ text: "taken", role: "positive", background: "cursor" }),
       );
-      expect(taskRow?.spans.some((part) => part.text === "▌")).toBe(false);
+      expect(taskRow?.spans.some((part) => part.text === "▌")).toBe(true);
       expect(text).toContain("reviewer via worker-1");
       expect(text).not.toContain("worker-1/reviewer");
       expect(text.match(/tab group/g)).toHaveLength(1);
@@ -341,12 +429,12 @@ describe("Watch visual feedback", () => {
     const state = watch();
     jump(state, held("a".repeat(48)));
 
-    const row = frameText(render(state, NOW, 46, 28))
+    const row = frameText(render(state, NOW, 160, 28))
       .split("\n")
       .find((entry) => entry.includes("#42"));
 
     expect(row).toContain("◆ #42");
-    expect(row).toMatch(/taken · a+… │/);
+    expect(row).toMatch(/taken +a+… │/);
   });
 
   test("uses short identities for taken and assigned task metadata", () => {
@@ -354,10 +442,10 @@ describe("Watch visual feedback", () => {
     const task = held("worker-1/reviewer");
     jump(state, task);
 
-    const heldText = frameText(render(state, NOW, 46, 28));
+    const heldText = frameText(render(state, NOW, 160, 28));
 
-    expect(heldText).toContain("taken · reviewer │");
-    expect(heldText).not.toContain("taken · worker-1");
+    expect(heldText).toMatch(/taken +reviewer │/);
+    expect(heldText).not.toContain("taken ·");
 
     jump(state, {
       ...task,
@@ -367,10 +455,11 @@ describe("Watch visual feedback", () => {
       takenAt: null,
     });
 
-    const openText = frameText(render(state, NOW, 46, 28));
+    const openText = frameText(render(state, NOW, 160, 28));
 
-    expect(openText).toContain("open · for builder │");
-    expect(openText).not.toContain("open · for worker-2");
+    expect(openText).toMatch(/open +for builder │/);
+    expect(openText).not.toContain("for worker-2");
+    expect(frameText(render(state, NOW, 46, 28))).not.toContain("for builder");
   });
 
   test("keeps the owner's composer visible under Jump while only Jump has an editor", () => {

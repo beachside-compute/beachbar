@@ -12,9 +12,13 @@ import { author } from "./content-format";
 import { blank, fit, line, paneHeader, span, wrap, type Line, type Span } from "./frame";
 import { draftKey, writable, type Form } from "./management";
 import {
+  agentProfile,
+  agentRecipient,
+  agentRows,
   directRecipient,
   pingLabel,
   pings,
+  selectedIndex,
   sidebarRows,
   staleByTime,
   type JumpResult,
@@ -69,17 +73,10 @@ function sized(entry: Line, width: number, background?: StyleRole): Span[] {
   const bar = entry.bar;
   const marker = bar === undefined ? [] : [span("▌", bar)];
 
-  const partsAfterMarker =
-    entry.cursor && bar === undefined && entry.spans[0]?.text === " "
-      ? entry.spans.slice(1)
-      : entry.spans;
-
-  if (entry.cursor) marker.push(span("›", "accent"));
-
-  const source = fit({ ...entry, spans: [...marker, ...partsAfterMarker] }, width);
+  const source = fit({ ...entry, spans: [...marker, ...entry.spans] }, width);
   const used = source.spans.reduce((sum, part) => sum + cells(part.text), 0);
   const parts = [...source.spans, span(" ".repeat(width - used))];
-  const tone = entry.selected ? "selected" : background;
+  const tone = entry.selected ? "cursor" : background;
 
   return parts.map((part) =>
     part.background !== undefined || tone === undefined ? part : { ...part, background: tone },
@@ -215,7 +212,7 @@ function topBar(state: WatchState, now: number, width: number): Line {
       : [span(badge, "badge"), span(" "), span(connection.dot, connection.role)];
 
   const tailWidth = tail.reduce((sum, part) => sum + cells(part.text), 0);
-  const indicator = sidebar ? "" : "▾";
+  const indicator = sidebar || state.screen === "thread" ? "" : "▾";
   const inner = width - tailWidth - 4;
 
   if (inner <= 0) return line(...tail);
@@ -252,21 +249,14 @@ function statusBar(
 
   const readOnly = status !== undefined && !writable(status);
   const expiry = status?.me.tokenExpiresAt ?? null;
-  const me = status?.me;
-  const identity = me === undefined || me.name === me.role ? me?.name : `${me.name} (${me.role})`;
 
   const left = [
-    span(wide ? `${connection.dot} ${connection.label}` : connection.dot, connection.role),
+    span(`${connection.dot} ${connection.label}`, connection.role),
     ...(status === undefined
       ? []
       : readOnly
-        ? [
-            span(
-              `${wide ? "   " : " "}read-only (${status.board.archived ? "archived" : status.me.role})`,
-              "warn",
-            ),
-          ]
-        : [span(wide ? `   ${identity} on ${status.board.name}` : ` ${status.me.name}`, "muted")]),
+        ? [span(` read-only (${status.board.archived ? "archived" : status.me.role})`, "warn")]
+        : [span(` ${status.me.name}`, "muted")]),
     ...(expiry !== null && expiry - now < 86_400_000
       ? [span(expiry <= now ? " · token expired" : ` · token ends in ${age(now, expiry)}`, "warn")]
       : []),
@@ -291,6 +281,17 @@ function statusBar(
 
   const count = state.channel?.newCount ?? 0;
 
+  const screenHints =
+    state.screen === "tasks"
+      ? ["←→ filters"]
+      : state.screen === "channels" && !readOnly
+        ? ["C add channel"]
+        : state.screen === "channel"
+          ? ["[ ] channels"]
+          : state.screen === "agent" && agentRecipient(state) !== null
+            ? ["n message", "d DM"]
+            : [];
+
   const hints =
     state.action?.kind === "input"
       ? ["⏎ send", "⇧⏎ newline", "esc cancel"]
@@ -298,10 +299,13 @@ function statusBar(
           ...(count > 0 ? [`↓ ${count} new`] : []),
           "↑↓ move",
           "⏎ open",
+          ...screenHints,
           ...(wide ? ["tab focus"] : state.screen === "sidebar" ? [] : ["h sidebar"]),
           "p Pings",
           "T Tasks",
-          ...(status !== undefined && !readOnly ? ["r reply", "n message", "m task"] : []),
+          ...(status !== undefined && !readOnly && state.screen !== "agent"
+            ? ["r reply", "n message", "m task"]
+            : []),
           "^K jump",
           "^T theme",
         ];
@@ -337,9 +341,6 @@ function sidebar(
         : all;
 
   const found = state.snapshot === null ? [] : pings(state.snapshot, state.cleared, now);
-  const kinds = new Map<string, number>();
-
-  for (const ping of found) kinds.set(ping.kind, (kinds.get(ping.kind) ?? 0) + 1);
 
   const title =
     filter === "agents"
@@ -356,18 +357,22 @@ function sidebar(
   const heading = paneHeader(
     topHasTitle ? "" : title,
     width,
-    topHasTitle && filter === undefined ? (identity ?? "") : "",
-    filter === undefined ? (status?.board.archived ? "archived" : "") : String(entries.length),
+    "",
+    filter === undefined
+      ? !topHasTitle && status?.board.archived
+        ? "archived"
+        : ""
+      : String(entries.length),
   );
 
-  if (!topHasTitle && filter === undefined && status !== undefined) {
-    heading.push(
-      line(
-        span(` ${CONNECTION[state.connection].dot} `, CONNECTION[state.connection].role),
-        span(identity ?? "", "muted"),
-      ),
-      blank(),
+  if (filter === undefined && status !== undefined) {
+    const self = line(
+      span(` ${CONNECTION[state.connection].dot} `, CONNECTION[state.connection].role),
+      span(identity ?? "", "muted"),
     );
+
+    if (topHasTitle) heading[0] = self;
+    else heading.push(self, blank());
   }
 
   const body: Line[] = [];
@@ -387,13 +392,23 @@ function sidebar(
     previous = row.kind;
     const selected = index === (filter === undefined ? state.sidebarIndex : state.selectedIndex);
 
-    const cursor =
-      selected && (state.focus === "sidebar" || filter !== undefined || state.screen === "sidebar");
+    const focused =
+      filter === undefined
+        ? state.focus === "sidebar" || state.screen === "sidebar"
+        : state.focus !== "sidebar" || topHasTitle;
 
-    const lead = cursor ? "› " : "  ";
+    const cursor = selected && focused;
+    const display = state.screen === "thread" ? state.threadFrom : state.screen;
 
     const here =
-      (row.kind === "channel" || row.kind === "direct") && row.channel.name === state.channel?.name;
+      row.kind === display ||
+      ((row.kind === "channel" || row.kind === "direct") &&
+        row.channel.name === state.channel?.name &&
+        display === "channel");
+
+    const bar = cursor ? "accent" : here ? "muted" : undefined;
+    const lead = bar === undefined ? "  " : " ";
+    const rowWidth = width - (bar === undefined ? 0 : 1);
 
     if (selected) selectedLine = body.length;
 
@@ -402,27 +417,20 @@ function sidebar(
     if (row.kind === "jump" && width >= 5) {
       const field = splitLine([span(" Jump to…", "muted")], [span("^K ", "muted")], width - 2);
       entry = line(
-        span(cursor ? "›" : " ", "accent"),
-        ...sized(field, width - 2, cursor ? "selected" : "chip"),
+        ...(bar === undefined ? [span(" ")] : []),
+        ...sized(field, width - 2, cursor ? "cursor" : "chip"),
       );
     }
 
     if (row.kind === "pings" || row.kind === "tasks") {
-      const count =
-        row.kind === "pings"
-          ? found.length
-          : (state.snapshot?.tasks.filter(
-              (task) =>
-                task.state === "open" &&
-                (task.assignee === null || task.assignee === status?.me.name),
-            ).length ?? 0);
+      const count = row.kind === "pings" ? found.length : (status?.openTasks ?? 0);
 
       const show = row.kind === "pings" && state.snapshot !== null && state.snapshot.more;
       const badge = show ? `${count}+` : String(count);
       entry = splitLine(
         [span(`${lead}${row.kind === "pings" ? "@" : "◆"} ${row.label}`, "heading")],
-        count > 0 || show ? [span(` ${badge} `, "badge")] : [],
-        width,
+        count > 0 || show || row.kind === "tasks" ? [span(` ${badge} `, "badge")] : [],
+        rowWidth,
       );
     }
 
@@ -438,7 +446,7 @@ function sidebar(
           span(privacy, "muted"),
         ],
         count > 0 ? [span(` ${count} `, row.kind === "direct" ? "muted" : "badge")] : [],
-        width,
+        rowWidth,
       );
     }
 
@@ -449,40 +457,32 @@ function sidebar(
       const quiet = now - agent.lastSeen >= 15 * 60_000 && agent.holding.length > 0;
       const dot = quiet ? "◐" : online ? "●" : "○";
       const holding = agent.holding.map((id) => `#${id}`).join(" ");
+      const self = agent.name === status?.me.name;
+      const meta: Span[] = [];
+
+      if (holding !== "") meta.push(span(holding, quiet ? "warn" : "accent"));
+      else if (agent.role === "lead" && agent.name !== agent.role) meta.push(span("LEAD", "chip"));
+
+      if (!self && width >= 22) {
+        const gap = meta.length === 0 ? "" : " ";
+
+        meta.push(span(gap + age(agent.lastSeen, now), quiet ? "warn" : "muted"));
+      }
+
       entry = splitLine(
         [
           span(lead),
           ...(slash < 0 ? [] : [span("└ ", "muted")]),
           span(dot, quiet ? "warn" : online ? "positive" : "muted"),
           span(slash < 0 ? ` ${agent.name}` : ` ${agent.name.slice(slash + 1)}`),
-          ...(agent.name === status?.me.name ? [span(" (you)", "muted")] : []),
+          ...(self ? [span(" (you)", "muted")] : []),
         ],
-        holding === ""
-          ? agent.role === "lead" && agent.name !== agent.role
-            ? [span("LEAD", "chip")]
-            : []
-          : [
-              span(holding, quiet ? "warn" : "accent"),
-              ...(quiet ? [span(` ${age(agent.lastSeen, now)}`, "warn")] : []),
-            ],
-        width - 1,
+        meta,
+        rowWidth - 1,
       );
     }
 
-    body.push({ ...entry, selected: here || cursor });
-
-    if (row.kind === "pings" && found.length > 0) {
-      body.push(
-        line(
-          span("    "),
-          ...Object.entries(PING_DISPLAY).flatMap(([kind, display]) => {
-            const count = kinds.get(kind) ?? 0;
-
-            return count === 0 ? [] : [span(`${display.glyph}${count} `, display.tone)];
-          }),
-        ),
-      );
-    }
+    body.push({ ...entry, selected: cursor, bar });
   }
 
   const room = Math.max(0, height - heading.length);
@@ -643,36 +643,75 @@ function agentPane(
   width: number,
   height: number,
   narrow: boolean,
+  dock?: Dock,
 ): Pane {
   const view = state.agent;
-  const header = paneHeader(narrow ? "" : (view?.name ?? "Agent"), width);
+  const profile = agentProfile(state);
 
-  const lines = (view?.messages ?? []).flatMap((message) => [
-    line(span(" "), span(`#${message.root ?? message.id} `, "accent"), span(flat(message.body))),
-    line(span(` ${channelLabel(message.channel)} · ${age(message.createdAt, now)} ago`, "muted")),
-  ]);
+  const detail =
+    profile === undefined
+      ? ""
+      : `${profile.presence} · last seen ${age(profile.lastSeen, now)} ago`;
 
-  if (view?.error) lines.unshift(line(span(` ${view.error}`, "error")));
-
-  if (view?.loading) lines.push(line(span(" Loading messages…", "muted")));
-  else if (lines.length === 0) lines.push(line(span(" No visible messages.", "muted")));
-  else if (view?.next !== null) lines.push(line(span(" More messages · ⏎ load", "muted")));
-
-  const room = Math.max(0, height - header.length);
-  const selected = Math.min(lines.length - 1, state.selectedIndex * 2 + (view?.error ? 1 : 0));
-  const scroll = windowStart(state.scroll, Math.max(0, selected), room, lines.length);
-
-  return {
-    lines: [
-      ...header,
-      ...lines.slice(scroll, scroll + room).map((row, index) => ({
-        ...row,
-        cursor: index + scroll === selected && (view?.messages.length ?? 0) > 0,
-        selected: index + scroll === selected || index + scroll === selected + 1,
-      })),
-    ].slice(0, height),
-    scroll,
+  const content: PaneContent = {
+    header: paneHeader(narrow ? "" : (view?.name ?? "Agent"), width, detail),
+    lines: [],
+    anchors: new Map(),
   };
+
+  if (view?.error) content.lines.push(line(span(` ${view.error}`, "error")));
+
+  const rows = agentRows(state);
+  const selected = selectedIndex(state, rows);
+  const focused = narrow || state.focus === "feed";
+  let section = "";
+
+  for (const [index, item] of rows.entries()) {
+    const nextSection = item.kind === "holding" ? "Holding" : "Activity";
+
+    if (section !== nextSection) {
+      content.lines.push(line(span(` ${nextSection}`, "heading")));
+      section = nextSection;
+    }
+
+    const picked = index === selected;
+    const bar = picked ? (focused ? "accent" : "muted") : undefined;
+    let cards: Line[];
+
+    if (item.kind === "holding") {
+      cards = [
+        line(span(`◆ #${item.target} `, "positive"), span(flat(item.task?.brief ?? "Held task"))),
+      ];
+    } else if (item.kind === "message") {
+      const { message } = item;
+
+      cards = [
+        line(span(`#${item.target} `, "accent"), span(flat(message.body))),
+        line(
+          span(`${channelLabel(message.channel)} · ${age(message.createdAt, now)} ago`, "muted"),
+        ),
+      ];
+    } else {
+      cards = [line(span(view?.loading ? "Loading messages…" : "More messages · ⏎ load", "muted"))];
+    }
+
+    content.anchors.set(item.key, content.lines.length);
+    content.lines.push(
+      ...cards.map((card): Line => ({
+        ...card,
+        spans: bar === undefined ? [span(" "), ...card.spans] : card.spans,
+        bar,
+        selected: picked && focused,
+      })),
+    );
+  }
+
+  if (view?.loading && view.next === null)
+    content.lines.push(line(span(" Loading messages…", "muted")));
+  else if ((view?.messages.length ?? 0) === 0)
+    content.lines.push(line(span(" No visible messages.", "muted")));
+
+  return contentPane(content, state, height, rows[selected]?.key ?? null, dock);
 }
 
 const HELP: readonly [string, string][] = [
@@ -681,15 +720,22 @@ const HELP: readonly [string, string][] = [
   ["⏎", "Open the selection"],
   ["esc / ⌫", "Back or cancel"],
   ["tab / ⇧tab", "Cycle panes"],
-  ["^K / /", "Jump to a channel, task, agent or message"],
-  ["h", "Open the narrow sidebar"],
+  ["^K / /", "Jump to a result"],
+  ["h", "Open sidebar"],
   ["p / T", "Pings / Tasks"],
+  ["1–4 / ←→", "Filter tasks"],
+  ["[ / ]", "Previous / next channel"],
   ["a / c", "Agents / Channels"],
   ["x", "Dismiss a ping"],
   ["F5 / ^R", "Refresh"],
   ["q / ^C", "Quit"],
   ["^T", "Switch theme"],
+];
+
+const OWNER_HELP: readonly [string, string][] = [
   ["r / n / N", "Reply / new message / new task"],
+  ["n / d", "Message agent / open DM"],
+  ["C", "Create a channel"],
   ["t / m", "Take task / open task menu"],
   ["o / A / d", "Reopen / reassign / delete"],
   ["⇧⏎", "Insert a composer newline"],
@@ -720,18 +766,19 @@ function jumpPerson(task: Task): string {
 
   if (name === undefined) return "";
 
-  return task.holder === null ? ` · for ${name}` : ` · ${name}`;
+  return task.holder === null ? `for ${name}` : name;
 }
 
-function jumpColumns(results: readonly JumpResult[], total: number): JumpColumns {
+function jumpColumns(results: readonly JumpResult[], total: number, narrow: boolean): JumpColumns {
   let brief = 0;
   let person = 0;
 
   for (const { target } of results) {
     if (target.kind !== "thread" || target.task === undefined) continue;
 
-    brief = Math.max(brief, cells(`› ◆ #${target.task.id}`) + 4);
-    person = Math.max(person, cells(jumpPerson(target.task)));
+    brief = Math.max(brief, cells(`▌ ◆ #${target.task.id}`) + 4);
+
+    if (!narrow) person = Math.max(person, cells(jumpPerson(target.task)) + 2);
   }
 
   const status = cells("taken");
@@ -740,6 +787,15 @@ function jumpColumns(results: readonly JumpResult[], total: number): JumpColumns
   if (brief === 0 || room < 0) return { total, status: 0, person: 0 };
 
   return { total, status, person: Math.min(person, Math.floor(total / 3), room) };
+}
+
+function overlayChoice(entry: Line, selected: boolean): Line {
+  return {
+    ...entry,
+    spans: [span(selected ? " " : "  "), ...entry.spans],
+    selected,
+    bar: selected ? "accent" : undefined,
+  };
 }
 
 function jumpRow(
@@ -752,7 +808,6 @@ function jumpRow(
 ): Line {
   const { target } = item;
   const snapshot = state.snapshot;
-  const lead = span(selected ? "› " : "  ", "accent");
 
   if (target.kind === "agent") {
     const label = author(target.name, snapshot?.status.me.name ?? "");
@@ -762,11 +817,11 @@ function jumpRow(
       ...highlighted(part.text, query, part.role),
     ]);
 
-    return { ...line(lead, ...name), selected };
+    return overlayChoice(line(...name), selected);
   }
 
   if (target.kind !== "thread" || target.task === undefined)
-    return { ...line(lead, ...highlighted(item.label, query)), selected };
+    return overlayChoice(line(...highlighted(item.label, query)), selected);
 
   const task = target.task;
   const stale = snapshot === null ? task.stale : staleByTime(task, snapshot, now);
@@ -778,15 +833,14 @@ function jumpRow(
 
   const detailsWidth = columns.status + columns.person;
   const diamond = span("◆ ", tone);
-  const briefWidth = columns.total - detailsWidth - cells(lead.text + diamond.text);
+  const briefWidth = columns.total - detailsWidth - 2 - cells(diamond.text);
 
   const label = [
-    lead,
     diamond,
     ...highlighted(clip(flat(item.label), Math.max(0, briefWidth - 1)), query),
   ];
 
-  const person = clip(jumpPerson(task), columns.person);
+  const person = clip(jumpPerson(task), Math.max(0, columns.person - 2));
 
   const metadata =
     columns.status === 0
@@ -797,10 +851,7 @@ function jumpRow(
           span(" ".repeat(columns.person - cells(person)) + person, "muted"),
         ];
 
-  return {
-    ...splitLine(label, metadata, columns.total),
-    selected,
-  };
+  return overlayChoice(splitLine(label, metadata, columns.total - 2), selected);
 }
 
 function popover(
@@ -816,7 +867,21 @@ function popover(
   const help = picker === undefined ? state.helpScroll : null;
   const assign = picker === undefined ? state.assign : null;
 
-  if (picker === undefined && jump === null && menu === null && help === null && assign === null) {
+  const create =
+    picker === undefined &&
+    state.action?.kind === "input" &&
+    state.action.form.action === "createChannel"
+      ? state.action.form
+      : null;
+
+  if (
+    picker === undefined &&
+    jump === null &&
+    menu === null &&
+    help === null &&
+    assign === null &&
+    create === null
+  ) {
     return frame;
   }
 
@@ -835,6 +900,7 @@ function popover(
   const top = Math.max(1, Math.floor(height * 0.15));
   const room = Math.max(0, height - top - 3);
   const inner = size - 4;
+  const input = jump !== null || create !== null;
   const rows: Line[] = [];
   let title = "Watch help";
   let cursor = 0;
@@ -847,19 +913,17 @@ function popover(
     cursor = picker.index;
     rows.push(
       ...picker.names.map((name, index) => ({
-        ...line(
-          span(index === cursor ? "› " : "  ", "accent"),
-          span(name),
-          ...(name === picker.active ? [span("  ✓", "positive")] : []),
+        ...overlayChoice(
+          line(span(name), ...(name === picker.active ? [span("  ✓", "positive")] : [])),
+          index === cursor,
         ),
-        selected: index === cursor,
       })),
     );
   } else if (jump !== null) {
     title = "Jump to";
     hints = "↑↓ move · tab group · ⏎ open · esc";
 
-    const columns = jumpColumns(jump.results, inner);
+    const columns = jumpColumns(jump.results, inner, width < 100);
     let group = "";
 
     for (const [index, item] of jump.results.entries()) {
@@ -873,6 +937,9 @@ function popover(
     }
 
     if (rows.length === 0) rows.push(line(span("No matches", "muted")));
+  } else if (create !== null) {
+    title = create.title;
+    hints = "⏎ create · esc cancel";
   } else if (assign !== null) {
     title = `Reassign #${assign.id}`;
     hints = "↑↓ move · ⏎ select · esc";
@@ -883,20 +950,16 @@ function popover(
     ];
 
     rows.push(
-      ...names.map((name, index) => ({
-        ...line(span(`${index === assign.index ? "› " : "  "}${name}`)),
-        selected: index === assign.index,
-      })),
+      ...names.map((name, index) => overlayChoice(line(span(name)), index === assign.index)),
     );
     cursor = assign.index;
   } else if (menu !== null) {
     title = menu.title;
     hints = "↑↓ move · ⏎ select · esc";
     rows.push(
-      ...menu.choices.map((choice, index) => ({
-        ...line(span(`${index === menu.index ? "› " : "  "}${choice.label}`)),
-        selected: index === menu.index,
-      })),
+      ...menu.choices.map((choice, index) =>
+        overlayChoice(line(span(choice.label)), index === menu.index),
+      ),
     );
     cursor = menu.index;
   } else {
@@ -912,9 +975,12 @@ function popover(
       );
     }
 
+    const keyWidth = Math.min(13, Math.max(1, Math.floor(inner / 3)));
     rows.push(
-      ...HELP.slice(0, writableHelp ? HELP.length : 13).map(([key, label]) =>
-        line(...sized(line(span(key, "accent")), 13), span(label)),
+      ...(writableHelp ? [...HELP, ...OWNER_HELP] : HELP).flatMap(([key, label]) =>
+        wrap(label, Math.max(1, inner - keyWidth)).map((text, index) =>
+          line(...sized(line(span(index === 0 ? key : "", "accent")), keyWidth), span(text)),
+        ),
       ),
     );
     rows.push(blank(), line(span("Pings", "heading")));
@@ -925,14 +991,14 @@ function popover(
     );
   }
 
-  const bodyRoom = Math.max(0, room - (jump === null ? 1 : 2));
+  const bodyRoom = Math.max(0, room - (input ? 2 : 1));
   scroll =
     help === null
       ? windowStart(0, cursor, bodyRoom, rows.length)
       : Math.min(help, Math.max(0, rows.length - bodyRoom));
 
   const body = [
-    ...(jump !== null ? [boxRow(blank(), size, "rule", "chip")] : []),
+    ...(input ? [boxRow(blank(), size, "rule", jump === null ? "text" : "chip")] : []),
     ...rows.slice(scroll, scroll + bodyRoom).map((row) => boxRow(row, size, "rule")),
     ...(room > 0 ? [boxRow(line(span(hints, "muted")), size, "rule")] : []),
   ];
@@ -959,6 +1025,21 @@ function popover(
       label: "Jump to",
       placeholder: "#channel, @agent, #id, or words",
       value: jump.query,
+    };
+  }
+
+  if (create !== null && room >= 2) {
+    const key = draftKey(create);
+    result.input = {
+      top: top + 1,
+      left: left + 2,
+      width: inner,
+      height: 1,
+      kind: "composer",
+      key,
+      label: title,
+      placeholder: "Channel name",
+      value: state.drafts.get(key) ?? "",
     };
   }
 
@@ -1003,7 +1084,7 @@ export function render(
   const showingThread = state.screen === "thread" && !split;
 
   if (showingThread || split) {
-    const threadWidth = split ? THREAD_WIDTH : feedWidth;
+    const threadWidth = Math.max(1, (split ? THREAD_WIDTH : feedWidth) - 1);
     const content = threadContent(state, now, threadWidth, !isWide, split);
 
     const selected =
@@ -1033,7 +1114,18 @@ export function render(
       !isWide,
     );
   } else if (display === "agent") {
-    feed = agentPane(state, now, feedWidth, room, !isWide);
+    const agentForm = form?.action === "dm" ? form : !split ? replyForm : undefined;
+
+    feed = agentPane(
+      state,
+      now,
+      feedWidth,
+      room,
+      !isWide,
+      agentForm === undefined
+        ? undefined
+        : composer(state, feedWidth, room, "thread", agentForm, blocked),
+    );
   } else if (display === "pings" || display === "tasks") {
     const content =
       display === "pings"
@@ -1056,7 +1148,14 @@ export function render(
     const compose =
       replyForm !== undefined && !split
         ? composer(state, feedWidth, room, "thread", replyForm, blocked)
-        : composer(state, feedWidth, room, "channel", feedForm, blocked || thirdPartyDm);
+        : composer(
+            state,
+            feedWidth,
+            room,
+            "channel",
+            feedForm,
+            blocked || thirdPartyDm || (split && state.focus !== "feed" && feedForm === undefined),
+          );
 
     feed = contentPane(content, state, room, key, compose, state.channel?.scroll ?? 0);
     channelScroll = feed.scroll;

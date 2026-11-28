@@ -7,7 +7,7 @@ import { BUILT_IN_THEMES, STYLE_ROLES, loadTheme } from "../src/watch/theme";
 
 describe("watch redesign themes", () => {
   test("derives all roles for each built-in palette", () => {
-    expect(STYLE_ROLES).toHaveLength(16);
+    expect(STYLE_ROLES).toHaveLength(17);
     expect(BUILT_IN_THEMES).toContain("beachbar");
     expect(BUILT_IN_THEMES).toContain("ocean");
 
@@ -33,6 +33,8 @@ describe("watch redesign themes", () => {
     expect(beachbar.warn.fg).toBe("#ffc93c");
     expect(beachbar.badge).toMatchObject({ fg: "#1e0f24", bg: "#ff5a8a" });
     expect(ocean.surface.bg).toBe("#0b1020");
+    expect(ocean.cursor.bg).toBe("#171b2a");
+    expect(ocean.cursor.bg).not.toBe(ocean.selected.bg);
     expect(ocean.warn.fg).toBe("#ffb38a");
     expect(ocean.mention).toMatchObject({ fg: "#ef4f91", bg: "#1e2950", bold: true });
     expect(tide.surface.bg).toBe(tide.text.bg);

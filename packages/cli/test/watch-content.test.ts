@@ -152,13 +152,13 @@ describe("Watch conversation panes", () => {
 
     expect(text).toContain("Yesterday");
     expect(text).toContain("Today");
-    expect(pane.header).toHaveLength(3);
+    expect(pane.header).toHaveLength(2);
     expect(
       pane.header[0]?.spans
         .map(({ text }) => text)
         .join("")
         .trim(),
-    ).toBe("4 threads · 1 task");
+    ).toBe("─".repeat(46));
     expect(text).toContain("state=taken");
     expect(text).toContain("holder=worker-1");
     expect(text).toContain("done when  bun test");
@@ -180,13 +180,11 @@ describe("Watch conversation panes", () => {
       const pending = feed.anchors.get("thread:7") ?? -1;
       const selected = feed.anchors.get("thread:8") ?? -1;
 
-      expect(feed.lines[pending]?.bar).toBe("mention");
+      expect(feed.lines[pending]?.bar).toBe("ping");
       expect(feed.lines[pending]?.selected).toBe(false);
-      expect(feed.lines[pending]?.cursor).toBeUndefined();
-      expect(feed.lines[selected]?.bar).toBeUndefined();
+      expect(feed.lines[selected]?.bar).toBe("accent");
       expect(feed.lines[selected]?.selected).toBe(true);
-      expect(feed.lines[selected]?.cursor).toBe(true);
-      expect(feed.lines[selected + 1]?.cursor).toBeUndefined();
+      expect(feed.lines[selected + 1]?.bar).toBe("accent");
       expect(feed.lines[selected - 1]?.spans.map(({ text }) => text).join("")).toBe("");
       expect(feed.lines[pending - 1]?.spans[0]).toEqual({ text: " ", role: "text" });
       expect(feed.lines[pending - 1]?.spans.find(({ text }) => text.includes("New"))?.role).toBe(
@@ -203,8 +201,8 @@ describe("Watch conversation panes", () => {
     expect(wide.header).toHaveLength(3);
     expect(paneText(wide, 120)).toContain("4 threads · 1 task");
     expect(wide.lines[0]?.spans.map(({ text }) => text).join("")).toContain("Yesterday");
-    expect(wideSelection?.selected).toBe(true);
-    expect(wideSelection?.cursor).toBeUndefined();
+    expect(wideSelection?.selected).toBe(false);
+    expect(wideSelection?.bar).toBe("muted");
   });
 
   test("thread replies can be selected and archived boards omit write hints", () => {
@@ -225,8 +223,10 @@ describe("Watch conversation panes", () => {
       const selected = pane.lines[pane.anchors.get("message:2") ?? -1];
 
       expect(selected?.selected).toBe(true);
-      expect(selected?.bar).toBeUndefined();
-      expect(pane.lines.filter((entry) => entry.cursor)).toEqual([selected]);
+      expect(selected?.bar).toBe("accent");
+      expect(
+        pane.lines.filter((entry) => entry.selected).every((entry) => entry.bar === "accent"),
+      ).toBe(true);
 
       for (const row of text.split("\n")) {
         expect(cells(row)).toBeLessThanOrEqual(width);
@@ -265,10 +265,11 @@ describe("Watch conversation panes", () => {
       const tasks = taskContent(state, NOW, width, narrow);
 
       for (const pane of [feed, thread, pings, tasks]) {
-        expect(pane.header).toHaveLength(3);
-        expect(pane.header[1]?.spans).toEqual([{ text: "─".repeat(width), role: "rule" }]);
-        expect(pane.header[2]?.spans.map(({ text }) => text).join("")).toBe("");
-        expect(pane.lines[0]?.spans[0]?.text).toBe(" ");
+        const rule = pane === feed && narrow ? 0 : 1;
+
+        expect(pane.header).toHaveLength(pane === tasks ? 5 : rule + 2);
+        expect(pane.header[rule]?.spans).toEqual([{ text: "─".repeat(width), role: "rule" }]);
+        expect(pane.header[rule + 1]?.spans.map(({ text }) => text).join("")).toBe("");
       }
 
       const [feedTitle, threadTitle, pingsTitle, tasksTitle] = [feed, thread, pings, tasks].map(
@@ -280,15 +281,16 @@ describe("Watch conversation panes", () => {
       );
 
       expect(feedTitle?.includes("#general")).toBe(!narrow);
-      expect(feedTitle).toEndWith("0 threads · 0 tasks");
-      expect(threadTitle).toStartWith(narrow ? "Thread  · #general" : "Thread  #general · #42");
+
+      if (!narrow) expect(feedTitle).toEndWith("0 threads · 0 tasks");
+      expect(threadTitle).toStartWith(narrow ? "Thread · #general" : "Thread  #general · #42");
       expect(threadTitle).toEndWith(side ? "×" : "esc");
       expect(pingsTitle?.startsWith("Pings")).toBe(!narrow);
       expect(pingsTitle).toEndWith("0 waiting");
       expect(tasksTitle?.startsWith("Tasks")).toBe(!narrow);
       expect(tasksTitle).toEndWith("0 open · 0 taken");
-      expect(thread.lines[0]?.selected).toBe(true);
-      expect(thread.lines[0]?.cursor).toBe(side ? undefined : true);
+      expect(thread.lines[0]?.selected).toBe(!side);
+      expect(thread.lines[0]?.bar).toBe(side ? "muted" : "accent");
     }
   });
 
@@ -466,8 +468,10 @@ describe("Watch conversation panes", () => {
       const positions = [...pane.anchors.values()];
 
       expect(pane.lines[positions[0] ?? -1]?.selected).toBe(true);
-      expect(pane.lines[positions[0] ?? -1]?.bar).toBeUndefined();
-      expect(pane.lines.filter((entry) => entry.cursor)).toHaveLength(1);
+      expect(pane.lines[positions[0] ?? -1]?.bar).toBe("accent");
+      expect(
+        pane.lines.filter((entry) => entry.selected).every((entry) => entry.bar === "accent"),
+      ).toBe(true);
 
       for (const index of positions.slice(1)) {
         expect(pane.lines[index - 1]?.spans.map(({ text }) => text).join("")).toBe("");

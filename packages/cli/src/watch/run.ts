@@ -5,7 +5,7 @@ import { BoardError } from "@beachside-internal/beachbar-protocol";
 import type { BoardClient } from "../client";
 import type { Environment } from "../config";
 import { type OpenTui, mount } from "./app";
-import { listenForNavigation } from "./control";
+import { type WatchPlace, listenForNavigation } from "./control";
 import { WatchController, type WatchSource } from "./controller";
 import { programStatus } from "./program-status";
 import type { Theme } from "./theme";
@@ -127,6 +127,7 @@ export async function watch(
   theme: Theme,
   env: Environment,
   thread: number | null = null,
+  place?: WatchPlace,
 ): Promise<void> {
   const bun = process.versions.bun;
 
@@ -157,7 +158,7 @@ export async function watch(
   let subscription: ReturnType<BoardClient["subscription"]> | null = null;
   let wake: () => void = () => {};
   let quit: () => void = () => {};
-  let initialThread = thread;
+  let initial = thread === null && place === undefined ? null : { thread, place };
   let control: Awaited<ReturnType<typeof listenForNavigation>> = null;
 
   const done = new Promise<void>((resolve) => {
@@ -199,27 +200,31 @@ export async function watch(
     };
 
     controller.onChange = redraw;
-    control = await listenForNavigation(board.watchScope(), env.REX_BLOCK, (target) => {
-      if (stopped) return false;
+    control = await listenForNavigation(
+      board.watchScope(),
+      env.REX_BLOCK,
+      (target, destination) => {
+        if (stopped) return false;
 
-      initialThread = null;
+        initial = null;
 
-      if (controller.navigate(target) === "redraw") redraw();
+        if (controller.navigate(target, destination) === "redraw") redraw();
 
-      return true;
-    });
+        return true;
+      },
+    );
 
     if (stopped) return;
 
     refresh = setInterval(() => void controller.load().then(redraw), REFRESH_MS);
     void controller.load().then(() => {
       if (
-        initialThread !== null &&
+        initial !== null &&
         !stopped &&
         !controller.signedOut &&
         controller.state.screen === "channel"
       )
-        controller.openThread(initialThread);
+        controller.navigate(initial.thread, initial.place);
 
       redraw();
     });

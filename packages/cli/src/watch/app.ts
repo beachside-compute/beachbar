@@ -82,7 +82,7 @@ function toChunks(
 
       const preserveBackground =
         span.role === "badge" ||
-        (background === "surface" &&
+        ((background === "surface" || background === "cursor") &&
           (span.role === "chip" || span.role === "code" || span.role === "mention"));
 
       const backdrop = background && !preserveBackground ? theme.styles[background] : style;

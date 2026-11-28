@@ -3,6 +3,7 @@ import {
   type BoardEvent,
   BoardError,
   type Channel,
+  ChannelName,
   type Inbox,
   MAX_BODY_BYTES,
   type Message,
@@ -11,10 +12,12 @@ import {
   type Thread,
   type ThreadSummary,
   channelLabel,
+  directChannel,
   isDirectChannel,
 } from "@beachside-internal/beachbar-protocol";
 
 import type { BoardClient } from "../client";
+import type { WatchPlace } from "./control";
 import {
   TASK_LABELS,
   type Choice,
@@ -32,9 +35,12 @@ import {
   type Jump,
   type JumpResult,
   type Snapshot,
+  TASK_FILTERS,
   TASK_LIMIT,
   type WatchState,
   addActivity,
+  agentRecipient,
+  agentRows,
   directRecipient,
   initialState,
   orderedAgents,
@@ -78,7 +84,16 @@ export type KeyResult = "redraw" | "quit" | "none";
 
 export type WatchWriter = Pick<
   BoardClient,
-  "addTask" | "post" | "dm" | "take" | "done" | "release" | "reopen" | "assign" | "deleteMessage"
+  | "addTask"
+  | "post"
+  | "dm"
+  | "take"
+  | "done"
+  | "release"
+  | "reopen"
+  | "assign"
+  | "deleteMessage"
+  | "createChannel"
 >;
 
 export interface ControllerOptions {
@@ -99,6 +114,39 @@ function refused(cause: unknown): boolean {
 
 function value<T>(result: PromiseSettledResult<T>, fallback: T): T {
   return result.status === "fulfilled" ? result.value : fallback;
+}
+
+function taskTransition(task: Task): number {
+  return Math.max(task.takenAt ?? 0, task.settledAt ?? 0);
+}
+
+/** A task may change state between the independent, capped reads. */
+function loadedTasks(
+  reads: readonly [Task["state"], PromiseSettledResult<Task[]>][],
+  previous: Snapshot | null,
+): Pick<Snapshot, "tasks" | "tasksCapped"> {
+  const byId = new Map<number, { task: Task; fresh: boolean }>();
+  let tasksCapped = false;
+
+  for (const [state, read] of reads) {
+    const fresh = read.status === "fulfilled";
+    const matches = value(read, previous?.tasks ?? []).filter((task) => task.state === state);
+    tasksCapped ||= matches.length >= TASK_LIMIT;
+
+    for (const task of matches) {
+      const current = byId.get(task.id);
+
+      const keep =
+        current !== undefined &&
+        (current.fresh === fresh
+          ? taskTransition(current.task) > taskTransition(task)
+          : current.fresh);
+
+      if (!keep) byId.set(task.id, { task, fresh });
+    }
+  }
+
+  return { tasks: Array.from(byId.values(), ({ task }) => task), tasksCapped };
 }
 
 type Location = Pick<
@@ -222,10 +270,11 @@ export class WatchController {
   private async read(): Promise<void> {
     const seed = !this.seeded && !this.live;
 
-    const [status, open, taken, agents, channels, inbox, threads] = await Promise.allSettled([
+    const [status, open, taken, done, agents, channels, inbox, threads] = await Promise.allSettled([
       this.source.status(),
       this.source.tasks("open", null),
       this.source.tasks("taken", null),
+      this.state.compact ? Promise.resolve([]) : this.source.tasks("done", null),
       this.source.agents(),
       this.source.channels(),
       this.source.inbox(true, 0, INBOX_LIMIT),
@@ -234,7 +283,7 @@ export class WatchController {
 
     if (this.signedOut) return;
 
-    const results = [status, open, taken, agents, channels, inbox, threads];
+    const results = [status, open, taken, done, agents, channels, inbox, threads];
     const failed = results.flatMap((result) => (result.status === "rejected" ? [result] : []));
 
     if (failed.some((result) => refused(result.reason))) {
@@ -251,14 +300,18 @@ export class WatchController {
       return;
     }
 
-    const openTasks = value(open, previous?.tasks.filter((task) => task.state === "open") ?? []);
-    const takenTasks = value(taken, previous?.tasks.filter((task) => task.state === "taken") ?? []);
     const pending = value(inbox, null);
 
     const snapshot: Snapshot = {
       status: status.value,
-      tasks: [...openTasks, ...takenTasks],
-      tasksCapped: openTasks.length >= TASK_LIMIT || takenTasks.length >= TASK_LIMIT,
+      ...loadedTasks(
+        [
+          ["open", open],
+          ["taken", taken],
+          ["done", done],
+        ],
+        previous,
+      ),
       agents: value(agents, previous?.agents ?? []),
       channels: value(channels, previous?.channels ?? []),
       pending: pending?.events ?? previous?.pending ?? [],
@@ -424,16 +477,34 @@ export class WatchController {
       case "a":
         return this.show("agents");
       case "c":
-        return this.show("channels");
+        return this.showChannels();
+      case "[":
+      case "]":
+        return this.cycleChannel(name === "[" ? -1 : 1);
     }
 
     const focus = this.activeFocus();
+    const screen = this.mainScreen();
+
+    if (focus === "feed" && screen === "tasks") {
+      const filtered = this.filterTasks(name);
+
+      if (filtered !== null) return filtered;
+    }
 
     if (this.writer !== undefined && writable(this.state.snapshot?.status)) {
       switch (name) {
+        case "C":
+          return this.openChannelForm();
         case "n":
         case "N":
-          if (focus === "feed" && this.state.channel !== null) {
+          if (focus !== "feed") break;
+
+          if (name === "n" && screen === "channels") return this.openChannelForm();
+
+          if (name === "n" && screen === "agent") return this.messageAgent(false);
+
+          if (this.state.channel !== null) {
             return this.openForm(this.channelForm(this.state.channel.name, name === "N"));
           }
 
@@ -461,6 +532,8 @@ export class WatchController {
         }
 
         case "d": {
+          if (focus === "feed" && screen === "agent") return this.messageAgent(true);
+
           const selected = focus === "thread" ? this.selectedMessage() : undefined;
 
           if (selected !== undefined && !selected.deleted) {
@@ -533,7 +606,11 @@ export class WatchController {
     const next = agent.messages[firstNew];
 
     if (this.state.agent === agent && next !== undefined) {
-      this.select(`agent-message:${next.id}`, firstNew);
+      const key = `agent-message:${next.id}`;
+      this.select(
+        key,
+        this.selectableRows().findIndex((row) => row.key === key),
+      );
     }
 
     return "redraw";
@@ -549,6 +626,26 @@ export class WatchController {
     }
 
     return "feed";
+  }
+
+  private filterTasks(name: string): KeyResult | null {
+    const current = TASK_FILTERS.indexOf(this.state.taskFilter);
+    const length = TASK_FILTERS.length;
+    const step = name === "left" ? -1 : name === "right" ? 1 : 0;
+    const index = step === 0 ? Number(name) - 1 : (current + step + length) % length;
+    const filter = TASK_FILTERS[index];
+
+    if (filter === undefined) return null;
+
+    if (filter === this.state.taskFilter) return "none";
+
+    this.state.taskFilter = filter;
+    this.state.scroll = 0;
+    this.state.anchor = null;
+    this.select(null, 0);
+    this.reconcileSelection();
+
+    return "redraw";
   }
 
   private cycleFocus(reverse: boolean): KeyResult {
@@ -686,11 +783,13 @@ export class WatchController {
     }
 
     if (screen === "tasks") {
-      return taskRows(snapshot, this.now()).map((task) => ({
+      return taskRows(snapshot, this.now(), this.state.taskFilter).map((task) => ({
         key: `task:${task.id}`,
         target: task.id,
       }));
     }
+
+    if (screen === "agent") return agentRows(this.state);
 
     if (screen === "agents" || screen === "channels") {
       return sidebarRows(this.state).flatMap((row): SelectableRow[] => {
@@ -715,10 +814,57 @@ export class WatchController {
     this.visit("agent");
     const agent: AgentView = { name, messages: [], next: null, loading: false, error: null };
     this.state.agent = agent;
+    this.reconcileSelection();
 
     void this.readAgent(agent, null).then(() => this.onChange());
 
     return "redraw";
+  }
+
+  private messageAgent(preferExisting: boolean): KeyResult {
+    const snapshot = this.state.snapshot;
+    const recipient = agentRecipient(this.state);
+
+    if (snapshot === null || recipient === null) return "none";
+
+    const channel = directChannel(snapshot.status.me.name, recipient);
+
+    if (preferExisting && snapshot.channels.some(({ name }) => name === channel)) {
+      return this.openChannel(channel);
+    }
+
+    return this.openForm({ action: "dm", channel, recipient, title: `Message ${recipient}` });
+  }
+
+  private showChannels(): KeyResult {
+    const current = this.state.channel?.name;
+    const result = this.show("channels");
+
+    if (current !== undefined && result === "redraw") {
+      const key = `channel:${current}`;
+      const index = this.selectableRows().findIndex((row) => row.key === key);
+
+      if (index >= 0) this.select(key, index);
+    }
+
+    return result;
+  }
+
+  private cycleChannel(step: -1 | 1): KeyResult {
+    const channels = sidebarRows(this.state).flatMap((row) =>
+      row.kind === "channel" ? [row.channel.name] : [],
+    );
+
+    if (channels.length === 0) return "none";
+
+    const current = this.state.channel?.name;
+    const previous = channels.indexOf(current ?? "");
+    const index = previous < 0 && step < 0 ? 0 : previous;
+    const next = channels[(index + step + channels.length) % channels.length];
+
+    if (next === undefined || next === current) return "none";
+
+    return this.openChannel(next, { replace: true });
   }
 
   private channel(name: string): ChannelView {
@@ -740,18 +886,24 @@ export class WatchController {
     return channel;
   }
 
-  private openChannel(name: string): KeyResult {
+  private openChannel(
+    name: string,
+    options: { refresh?: boolean; replace?: boolean } = {},
+  ): KeyResult {
     if (this.state.screen === "channel" && this.state.channel?.name === name) {
       this.state.focus = "feed";
 
       return "redraw";
     }
 
-    this.visit("channel");
+    if (!options.replace || this.state.screen !== "channel") this.visit("channel");
+
     const channel = this.channel(name);
 
     this.state.channel = channel;
-    void this.readChannel(channel).then(() => this.onChange());
+    this.state.focus = "feed";
+
+    if (options.refresh !== false) void this.readChannel(channel).then(() => this.onChange());
 
     return "redraw";
   }
@@ -939,6 +1091,10 @@ export class WatchController {
     return "redraw";
   }
 
+  private openChannelForm(): KeyResult {
+    return this.openForm({ action: "createChannel", title: "New channel" });
+  }
+
   private openReply(id: number): KeyResult {
     return this.openForm({
       action: "reply",
@@ -1091,15 +1247,26 @@ export class WatchController {
 
     const { form } = panel;
     this.updateInput(text);
-    const body = text.trim();
+    let body = text.trim();
 
     if (body === "") {
-      this.state.actionError = "Enter some text to continue";
+      this.state.actionError =
+        form.action === "createChannel" ? "Enter a channel name" : "Enter some text to continue";
 
       return Promise.resolve("redraw");
     }
 
-    if (form.action !== "done" && form.action !== "release") {
+    if (form.action === "createChannel") {
+      const parsed = ChannelName.safeParse(body.replace(/^#/, ""));
+
+      if (!parsed.success) {
+        this.state.actionError = `Bad channel name: ${parsed.error.issues[0]?.message ?? ""}`;
+
+        return Promise.resolve("redraw");
+      }
+
+      body = parsed.data;
+    } else if (form.action !== "done" && form.action !== "release") {
       const bytesOver = new TextEncoder().encode(body).length - MAX_BODY_BYTES;
 
       if (bytesOver > 0) {
@@ -1119,6 +1286,13 @@ export class WatchController {
 
   private async sendForm(writer: WatchWriter, form: Form, body: string): Promise<string> {
     switch (form.action) {
+      case "createChannel": {
+        const channel = await writer.createChannel(body, false, []);
+        this.openChannel(channel.name, { refresh: false });
+
+        return `Created ${channelLabel(channel.name)}`;
+      }
+
       case "new": {
         const result = await writer.addTask(form.channel, body, null);
 
@@ -1129,10 +1303,16 @@ export class WatchController {
         await writer.post({ replyTo: null, channel: form.channel, kind: "note", body });
 
         return `Posted in ${channelLabel(form.channel)}`;
-      case "dm":
-        await writer.dm(form.recipient, body);
+      case "dm": {
+        const result = await writer.dm(form.recipient, body);
+
+        if (this.state.channel?.name !== result.message.channel) {
+          this.openChannel(result.message.channel, { refresh: false });
+        }
 
         return `Messaged ${form.recipient}`;
+      }
+
       case "reply":
         await writer.post({ replyTo: form.id, channel: null, kind: "note", body });
 
@@ -1259,7 +1439,7 @@ export class WatchController {
   }
 
   /** Navigate directly, independently of the highlighted row. */
-  navigate(thread: number | null): KeyResult {
+  navigate(thread: number | null, place?: WatchPlace): KeyResult {
     if (this.state.actionBusy || this.signedOut) return "none";
 
     const overlay =
@@ -1284,7 +1464,17 @@ export class WatchController {
       return overlay ? "redraw" : "none";
     }
 
-    if (this.trail.length === 0 && this.state.channel?.name === GENERAL) {
+    if (place !== undefined) {
+      const result = "channel" in place ? this.openChannel(place.channel) : this.show(place.view);
+
+      return overlay && result === "none" ? "redraw" : result;
+    }
+
+    if (
+      this.trail.length === 0 &&
+      this.state.screen === "channel" &&
+      this.state.channel?.name === GENERAL
+    ) {
       return overlay ? "redraw" : "none";
     }
 
@@ -1500,8 +1690,21 @@ export class WatchController {
   }
 
   private jumpTasks(word: string): JumpResult[] {
+    const rank = { open: 0, taken: 1, done: 2 };
+
     return this.knownTasks()
       .filter(({ brief, id }) => brief.toLowerCase().includes(word) || String(id).includes(word))
+      .sort((left, right) => {
+        const order = rank[left.state] - rank[right.state];
+
+        if (order !== 0) return order;
+
+        if (left.state === "done") {
+          return (right.settledAt ?? 0) - (left.settledAt ?? 0) || right.id - left.id;
+        }
+
+        return left.id - right.id;
+      })
       .slice(0, 5)
       .map((task) => this.jumpTask(task));
   }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import type { Status, Task } from "@beachside-internal/beachbar-protocol";
+import type { Message, Status, Task } from "@beachside-internal/beachbar-protocol";
 
 import { mount } from "../src/watch/app";
 import { cells } from "../src/watch/cells";
@@ -151,7 +151,7 @@ describe("Watch overlay visual review", () => {
     const state = watch();
     state.helpScroll = 0;
 
-    const help = frameText(render(state, NOW, 46, 36));
+    const help = frameText(render(state, NOW, 46, 46));
     const labels = ["Mention", "Direct message", "Thread reply", "Task update", "Guard event"];
 
     for (const label of labels) {
@@ -172,24 +172,56 @@ describe("Watch overlay visual review", () => {
 
       await using setup = await createTestRenderer({ width: 160, height: 30, kittyKeyboard: true });
 
-      const controller = new WatchController({
-        status: async () => status(),
-        tasks: async () => [],
-        agents: async () => [],
-        agentMessages: async () => [],
-        channels: async () => [
-          { name: "general", visibility: "open", createdBy: "owner", members: [] },
-        ],
-        threads: async () => [],
-        inbox: async () => ({ events: [], cursor: 0, more: false }),
-        thread: async () => {
-          throw new Error("The overlay fixture does not have threads");
+      const taskCard = task(42, "taken", "worker");
+
+      const message: Message = {
+        id: taskCard.id,
+        channel: "general",
+        author: "worker",
+        role: "worker",
+        kind: "note",
+        body: "Check `src/index.ts` @owner",
+        root: null,
+        deleted: false,
+        createdAt: NOW,
+      };
+
+      const controller = new WatchController(
+        {
+          status: async () => status(),
+          tasks: async (state) => (state === "taken" ? [taskCard] : []),
+          agents: async () => [],
+          agentMessages: async () => [],
+          channels: async () => [
+            { name: "general", visibility: "open", createdBy: "owner", members: [] },
+          ],
+          threads: async () => [{ root: message, task: taskCard, replies: 0, lastAt: NOW }],
+          inbox: async () => ({
+            events: [
+              {
+                seq: 1,
+                ts: NOW,
+                type: "message.posted",
+                actor: "worker",
+                channel: "general",
+                message,
+                task: null,
+                reason: "mention",
+                detail: null,
+              },
+            ],
+            cursor: 0,
+            more: false,
+          }),
+          thread: async () => {
+            throw new Error("The overlay fixture does not have threads");
+          },
+          search: async () => [],
         },
-        search: async () => [],
-      });
+        { now: () => NOW },
+      );
 
       await controller.load();
-      controller.state.focus = "sidebar";
 
       const app = mount(tui, setup.renderer, controller, loadTheme(theme, {}), null, () => {});
       await setup.renderOnce();
@@ -199,6 +231,28 @@ describe("Watch overlay visual review", () => {
           .captureSpans()
           .lines.flatMap((row) => row.spans)
           .find((part) => part.text.includes(text));
+
+      if (theme === "ocean") {
+        expect(finds("Check ")?.bg.toInts().slice(0, 3)).toEqual([23, 27, 42]);
+        expect(finds("state=taken")?.bg.toInts().slice(0, 3)).toEqual([30, 41, 80]);
+        expect(finds("src/index.ts")?.bg.toInts().slice(0, 3)).toEqual([30, 41, 80]);
+        expect(finds("@owner")?.bg.toInts().slice(0, 3)).toEqual([30, 41, 80]);
+
+        const picked = setup
+          .captureSpans()
+          .lines.find((row) => row.spans.some((part) => part.text.includes("Check ")));
+
+        expect(
+          picked?.spans
+            .find((part) => part.text.includes("▌"))
+            ?.fg.toInts()
+            .slice(0, 3),
+        ).toEqual([239, 79, 145]);
+      }
+
+      controller.state.focus = "sidebar";
+      app.redraw();
+      await setup.renderOnce();
 
       const original = finds("overlay-board");
       const originalSelection = finds("Jump to…");

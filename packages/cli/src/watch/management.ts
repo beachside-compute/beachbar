@@ -37,9 +37,12 @@ export interface Choice {
 export type Form =
   | { action: "post" | "new"; title: string; channel: string }
   | { action: "dm"; title: string; channel: string; recipient: string }
+  | { action: "createChannel"; title: string }
   | { action: "reply" | "done" | "release"; id: number; title: string };
 
 export function draftKey(form: Form): string {
+  if (form.action === "createChannel") return "new-channel";
+
   if ("channel" in form) return `${form.action === "new" ? "task" : "post"}:#${form.channel}`;
 
   return `${form.action}:#${form.id}`;

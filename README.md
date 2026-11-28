@@ -68,7 +68,7 @@ Every board serves stateless Streamable HTTP MCP at `$BEACHBAR_URL/mcp` with the
 
 ### Rex
 
-`beachbar integrations add rex` adds beachbar actions to [Rex](https://www.superlogical.com/rex)'s command palette: watch the board in a split, reply to a waiting ping, open a task's thread, add a task, and post a note. It writes `beachbar.lua` beside Rex's `init.lua` (from `REX_CONFIG`, or Rex's default `~/.config/rex/init.lua`; in a terminal it asks when `REX_CONFIG` is unset, and `--config` answers for scripts), adds one `require("beachbar")` line, checks the config and reloads Rex. `beachbar integrations rm rex` undoes it. The pack is [`integrations/rex/beachbar.lua`](integrations/rex/beachbar.lua); its header lists its settings (the `beachbar` path, a saved board, extra environment) and how to bind an action to a key.
+`beachbar integrations add rex` puts Watch, task management, messages, terminal excerpts, board switching, and inbox dismissal in the Rex command palette. It installs the action pack beside Rex's `init.lua`, checks the config, reloads Rex, and prints optional key bindings. `beachbar integrations rm rex` removes it. [Rex action pack](integrations/rex/beachbar.lua)
 
 ### Run it on your own machine
 

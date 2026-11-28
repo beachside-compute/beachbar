@@ -30,6 +30,7 @@ import {
   type PingKind,
   type Snapshot,
   type WatchState,
+  TASK_FILTERS,
   activityFrom,
   canShowWatchEvent,
   needsYou,
@@ -96,12 +97,12 @@ function card(
 ): void {
   content.anchors.set(key, content.lines.length);
 
-  for (const [index, row] of lines.entries()) {
-    const cursor = selected && focused && index === 0 ? { cursor: true } : {};
-    const entry = { ...row, selected, ...cursor };
+  const bar = pending ? "ping" : selected ? (focused ? "accent" : "muted") : undefined;
 
+  for (const row of lines) {
+    const entry = { ...row, selected: selected && focused };
     content.lines.push(
-      pending ? { ...entry, bar: "mention" } : { ...entry, spans: [span(" "), ...row.spans] },
+      bar === undefined ? { ...entry, spans: [span(" "), ...row.spans] } : { ...entry, bar },
     );
   }
 }
@@ -310,6 +311,8 @@ export function feedContent(
   const starts: number[] = [];
   const content = { ...pane(narrow ? "" : label, width, "", counts), starts };
 
+  if (narrow) content.header.shift();
+
   if (channel?.error) {
     content.lines.push(inset(channel.error, "error"));
 
@@ -448,13 +451,10 @@ export function threadContent(
   const location = channel === undefined ? "" : channelLabel(channel);
   const label = id === null ? "" : `#${id}`;
 
-  const context = narrow
-    ? location === ""
-      ? ""
-      : `· ${location}`
-    : [location, label].filter(Boolean).join(" · ");
+  const title = narrow && location !== "" ? `Thread · ${location}` : "Thread";
+  const context = narrow ? "" : [location, label].filter(Boolean).join(" · ");
 
-  const content = pane("Thread", width, context, inSidePane ? "×" : "esc");
+  const content = pane(title, width, context, inSidePane ? "×" : "esc");
 
   if (state.threadError !== null) content.lines.push(inset(state.threadError, "error"));
 
@@ -733,12 +733,27 @@ export function taskContent(
   narrow: boolean,
 ): PaneContent {
   const { snapshot } = state;
-  const tasks = snapshot === null ? [] : taskRows(snapshot, now);
-  const open = tasks.filter((task) => task.state === "open").length;
-  const counts = snapshot === null ? "" : `${open} open · ${tasks.length - open} taken`;
+  const tasks = snapshot === null ? [] : taskRows(snapshot, now, state.taskFilter);
+  const open = snapshot?.tasks.filter((task) => task.state === "open").length ?? 0;
+  const taken = snapshot?.tasks.filter((task) => task.state === "taken").length ?? 0;
+  const done = snapshot?.tasks.filter((task) => task.state === "done").length ?? 0;
+
+  const counts =
+    snapshot === null ? "" : `${open} open · ${taken} taken${done > 0 ? ` · ${done} done` : ""}`;
+
   const content = pane(narrow ? "" : "Tasks", width, "", counts);
 
   if (snapshot === null) return content;
+
+  const filters = TASK_FILTERS.flatMap((filter, index) => [
+    span(" "),
+    span(
+      `${index + 1} ${filter[0]?.toUpperCase()}${filter.slice(1)}`,
+      filter === state.taskFilter ? "chip" : "muted",
+    ),
+  ]);
+
+  content.header.push(line(...filters), blank());
 
   const keys = tasks.map((task) => ({ key: `task:${task.id}` }));
   const selected = selectedIndex(state, keys);
@@ -747,7 +762,10 @@ export function taskContent(
   let needsLabel = false;
   let otherLabel = false;
 
-  if (tasks.length === 0) content.lines.push(inset("No open tasks."));
+  if (tasks.length === 0) {
+    const qualifier = state.taskFilter === "all" ? "" : `${state.taskFilter} `;
+    content.lines.push(inset(`No ${qualifier}tasks.`));
+  }
 
   for (const [index, task] of tasks.entries()) {
     separate(content);

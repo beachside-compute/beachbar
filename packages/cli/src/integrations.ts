@@ -3,17 +3,64 @@ import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
-import { BoardError } from "@beachside-internal/beachbar-protocol";
+import { BoardError, MAX_BODY_BYTES, TOKEN_PREFIX } from "@beachside-internal/beachbar-protocol";
 
 import type { Environment } from "./config";
 import { nonEmpty } from "./context";
+import { safeText, take } from "./watch/cells";
 import rexPack from "../../../integrations/rex/beachbar.lua" with { type: "text" };
 
 export const INTEGRATIONS = [
-  { name: "rex", summary: "Rex command palette actions: watch, pings, tasks, post" },
+  { name: "rex", summary: "Rex command palette actions for Watch, tasks, messages and boards" },
 ] as const;
 
 export type IntegrationName = (typeof INTEGRATIONS)[number]["name"];
+
+export const REX_BINDINGS = [
+  'rex.bind("alt+cmd+b", "beachbar_watch")',
+  'rex.bind("alt+cmd+i", "beachbar_inbox")',
+  'rex.bind("alt+cmd+p", "beachbar_watch", { view = "pings" })',
+  'rex.bind("ctrl+b>b", "beachbar_watch")',
+];
+
+/** Prepare exactly the text the Rex preview will send, without terminal controls or credentials. */
+export function previewRexOutput(raw: string, env: Environment) {
+  const body = safeText(raw).trim();
+  const secrets = [env.BEACHBAR_TOKEN, env.BEACHBAR_ADMIN_KEY];
+  const boardToken = new RegExp(`${TOKEN_PREFIX}[A-Za-z0-9_-]{43}`);
+
+  if (body === "")
+    throw new BoardError("INVALID", "empty_output", "The terminal excerpt is empty.");
+
+  if (Buffer.byteLength(body) > MAX_BODY_BYTES)
+    throw new BoardError("INVALID", "output_too_large", "Choose a shorter terminal excerpt.");
+
+  if (boardToken.test(body) || secrets.some((secret) => secret && body.includes(secret)))
+    throw new BoardError(
+      "INVALID",
+      "credential_in_output",
+      "The excerpt contains a Beachbar credential. Choose a different excerpt.",
+    );
+
+  const lines: string[] = [];
+
+  for (const row of body.split("\n")) {
+    let rest = row;
+
+    do {
+      const [part, after] = take(rest, 64);
+
+      lines.push(part);
+
+      if (lines.length > 250)
+        throw new BoardError("INVALID", "output_too_large", "Choose a shorter terminal excerpt.");
+
+      rest = after;
+    } while (rest !== "");
+  }
+
+  return { body, lines };
+}
 
 const packMarker =
   "-- Installed by `beachbar integrations add rex`; `beachbar integrations rm rex` removes it.";

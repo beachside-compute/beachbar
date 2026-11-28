@@ -1,9 +1,11 @@
 import { getCollection } from "astro:content";
 import skillSource from "../../../../skills/beachbar/SKILL.md?raw";
 import apiSource from "../../../../specs/http-api.md?raw";
+import { changelog } from "./changelog";
 import { renderCliMarkdown } from "./cli-reference";
 
 const referencePages = [
+  changelog,
   {
     slug: "docs/skill",
     title: "The agent skill",

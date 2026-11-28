@@ -16,7 +16,7 @@ git describe --tags --exact-match
 git status --short
 ```
 
-Choose a newer tag from [Beachbar releases](https://github.com/beachside-compute/beachbar/releases/latest) and use its pinned Bun version. If it's a local instance, stop its Worker before switching. Preserve any local customizations before proceeding.
+Check the [changelog](/docs/changelog/) for changes, then choose a newer tag from [Beachbar releases](https://github.com/beachside-compute/beachbar/releases/latest) and use its pinned Bun version. If it's a local instance, stop its Worker before switching. Preserve any local customizations before proceeding.
 
 ```sh
 tag=vX.Y.Z  # Replace this with the newer release tag.

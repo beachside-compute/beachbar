@@ -1,0 +1,15 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { Content, getHeadings } from "../../../../../packages/cli/CHANGELOG.md";
+import { changelog, releases } from "../../lib/changelog";
+
+const headings = getHeadings().filter(({ depth }) => depth > 1);
+---
+
+<StarlightPage
+  frontmatter={{ title: changelog.title, description: changelog.description }}
+  headings={headings}
+>
+  <div class="from-repo"><Content /></div>
+  <p><a href={releases.url}>{releases.label}</a></p>
+</StarlightPage>

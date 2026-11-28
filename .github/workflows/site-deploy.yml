@@ -7,6 +7,7 @@ on:
       - "skills/beachbar/SKILL.md"
       - "specs/**"
       - "packages/cli/src/**"
+      - "packages/cli/CHANGELOG.md"
       - "bun.lock"
       - ".github/workflows/site-deploy.yml"
   workflow_dispatch:

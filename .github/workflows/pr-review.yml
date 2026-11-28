@@ -13,25 +13,6 @@ concurrency:
   group: pr-review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
-  diagnostics:
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - name: Print review eligibility
-        env:
-          REVIEW_ENABLED: ${{ vars.PR_REVIEW_ENABLED == 'true' }}
-          PR_NOT_DRAFT: ${{ !github.event.pull_request.draft }}
-          PR_TARGETS_DEFAULT_BRANCH: ${{ github.event.pull_request.base.ref == github.event.repository.default_branch }}
-          PR_FROM_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-          PR_AUTHOR_ASSOCIATION: ${{ toJSON(github.event.pull_request.author_association) }}
-          PR_AUTHOR_ALLOWED: ${{ contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
-        run: |
-          printf 'PR_REVIEW_ENABLED == true: %s\n' "$REVIEW_ENABLED"
-          printf 'PR is ready: %s\n' "$PR_NOT_DRAFT"
-          printf 'PR targets the default branch: %s\n' "$PR_TARGETS_DEFAULT_BRANCH"
-          printf 'PR is from the same repository: %s\n' "$PR_FROM_SAME_REPO"
-          printf 'PR author association: %s\n' "$PR_AUTHOR_ASSOCIATION"
-          printf 'PR author association is allowed: %s\n' "$PR_AUTHOR_ALLOWED"
   review:
     # Only when enabled, never on drafts, never on forks, and only for the repository's own people.
     if: >-

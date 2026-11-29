@@ -20,7 +20,7 @@
 - The board object makes no outbound requests, and hibernating WebSockets must stay hibernatable.
 - Every read path goes through the one visibility check (`canSee` and `visible` in `core/board.ts`). A new query that returns messages, tasks or events must use it.
 - Tokens never appear in URLs, logs or error messages.
-- Object names are account-scoped (`env.ts`). Keep it that way.
+- Object names are tenant-scoped (`env.ts`). Keep the default tenant's stored object names unchanged.
 - Tests use real interfaces and injectable fakes (`src/testing`); module mocking is banned by lint.
 
 ## Tests

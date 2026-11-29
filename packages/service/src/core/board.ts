@@ -1,11 +1,13 @@
-import type { z } from "zod";
+import { z } from "zod";
 
 import {
   type Agent,
+  type BillingPeriod,
   type BoardCommand,
   BoardError,
   type BoardEvent,
   type BoardExport,
+  type BoardUsage,
   type Channel,
   DEFAULT_CHANNEL,
   EventType,
@@ -25,26 +27,38 @@ import {
   type Thread,
   type ThreadSummary,
   type TokenInfo,
+  type TokenSpec,
   GUARDED_OPS,
   baseOf,
   directChannel,
   guardedText,
   isDirectChannel,
+  isHostedPersonName,
   joinIdentity,
 } from "@beachside-internal/beachbar-protocol";
 
+import {
+  AllowanceGrant,
+  type AllowanceRequest,
+  BoardMeter,
+  MeteringPolicy,
+  type UsageCharge,
+} from "./allowance";
 import { hashSecret, newToken, randomId } from "./crypto";
 import {
   DEFAULT_GUARD,
   type GuardNote,
   type GuardRequest,
   type GuardedOp,
-  type GuardVerdict,
+  GuardVerdict,
   decide,
+  matchesSecretPattern,
 } from "./guard";
 import { closeNames, parseMentions } from "./mentions";
+import { expireMessages, removeSearchEntry } from "./retention";
 import { isInitialized, migrate } from "./schema";
 import { type Clock, type SqlValue, type Store, first } from "./store";
+import { requireOrdinaryAgent } from "./token-names";
 
 export type Json = z.core.util.JSONType;
 
@@ -98,6 +112,32 @@ export interface Outcome {
   data: Json;
   /** Sequence numbers of events this command appended, for fan-out. */
   events: number[];
+}
+
+export const MeteredRunOptions = z.object({
+  policy: MeteringPolicy,
+  operatorModel: z.boolean(),
+  resolveTenantModel: z.boolean().optional(),
+  grant: AllowanceGrant.optional(),
+  verdict: GuardVerdict.optional(),
+});
+
+export type MeteredRunOptions = z.infer<typeof MeteredRunOptions>;
+
+export type MeteredOutcome =
+  | Outcome
+  | { allowance: AllowanceRequest }
+  | { tenantGuard: true }
+  | { guard: GuardRequest & { useOperatorModel: boolean } };
+
+interface CommandDebit {
+  dimension: "messages" | "reads";
+  charge: UsageCharge;
+}
+
+interface CommandAccounting {
+  policy: MeteringPolicy;
+  debit: CommandDebit | null;
 }
 
 /** A failed command with committed events for fan-out. Its public error is unchanged. */
@@ -192,7 +232,9 @@ interface Visibility {
 
 const MINUTE = 60_000;
 
-const EVENT_RETENTION_MS = 30 * 24 * 60 * MINUTE;
+const DAY = 24 * 60 * MINUTE;
+
+const EVENT_RETENTION_MS = 30 * DAY;
 
 const WRITES_PER_MINUTE = 60;
 
@@ -243,6 +285,14 @@ const READ_OPS = new Set<BoardCommand["op"]>([
   "token.list",
   "settings.get",
   "export",
+]);
+
+const METERED_READ_OPS = new Set<BoardCommand["op"]>([
+  "inbox",
+  "read",
+  "search",
+  "agent.messages",
+  "task.list",
 ]);
 
 const OWNER_OPS = new Set<BoardCommand["op"]>([
@@ -332,10 +382,15 @@ export class BoardCore {
 
   private readonly failures = new Map<string, Failures>();
 
+  private readonly meter: BoardMeter;
+
   constructor(
     private readonly store: Store,
     private readonly clock: Clock,
-  ) {}
+    private readonly hostedIdentities = false,
+  ) {
+    this.meter = new BoardMeter(store, clock);
+  }
 
   initialized(): boolean {
     return isInitialized(this.store);
@@ -344,6 +399,8 @@ export class BoardCore {
   /** Creates the board and its owner token. Fails if the board exists. */
   init(id: string, name: string, owner: string): MintedToken {
     if (this.initialized()) throw new BoardError("CONFLICT", "board_exists", "Board exists.");
+
+    requireOrdinaryAgent(owner, this.hostedIdentities);
 
     return this.store.transaction(() => {
       migrate(this.store);
@@ -376,6 +433,8 @@ export class BoardCore {
 
   archive(): void {
     this.requireInitialized();
+    this.requireServing();
+
     this.store.transaction(() => {
       if (this.meta("archived_at") !== null) return;
 
@@ -407,6 +466,8 @@ export class BoardCore {
       this.recordFailure(auth.client, now);
       throw denied();
     }
+
+    this.requireServing();
 
     if (token.expires_at !== null && token.expires_at <= now) {
       throw new BoardError("UNAUTHORIZED", "token_expired", "This board token has expired.", [
@@ -443,6 +504,14 @@ export class BoardCore {
    * caller's write budget, so a refused caller costs no guard call and a call is never free.
    */
   guardFor(caller: Caller, command: BoardCommand): GuardRequest | null {
+    const request = this.guardRequest(caller, command);
+
+    if (request !== null) this.spend(caller);
+
+    return request;
+  }
+
+  private guardRequest(caller: Caller, command: BoardCommand): GuardRequest | null {
     const text = guardedText(command);
 
     if (text === null) return null;
@@ -458,9 +527,140 @@ export class BoardCore {
     if (this.alreadyWritten(caller, command)) return null;
 
     this.preflight(caller, command);
-    this.spend(caller);
 
     return { text, guard };
+  }
+
+  /** Runs the next synchronous phase without spending the write budget on allowance challenges. */
+  runMetered(caller: Caller, command: BoardCommand, options: MeteredRunOptions): MeteredOutcome {
+    this.requireInitialized();
+    this.precheck(caller, command);
+    const { policy, grant = null, verdict = null } = options;
+
+    if (grant !== null) this.meter.accept(policy, grant);
+
+    const request = verdict === null ? this.guardRequest(caller, command) : null;
+    const dimension = this.meteredDimension(caller, command);
+
+    if (dimension !== "reads") {
+      const settlement = this.meter.pendingReadSettlement(policy);
+
+      if (settlement !== null) return { allowance: settlement };
+    }
+
+    let debit: CommandDebit | null = null;
+
+    if (dimension !== null) {
+      if (dimension === "messages" && request === null) this.preflight(caller, command);
+
+      const gate = this.meter.check(policy, dimension, grant, caller.name);
+
+      if ("allowance" in gate) return gate;
+
+      if (gate.charge !== null) debit = { dimension, charge: gate.charge };
+    }
+
+    if (request !== null) return this.giveGuard(caller, request, options, grant);
+
+    return this.execute(caller, command, verdict, { policy, debit });
+  }
+
+  private meteredDimension(
+    caller: Caller,
+    command: BoardCommand,
+  ): CommandDebit["dimension"] | null {
+    if (METERED_READ_OPS.has(command.op)) return "reads";
+
+    if (command.op === "post" || command.op === "dm" || command.op === "task.add") {
+      return this.alreadyWritten(caller, command) ? null : "messages";
+    }
+
+    return null;
+  }
+
+  private giveGuard(
+    caller: Caller,
+    request: GuardRequest,
+    options: MeteredRunOptions,
+    grant: AllowanceGrant | null,
+  ): MeteredOutcome {
+    const modelNeeded = !this.patternOnly(request);
+
+    if (modelNeeded && options.policy.kind === "hosted" && options.resolveTenantModel) {
+      return { tenantGuard: true };
+    }
+
+    if (modelNeeded && options.operatorModel) {
+      const gate = this.meter.check(options.policy, "guardChecks", grant);
+
+      if ("allowance" in gate) return gate;
+
+      this.spend(caller);
+
+      if (gate.charge !== null) {
+        const charge = gate.charge;
+
+        this.store.transaction(() => this.meter.record(charge, { guardChecks: 1 }));
+      }
+
+      return { guard: { ...request, useOperatorModel: gate.permitted } };
+    }
+
+    this.spend(caller);
+
+    return { guard: { ...request, useOperatorModel: false } };
+  }
+
+  private patternOnly(request: GuardRequest): boolean {
+    return request.guard.checks.includes("secret") && matchesSecretPattern(request.text);
+  }
+
+  /** Counts a public socket's initial catch-up, without a grace read at exhaustion. */
+  meterSocketCatchUp(
+    policy: MeteringPolicy,
+    grant: AllowanceGrant | null,
+  ): AllowanceRequest | null {
+    this.requireInitialized();
+
+    if (grant !== null) this.meter.accept(policy, grant);
+
+    const gate = this.meter.check(policy, "reads", grant);
+
+    if ("allowance" in gate) return gate.allowance;
+
+    if (gate.charge !== null) {
+      const charge = gate.charge;
+
+      this.store.transaction(() => this.meter.record(charge, { reads: 1 }));
+    }
+
+    return null;
+  }
+
+  meterSocketDelivery(policy: MeteringPolicy, reads: number): void {
+    this.meter.deliver(policy, reads);
+  }
+
+  usageReport(policy: MeteringPolicy, period: BillingPeriod): BoardUsage {
+    return this.meter.report(policy, period);
+  }
+
+  freezeForDeletion(): number | null {
+    if (!this.initialized()) return null;
+
+    const previous = this.meta("deleting");
+
+    if (previous !== null) return Number(previous);
+
+    const frozenAt = this.clock.now();
+
+    this.setMeta("deleting", String(frozenAt));
+
+    return frozenAt;
+  }
+
+  private requireServing(): void {
+    if (this.meta("deleting") !== null) throw denied();
   }
 
   private alreadyWritten(caller: Caller, command: BoardCommand): boolean {
@@ -520,24 +720,35 @@ export class BoardCore {
    * Runs one command in one transaction. A guarded command on a board with the guard on needs the
    * verdict the Worker got for `guardFor`'s text.
    */
-  execute(caller: Caller, command: BoardCommand, verdict: GuardVerdict | null = null): Outcome {
+  execute(
+    caller: Caller,
+    command: BoardCommand,
+    verdict: GuardVerdict | null = null,
+    accounting: CommandAccounting | null = null,
+  ): Outcome {
     this.requireInitialized();
     const readOnly = this.precheck(caller, command);
 
     // A guarded command spent its write when guardFor handed out its text.
     if (!readOnly && verdict === null) this.spend(caller);
 
-    const note = this.judge(caller, command, verdict);
+    const debit = accounting?.debit ?? null;
+    const policy = accounting?.policy ?? null;
+
+    const note = this.judge(caller, command, verdict, policy);
 
     const result = this.store.transaction(() => {
       const events: number[] = [];
 
       try {
+        const repeated = debit?.dimension === "messages" && this.alreadyWritten(caller, command);
         const data = this.dispatch(caller, command, events);
+
+        if (debit !== null && !repeated) this.meter.record(debit.charge, { [debit.dimension]: 1 });
 
         if (note !== null) events.push(this.appendGuardNote(caller, note, data));
 
-        if (events.length > 0 && events[events.length - 1] % 200 === 0) this.trim();
+        if (events.some((seq) => seq % 200 === 0)) this.trim(policy);
 
         return { data, events };
       } catch (cause) {
@@ -556,7 +767,7 @@ export class BoardCore {
           task.holder ?? "someone",
         );
 
-        if (seq % 200 === 0) this.trim();
+        if (seq % 200 === 0) this.trim(policy);
 
         return new EventRejection(cause, [seq]);
       }
@@ -591,6 +802,7 @@ export class BoardCore {
     caller: Caller,
     command: BoardCommand,
     verdict: GuardVerdict | null,
+    policy: MeteringPolicy | null,
   ): GuardNote | null {
     if (guardedText(command) === null || this.alreadyWritten(caller, command)) return null;
 
@@ -638,7 +850,7 @@ export class BoardCore {
       );
 
       // Refused writes still log; keep the log trimmed on a board that only sees refusals.
-      if (appended % 200 === 0) this.trim();
+      if (appended % 200 === 0) this.trim(policy);
 
       return appended;
     });
@@ -799,6 +1011,8 @@ export class BoardCore {
       case "channel.revoke":
         return this.grant(caller, command.name, command.agent, false, events);
       case "token.mint": {
+        requireOrdinaryAgent(command.agent, this.hostedIdentities);
+
         const minted = this.mint(command.agent, command.role, command.ttlSeconds, caller.name);
 
         events.push(minted.seq);
@@ -1050,8 +1264,17 @@ export class BoardCore {
     return row.seq;
   }
 
-  private trim(): void {
-    this.store.run("DELETE FROM events WHERE ts < ?", this.clock.now() - EVENT_RETENTION_MS);
+  private trim(policy: MeteringPolicy | null): void {
+    const days = policy === null ? null : this.meter.retentionDays(policy);
+    const now = this.clock.now();
+    const retention = days === null ? EVENT_RETENTION_MS : days * DAY;
+
+    this.store.run(
+      "DELETE FROM events WHERE ts < ?",
+      now - Math.min(retention, EVENT_RETENTION_MS),
+    );
+
+    if (days !== null) expireMessages(this.store, now - retention);
   }
 
   private advance(identity: string, seq: number): void {
@@ -1964,11 +2187,7 @@ export class BoardCore {
     }
 
     if (row.deleted_at === null) {
-      this.store.run(
-        "INSERT INTO messages_fts (messages_fts, rowid, body) VALUES ('delete', ?, ?)",
-        row.id,
-        row.body,
-      );
+      removeSearchEntry(this.store, row.id, row.body);
       this.store.run(
         "UPDATE messages SET body = '', deleted_at = ? WHERE id = ?",
         this.clock.now(),
@@ -2449,6 +2668,24 @@ export class BoardCore {
 
   // Tokens
 
+  mintTrusted(input: TokenSpec, source: "admin" | "platform"): Minted {
+    this.requireInitialized();
+    this.requireServing();
+
+    if (source === "admin") requireOrdinaryAgent(input.agent, this.hostedIdentities);
+    else if (!this.hostedIdentities || !isHostedPersonName(input.agent)) {
+      throw new BoardError(
+        "FORBIDDEN",
+        "hosted_identity_required",
+        "A hosted person identity is required.",
+      );
+    }
+
+    return this.store.transaction(() =>
+      this.mint(input.agent, input.role, input.ttlSeconds, source),
+    );
+  }
+
   private mint(agent: string, role: Role, ttlSeconds: number | null, actor: string): Minted {
     const now = this.clock.now();
     const token = newToken();
@@ -2500,6 +2737,14 @@ export class BoardCore {
 
     if (row.revoked_at !== null) {
       throw new BoardError("CONFLICT", "token_revoked", `${id} is revoked; mint a new one.`);
+    }
+
+    if (this.hostedIdentities && isHostedPersonName(row.agent)) {
+      throw new BoardError(
+        "CONFLICT",
+        "hosted_token_not_renewable",
+        "Hosted person tokens are replaced by signing in again.",
+      );
     }
 
     const expiresAt = ttlSeconds === null ? null : this.clock.now() + ttlSeconds * 1000;

@@ -1,12 +1,24 @@
 import type { BoardObject } from "./board-object";
 import type { RegistryObject } from "./registry-object";
+import type { TenantDirectory } from "./tenants/directory";
 
 export interface Env {
   BOARD: DurableObjectNamespace<BoardObject>;
   REGISTRY: DurableObjectNamespace<RegistryObject>;
+  DIRECTORY: DurableObjectNamespace<TenantDirectory>;
   /** Secret that manages boards. Set with `wrangler secret put BEACHBAR_ADMIN_KEY`. */
   BEACHBAR_ADMIN_KEY?: string;
-  /** Comma-separated origins allowed to call /mcp from a browser. Empty allows none. */
+  /** Base64url-encoded 32-byte secret used to seal hosted tenant guard keys. */
+  BEACHBAR_GUARD_ROOT_KEY?: string;
+  /** Base hostname and wildcard suffix for tenant routing. */
+  BEACHBAR_TENANT_DOMAIN?: string;
+  /** Comma-separated hostnames that route to the default tenant. */
+  BEACHBAR_HOST_ALIASES?: string;
+  /** Set to off to disable counting for the default tenant. */
+  BEACHBAR_USAGE?: string;
+  /** Optional JSON limits for the default tenant. */
+  BEACHBAR_LIMITS?: string;
+  /** Comma-separated origins allowed to access board routes from a browser. */
   BEACHBAR_ALLOWED_ORIGINS?: string;
   /** TypeSafe API key for the content guard's model checks. Without a key the guard uses patterns. */
   TYPESAFE_API_KEY?: string;
@@ -18,16 +30,18 @@ export interface Env {
   BEACHBAR_GUARD_MODEL?: string;
 }
 
-/**
- * The open version serves one fixed account. Object names are account-scoped from day one so
- * stored boards never need renaming.
- */
-export const ACCOUNT = "default";
-
-export function boardObjectName(boardId: string): string {
-  return `${ACCOUNT}/${boardId}`;
+export function boardObjectName(tenant: string, boardId: string): string {
+  return `${tenant}/${boardId}`;
 }
 
-export function registryObjectName(): string {
-  return ACCOUNT;
+export function registryObjectName(tenant: string): string {
+  return tenant;
+}
+
+export function boardObjectScope(name: string | undefined) {
+  const [tenant, boardId, extra] = name?.split("/") ?? [];
+
+  return tenant === undefined || boardId === undefined || extra !== undefined
+    ? undefined
+    : { tenant, boardId };
 }

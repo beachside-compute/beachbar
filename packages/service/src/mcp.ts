@@ -25,16 +25,17 @@ import {
 } from "@beachside-internal/beachbar-protocol";
 
 import type { Json } from "./core/board";
-import type { Env } from "./env";
 import {
   type BoardRequest,
+  boardRequest,
   bridgeWait,
   decodeCommand,
   readBody,
   requireAuth,
   runCommand,
+  runStatus,
 } from "./http";
-
+import type { Tenant } from "./tenants/resolve";
 import { SERVICE_VERSION } from "./version";
 
 const MAX_BATCH = 20;
@@ -70,7 +71,8 @@ interface Tool {
 }
 
 async function call(board: BoardRequest, command: BoardCommand): Promise<Json> {
-  const result = await runCommand(board, command);
+  const result =
+    command.op === "status" ? await runStatus(board) : await runCommand(board, command);
 
   if (!result.ok) {
     throw new BoardError(
@@ -78,6 +80,7 @@ async function call(board: BoardRequest, command: BoardCommand): Promise<Json> {
       result.error.reason,
       result.error.message,
       result.error.next,
+      result.error.retryAt,
     );
   }
 
@@ -357,8 +360,11 @@ async function callTool(board: BoardRequest, params: Rpc["params"]): Promise<Jso
     if (cause instanceof BoardError) {
       const next = cause.next.length === 0 ? "" : `\nnext: ${cause.next.join("\nnext: ")}`;
 
+      const retry =
+        cause.retryAt === undefined ? "" : `\nretry after ${new Date(cause.retryAt).toISOString()}`;
+
       return {
-        content: [{ type: "text", text: `${cause.reason}: ${cause.message}${next}` }],
+        content: [{ type: "text", text: `${cause.reason}: ${cause.message}${retry}${next}` }],
         isError: true,
       };
     }
@@ -398,12 +404,12 @@ async function answer(board: BoardRequest, message: Rpc): Promise<Json | null> {
   }
 }
 
-function originAllowed(request: Request, env: Env): boolean {
+function originAllowed(request: Request, allowedOrigins: string | undefined): boolean {
   const origin = request.headers.get("Origin");
 
   if (origin === null) return true;
 
-  const allowed = (env.BEACHBAR_ALLOWED_ORIGINS ?? "")
+  const allowed = (allowedOrigins ?? "")
     .split(",")
     .map((value) => value.trim())
     .filter((value) => value !== "");
@@ -414,10 +420,13 @@ function originAllowed(request: Request, env: Env): boolean {
 /** Stateless Streamable HTTP MCP endpoint: JSON responses, no sessions, no server stream. */
 export async function handleMcp(
   request: Request,
-  env: Env,
-  board: BoardRequest,
+  tenant: Tenant,
+  boardId: string,
+  allowedOrigins: string | undefined,
 ): Promise<Response> {
-  if (!originAllowed(request, env)) {
+  const board = boardRequest(request, tenant, boardId);
+
+  if (!originAllowed(request, allowedOrigins)) {
     return Response.json(rpcError(null, -32000, "origin not allowed"), { status: 403 });
   }
 

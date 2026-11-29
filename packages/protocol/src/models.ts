@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { BoardUsage } from "./usage";
+
 export const ROLES = ["owner", "lead", "worker", "observer"] as const;
 
 export const Role = z.enum(ROLES);
@@ -225,6 +227,7 @@ export const Status = z.object({
   pending: z.number().int(),
   openTasks: z.number().int(),
   cursor: z.number().int(),
+  usage: BoardUsage.optional(),
 });
 
 export type Status = z.infer<typeof Status>;

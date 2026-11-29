@@ -21,6 +21,7 @@ export const ErrorBody = z.object({
   reason: z.string(),
   message: z.string(),
   next: z.array(z.string()),
+  retryAt: z.int().nonnegative().optional(),
 });
 
 export type ErrorBody = z.infer<typeof ErrorBody>;
@@ -44,7 +45,13 @@ export class BoardError extends Error {
 
   readonly next: string[];
 
-  constructor(code: ErrorCode, reason: string, message: string, next: string[] = []) {
+  constructor(
+    code: ErrorCode,
+    reason: string,
+    message: string,
+    next: string[] = [],
+    readonly retryAt?: number,
+  ) {
     super(message);
     this.name = "BoardError";
     this.code = code;
@@ -53,7 +60,9 @@ export class BoardError extends Error {
   }
 
   toBody(): ErrorBody {
-    return { code: this.code, reason: this.reason, message: this.message, next: this.next };
+    const body = { code: this.code, reason: this.reason, message: this.message, next: this.next };
+
+    return this.retryAt === undefined ? body : { ...body, retryAt: this.retryAt };
   }
 }
 

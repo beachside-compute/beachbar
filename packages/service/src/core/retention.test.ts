@@ -1,0 +1,241 @@
+import { expect, test } from "bun:test";
+
+import {
+  type BoardCommand,
+  BoardError,
+  MintedToken,
+  PostResult,
+} from "@beachside-internal/beachbar-protocol";
+
+import { ManualClock, SqliteStore } from "../testing/sqlite-store";
+import type { MeteringPolicy } from "./allowance";
+import { BoardCore } from "./board";
+import { hashSecret } from "./crypto";
+import type { GuardVerdict } from "./guard";
+
+const DAY_MS = 86_400_000;
+
+function post(body: string, replyTo: number | null = null, idempotencyKey: string | null = null) {
+  const command: BoardCommand = {
+    op: "post",
+    channel: null,
+    replyTo,
+    kind: "note",
+    body,
+    idempotencyKey,
+  };
+
+  return command;
+}
+
+function setup() {
+  const store = new SqliteStore();
+  const clock = new ManualClock();
+  const board = new BoardCore(store, clock);
+  const token = board.init("b_retention", "retention", "owner").token;
+  const owner = board.authenticate({ tokenHash: hashSecret(token), sub: null, client: "test" });
+
+  const write = (command: BoardCommand) =>
+    PostResult.parse(board.execute(owner, command).data).message.id;
+
+  const task = (body: string) =>
+    write({ op: "task.add", channel: null, body, assignee: null, idempotencyKey: null });
+
+  const take = (id: number) => board.execute(owner, { op: "task.take", id, channel: null });
+  const done = (id: number) => board.execute(owner, { op: "task.done", id, note: "settled" });
+
+  function trimOnNext(command: BoardCommand, retentionDays: number | null, verdict?: GuardVerdict) {
+    const policy: MeteringPolicy = {
+      kind: "default",
+      counting: true,
+      plan: {
+        messages: null,
+        reads: null,
+        guardChecks: null,
+        boards: null,
+        cycleAnchor: 0,
+        retentionDays,
+      },
+    };
+
+    // Arrange for the next append to exercise the ordinary write-triggered trim.
+    store.run("UPDATE sqlite_sequence SET seq = ((seq / 200) + 1) * 200 - 1 WHERE name = 'events'");
+
+    return board.runMetered(owner, command, { policy, operatorModel: false, verdict });
+  }
+
+  return { store, clock, board, owner, write, task, take, done, trimOnNext };
+}
+
+test("retention removes expired content and indexes while preserving recent and active task threads", () => {
+  const { store, clock, board, owner, write, task, take, done, trimOnNext } = setup();
+  const expired = write(post("expirealpha @owner", null, "old-key"));
+  const tombstone = write(post("expirebeta", expired));
+  const recentRoot = write(post("oldroot"));
+  const openTask = task("open task");
+  const takenTask = task("taken task");
+  const settled = task("settled task");
+
+  board.execute(owner, { op: "message.delete", id: tombstone });
+  take(takenTask);
+  take(settled);
+  done(settled);
+  expect(store.all("SELECT msg FROM mentions WHERE msg = ?", expired)).toEqual([{ msg: expired }]);
+
+  clock.advance(16 * DAY_MS);
+  write(post("new activity", recentRoot));
+  trimOnNext(post("write trigger"), 15);
+
+  expect(
+    store.all("SELECT id FROM messages WHERE id IN (?, ?, ?)", expired, tombstone, settled),
+  ).toEqual([]);
+  expect(store.all("SELECT msg FROM mentions WHERE msg = ?", expired)).toEqual([]);
+  expect(store.all("SELECT id FROM tasks ORDER BY id")).toEqual([
+    { id: openTask },
+    { id: takenTask },
+  ]);
+  expect(
+    store.all(
+      "SELECT id FROM messages WHERE id IN (?, ?, ?) ORDER BY id",
+      recentRoot,
+      openTask,
+      takenTask,
+    ),
+  ).toEqual([{ id: recentRoot }, { id: openTask }, { id: takenTask }]);
+  expect(
+    store.all(
+      "SELECT rowid FROM messages_fts WHERE messages_fts MATCH 'expirealpha OR expirebeta'",
+    ),
+  ).toEqual([]);
+  expect(store.all("SELECT seq FROM events WHERE ts < ?", clock.now() - 15 * DAY_MS)).toEqual([]);
+
+  const reused = write(post("key available after retention", null, "old-key"));
+
+  expect(reused).toBeGreaterThan(expired);
+});
+
+test("retention cleans an oversized thread in batches and keeps its root while replies remain", () => {
+  const { store, clock, write, trimOnNext } = setup();
+  const root = write(post("oversized thread"));
+
+  for (let n = 0; n < 280; n += 1) {
+    clock.advance(1000);
+    write(post("old reply", root));
+  }
+
+  clock.advance(16 * DAY_MS);
+  trimOnNext(post("first trim"), 15);
+
+  expect(store.all("SELECT id FROM messages WHERE id = ?", root)).toEqual([{ id: root }]);
+  expect(store.all("SELECT id FROM messages WHERE root = ?", root)).toHaveLength(24);
+
+  trimOnNext(post("second trim"), 15);
+
+  expect(store.all("SELECT id FROM messages WHERE id = ? OR root = ?", root, root)).toEqual([]);
+});
+
+test("retention preserves visibility and can clean settled tasks on an archived board", () => {
+  const { store, clock, board, owner, task, take, done, trimOnNext } = setup();
+
+  const observer = MintedToken.parse(
+    board.execute(owner, {
+      op: "token.mint",
+      agent: "observer",
+      role: "observer",
+      ttlSeconds: null,
+    }).data,
+  );
+
+  const revocable = MintedToken.parse(
+    board.execute(owner, {
+      op: "token.mint",
+      agent: "revocable",
+      role: "worker",
+      ttlSeconds: null,
+    }).data,
+  );
+
+  board.execute(owner, { op: "channel.create", name: "locked", private: true, members: [] });
+
+  const settled = task("archived task");
+
+  take(settled);
+  done(settled);
+  clock.advance(16 * DAY_MS);
+
+  const privateMessage = PostResult.parse(
+    board.execute(owner, { ...post("privateretention"), channel: "locked" }).data,
+  ).message.id;
+
+  board.archive();
+  trimOnNext({ op: "token.revoke", id: revocable.id }, 15);
+
+  expect(store.all("SELECT id FROM tasks WHERE id = ?", settled)).toEqual([]);
+
+  const watcher = board.authenticate({
+    tokenHash: hashSecret(observer.token),
+    sub: null,
+    client: "test-observer",
+  });
+
+  const read: BoardCommand = { op: "read", thread: privateMessage, channel: null, limit: 10 };
+
+  expect(() => board.execute(watcher, read)).toThrow(BoardError);
+  expect(board.execute(owner, read).data).toMatchObject({ root: { id: privateMessage } });
+});
+
+test("null retention keeps old messages and all plans trim events at most after 30 days", () => {
+  const { store, clock, write, trimOnNext } = setup();
+  const old = write(post("preserved indefinitely"));
+
+  clock.advance(35 * DAY_MS);
+  trimOnNext(post("null retention trigger"), null);
+  expect(store.all("SELECT id FROM messages WHERE id = ?", old)).toEqual([{ id: old }]);
+  expect(store.all("SELECT seq FROM events WHERE ts < ?", clock.now() - 30 * DAY_MS)).toEqual([]);
+
+  clock.advance(35 * DAY_MS);
+  trimOnNext(post("long retention trigger"), 90);
+  expect(store.all("SELECT id FROM messages WHERE id = ?", old)).toEqual([{ id: old }]);
+  expect(store.all("SELECT seq FROM events WHERE ts < ?", clock.now() - 30 * DAY_MS)).toEqual([]);
+});
+
+test("a failed deletion rolls back the write, content, mentions and FTS together", () => {
+  const { store, clock, write, trimOnNext } = setup();
+  const expired = write(post("rollbackretention @owner"));
+
+  clock.advance(16 * DAY_MS);
+  store.run(
+    `CREATE TRIGGER forbid_retention BEFORE DELETE ON messages WHEN OLD.id = ${expired}
+     BEGIN SELECT RAISE(ABORT, 'simulated retention failure'); END`,
+  );
+
+  expect(() => trimOnNext(post("rolled back write"), 15)).toThrow("simulated retention failure");
+  expect(store.all("SELECT id FROM messages")).toEqual([{ id: expired }]);
+  expect(store.all("SELECT msg FROM mentions WHERE msg = ?", expired)).toEqual([{ msg: expired }]);
+  expect(
+    store.all("SELECT rowid FROM messages_fts WHERE messages_fts MATCH 'rollbackretention'"),
+  ).toEqual([{ rowid: expired }]);
+});
+
+test("a multi-event write triggers retention when its first event reaches the trim marker", () => {
+  const { store, clock, board, owner, write, trimOnNext } = setup();
+  const expired = write(post("old post"));
+
+  board.execute(owner, {
+    op: "settings.set",
+    staleMinutes: null,
+    workerTasks: null,
+    guard: { mode: "report", checks: ["secret"], threshold: null, onError: null },
+  });
+  clock.advance(16 * DAY_MS);
+
+  const outcome = trimOnNext(post("guarded trigger"), 15, {
+    checks: ["secret"],
+    findings: [{ check: "secret", source: "pattern", score: 1 }],
+    model: null,
+    error: null,
+  });
+
+  expect(outcome).toMatchObject({ events: [200, 201] });
+  expect(store.all("SELECT id FROM messages WHERE id = ?", expired)).toEqual([]);
+});

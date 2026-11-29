@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  AdminMintInput,
   BoardCommand,
   BoardError,
   BoardName,
@@ -12,22 +13,38 @@ import {
   IDEMPOTENCY_HEADER,
   type Inbox,
   MAX_HTTP_WAIT_SECONDS,
+  Status,
   SUB_HEADER,
   SubName,
   parseFrame,
   WS_PROTOCOL,
-  WS_TOKEN_PREFIX,
   AgentName,
   type BoardEvent,
 } from "@beachside-internal/beachbar-protocol";
 
-import { AUTH_HEADER, type BoardObject, PROTOCOL_HEADER, type Result } from "./board-object";
-import { type ContentGuard, guardFromEnv } from "./content-guard";
+import {
+  ALLOWANCE_HEADER,
+  AUTH_HEADER,
+  type BoardObject,
+  INTERNAL_WAIT_HEADER,
+  METERING_HEADER,
+  PROTOCOL_HEADER,
+  type Result,
+} from "./board-object";
+import { type ContentGuard, PatternGuard } from "./content-guard";
+import { AllowanceGrant, AllowanceRequest, type MeteringPolicy } from "./core/allowance";
+import { CALENDAR_MONTH_ANCHOR } from "./core/billing-period";
 import type { AuthInput, Json } from "./core/board";
-import { hashSecret, randomId, secretsEqual } from "./core/crypto";
-import { type Env, boardObjectName, registryObjectName } from "./env";
+import { hashSecret, randomId } from "./core/crypto";
+import type { GuardVerdict } from "./core/guard";
+import { requireOrdinaryAgent } from "./core/token-names";
+import { boardOrigin, boardPreflight, withBoardCors } from "./cors";
+import type { Env } from "./env";
 import { handleMcp } from "./mcp";
-import type { RegistryObject } from "./registry-object";
+import { GuardKey } from "./tenants/guard-key";
+import { defaultTenant } from "./tenants/identity";
+import { type Tenant, bearer, resolveTenant } from "./tenants/resolve";
+import { tenantUsage, usageWindow } from "./tenants/usage-report";
 import { SERVICE_VERSION } from "./version";
 
 const BOARD_ID = /^b_[a-z2-7]{20}$/;
@@ -42,9 +59,12 @@ const CreateBoard = z.object({
 });
 
 export interface BoardRequest {
+  tenant: Tenant;
+  id: string;
   stub: DurableObjectStub<BoardObject>;
   auth: AuthInput;
   guard: ContentGuard;
+  policy: MeteringPolicy;
 }
 
 export function json(result: Result<Json> | { ok: true; data: Json }, status = 200): Response {
@@ -55,10 +75,15 @@ export function json(result: Result<Json> | { ok: true; data: Json }, status = 2
 }
 
 export function errorResponse(error: ErrorBody, headers: HeadersInit = {}): Response {
-  return Response.json(
-    { ok: false, error },
-    { status: HTTP_STATUS[error.code], headers: { "Cache-Control": "no-store", ...headers } },
-  );
+  const output = new Headers(headers);
+
+  output.set("Cache-Control", "no-store");
+
+  if (error.retryAt !== undefined) {
+    output.set("Retry-After", String(Math.max(0, Math.ceil((error.retryAt - Date.now()) / 1000))));
+  }
+
+  return Response.json({ ok: false, error }, { status: HTTP_STATUS[error.code], headers: output });
 }
 
 function fromResult(result: Result<Json>): Response {
@@ -73,20 +98,6 @@ const unauthorized = (): BoardError =>
   new BoardError("UNAUTHORIZED", "unauthorized", "The token is not valid for this board.", [
     "check BEACHBAR_URL and BEACHBAR_TOKEN, or ask the board owner for a new token",
   ]);
-
-function bearer(request: Request): string | null {
-  const header = request.headers.get("Authorization");
-
-  if (header !== null && header.startsWith("Bearer ")) return header.slice(7).trim();
-
-  for (const offered of (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",")) {
-    const value = offered.trim();
-
-    if (value.startsWith(WS_TOKEN_PREFIX)) return value.slice(WS_TOKEN_PREFIX.length);
-  }
-
-  return null;
-}
 
 function authFor(request: Request): AuthInput {
   const token = bearer(request);
@@ -110,6 +121,17 @@ function authFor(request: Request): AuthInput {
     tokenHash: hashSecret(token),
     sub,
     client: request.headers.get("CF-Connecting-IP") ?? "local",
+  };
+}
+
+export function boardRequest(request: Request, tenant: Tenant, boardId: string): BoardRequest {
+  return {
+    tenant,
+    id: boardId,
+    stub: tenant.board(boardId),
+    auth: authFor(request),
+    guard: tenant.guard(),
+    policy: tenant.metering(),
   };
 }
 
@@ -421,7 +443,11 @@ export async function bridgeWait(
   params.set("once", "1");
 
   const response = await board.stub.fetch(`https://board.internal/ws?${params.toString()}`, {
-    headers: { Upgrade: "websocket", [AUTH_HEADER]: JSON.stringify(board.auth) },
+    headers: {
+      Upgrade: "websocket",
+      [AUTH_HEADER]: JSON.stringify(board.auth),
+      [INTERNAL_WAIT_HEADER]: "1",
+    },
   });
 
   const socket = response.webSocket;
@@ -476,17 +502,74 @@ export async function bridgeWait(
   });
 }
 
-const GuardReply = z.object({ guard: z.object({ text: z.string(), guard: GuardSettings }) });
+const AllowanceReply = z.object({ allowance: AllowanceRequest });
 
-/** Runs a command on the board, checking its text with the content guard first when asked to. */
+const GuardReply = z.object({
+  guard: z.object({ text: z.string(), guard: GuardSettings, useOperatorModel: z.boolean() }),
+});
+
+const BoardReply = z.union([
+  Envelope,
+  AllowanceReply,
+  GuardReply,
+  z.object({ tenantGuard: z.literal(true) }),
+]);
+
+const MAX_BOARD_PHASES = 8;
+
+function tooManyPhases(): BoardError {
+  return new BoardError(
+    "UNAVAILABLE",
+    "board_busy",
+    "The board allowance changed. Retry the call.",
+    ["retry"],
+  );
+}
+
+async function takeBlock(board: BoardRequest, request: AllowanceRequest): Promise<AllowanceGrant> {
+  const policy = board.policy;
+
+  const result = await board.tenant.registry.takeBlock(
+    board.id,
+    request,
+    policy.kind === "default" ? policy.plan : null,
+  );
+
+  if (!result.ok) {
+    const { code, reason, message, next, retryAt } = result.error;
+
+    throw new BoardError(code, reason, message, next, retryAt);
+  }
+
+  return AllowanceGrant.parse(result.data);
+}
+
+async function modelConfigured(board: BoardRequest): Promise<boolean> {
+  if (board.policy.kind === "default") {
+    return board.guard.hasModel && board.policy.plan?.guardChecks !== 0;
+  }
+
+  const tenantGuard = await board.tenant.tenantGuard();
+
+  if (tenantGuard !== null) return tenantGuard.hasModel;
+
+  if (!board.guard.hasModel) return false;
+
+  const plan = await board.tenant.registry.plan();
+
+  return plan.ok && plan.data !== null && plan.data.guardChecks !== 0;
+}
+
 /**
  * `enforce` without a model would keep every post the patterns cannot judge (onError allow), so
  * it is refused unless only `secret` is checked or unchecked posts are blocked.
  */
-function requireGuardModel(board: BoardRequest, patch: GuardSettingsPatch): void {
-  if (patch.mode !== "enforce" || board.guard.hasModel || patch.onError === "block") return;
+async function requireGuardModel(board: BoardRequest, patch: GuardSettingsPatch): Promise<void> {
+  if (patch.mode !== "enforce" || patch.onError === "block") return;
 
   if (patch.checks !== null && patch.checks.every((check) => check === "secret")) return;
+
+  if (await modelConfigured(board)) return;
 
   throw new BoardError(
     "CONFLICT",
@@ -505,53 +588,127 @@ export async function runCommand(
   command: BoardCommand,
 ): Promise<Result<z.core.util.JSONType>> {
   if (command.op === "settings.set" && command.guard !== null)
-    requireGuardModel(board, command.guard);
+    await requireGuardModel(board, command.guard);
 
-  const initial = JSON.parse(await board.stub.run(board.auth, command));
-  const asked = GuardReply.safeParse(initial);
+  let grant: AllowanceGrant | undefined;
+  let verdict: GuardVerdict | undefined;
+  let resolveTenantModel = board.policy.kind === "hosted";
+  let tenantGuard: ContentGuard | null = null;
 
-  if (!asked.success) return Envelope.parse(initial);
+  for (let phase = 0; phase < MAX_BOARD_PHASES; phase += 1) {
+    const result = BoardReply.parse(
+      JSON.parse(
+        await board.stub.run(board.auth, command, {
+          policy: board.policy,
+          operatorModel: tenantGuard === null && board.guard.hasModel,
+          resolveTenantModel,
+          grant,
+          verdict,
+        }),
+      ),
+    );
 
-  const verdict = await board.guard.check(asked.data.guard.text, asked.data.guard.guard.checks);
+    if ("ok" in result) return result;
 
-  return Envelope.parse(JSON.parse(await board.stub.run(board.auth, command, verdict)));
+    if ("allowance" in result) {
+      grant = await takeBlock(board, result.allowance);
+      continue;
+    }
+
+    if ("tenantGuard" in result) {
+      tenantGuard = await board.tenant.tenantGuard();
+      resolveTenantModel = false;
+      grant = undefined;
+      continue;
+    }
+
+    if (verdict !== undefined) break;
+
+    const { text, guard, useOperatorModel } = result.guard;
+
+    const checker =
+      tenantGuard ??
+      (board.guard.hasModel && !useOperatorModel
+        ? new PatternGuard("operator model checks are unavailable for this request")
+        : board.guard);
+
+    verdict = await checker.check(text, guard.checks);
+    grant = undefined;
+  }
+
+  throw tooManyPhases();
+}
+
+export async function runStatus(board: BoardRequest): Promise<Result<Json>> {
+  const result = await runCommand(board, { op: "status" });
+
+  if (!result.ok) return result;
+
+  const status = Status.parse(result.data);
+
+  if (status.me.role !== "owner") return result;
+
+  const window = await usageWindow(board.tenant);
+
+  if (!window.ok) return window;
+
+  const usage = await board.stub.usageSnapshot(window.data.policy, window.data.period);
+
+  return usage.ok ? { ok: true, data: { ...status, usage: usage.data } } : usage;
+}
+
+async function upgradeSocket(board: BoardRequest, request: Request, url: URL): Promise<Response> {
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    throw invalid("Use a WebSocket upgrade for /ws.");
+  }
+
+  const offered = (request.headers.get("Sec-WebSocket-Protocol") ?? "")
+    .split(",")
+    .map((value) => value.trim());
+
+  const headers = new Headers({
+    Upgrade: "websocket",
+    [AUTH_HEADER]: JSON.stringify(board.auth),
+  });
+
+  if (offered.includes(WS_PROTOCOL)) headers.set(PROTOCOL_HEADER, "1");
+
+  let grant: AllowanceGrant | undefined;
+
+  for (let phase = 0; phase < MAX_BOARD_PHASES; phase += 1) {
+    headers.set(METERING_HEADER, JSON.stringify({ policy: board.policy, grant }));
+    const response = await board.stub.fetch(`https://board.internal/ws${url.search}`, { headers });
+
+    if (response.headers.get(ALLOWANCE_HEADER) === "1") {
+      const requested = AllowanceReply.parse(await response.json());
+
+      grant = await takeBlock(board, requested.allowance);
+      continue;
+    }
+
+    if (response.status === 429) {
+      const failed = Envelope.parse(await response.clone().json());
+
+      if (!failed.ok) return errorResponse(failed.error);
+    }
+
+    return response;
+  }
+
+  throw tooManyPhases();
 }
 
 async function handleBoard(
   request: Request,
-  env: Env,
+  url: URL,
+  tenant: Tenant,
   boardId: string,
   path: string[],
 ): Promise<Response> {
-  if (!BOARD_ID.test(boardId)) throw unauthorized();
-
-  const url = new URL(request.url);
-
-  const board: BoardRequest = {
-    stub: env.BOARD.get(env.BOARD.idFromName(boardObjectName(boardId))),
-    auth: authFor(request),
-    guard: guardFromEnv(env),
-  };
-
-  if (path.length === 1 && path[0] === "mcp") return await handleMcp(request, env, board);
+  const board = boardRequest(request, tenant, boardId);
 
   if (path.length === 1 && path[0] === "ws" && request.method === "GET") {
-    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-      throw invalid("Use a WebSocket upgrade for /ws.");
-    }
-
-    const offered = (request.headers.get("Sec-WebSocket-Protocol") ?? "")
-      .split(",")
-      .map((value) => value.trim());
-
-    const headers = new Headers({
-      Upgrade: "websocket",
-      [AUTH_HEADER]: JSON.stringify(board.auth),
-    });
-
-    if (offered.includes(WS_PROTOCOL)) headers.set(PROTOCOL_HEADER, "1");
-
-    return await board.stub.fetch(`https://board.internal/ws${url.search}`, { headers });
+    return await upgradeSocket(board, request, url);
   }
 
   if (request.method !== "GET" && request.method !== "DELETE") await requireAuth(board);
@@ -564,7 +721,9 @@ async function handleBoard(
   }
 
   const command = decodeCommand(raw);
-  const result = await runCommand(board, command);
+
+  const result =
+    command.op === "status" ? await runStatus(board) : await runCommand(board, command);
 
   if (command.op !== "inbox" || !result.ok) return fromResult(result);
 
@@ -588,39 +747,49 @@ async function handleBoard(
   return json({ ok: true, data });
 }
 
-function requireAdmin(request: Request, env: Env): void {
-  const configured = env.BEACHBAR_ADMIN_KEY;
+async function deleteBoard(tenant: Tenant, key: string): Promise<Result<Json>> {
+  const index = tenant.registry;
+  const found = await index.findForDeletion(key);
 
-  if (configured === undefined || configured.length < 24) {
-    throw new BoardError(
-      "UNAVAILABLE",
-      "admin_key_missing",
-      "This deployment has no admin key of at least 24 characters.",
-      ["wrangler secret put BEACHBAR_ADMIN_KEY"],
+  if (!found.ok) return found;
+
+  const { id, initializeUntil } = found.data;
+  const board = tenant.board(id);
+
+  if (!(await index.isRetired(id))) {
+    const window = await usageWindow(tenant);
+
+    if (!window.ok) return window;
+
+    const snapshot = await board.freezeForDeletion(
+      window.data.policy,
+      window.data.plan?.cycleAnchor ?? CALENDAR_MONTH_ANCHOR,
+      initializeUntil,
     );
+
+    if (!snapshot.ok) return snapshot;
+
+    if (snapshot.data !== null) {
+      const saved = await index.retireBoard(id, snapshot.data);
+
+      if (!saved.ok) return saved;
+    }
   }
 
-  const offered = bearer(request);
+  const destroyed = await board.destroy(initializeUntil);
 
-  if (offered === null || !secretsEqual(offered, configured)) {
-    throw new BoardError("UNAUTHORIZED", "admin_unauthorized", "The admin key is not valid.", [
-      "beachbar login",
-    ]);
-  }
+  if (!destroyed.ok) return destroyed;
+
+  const removed = await index.remove(id);
+
+  return removed.ok ? { ok: true, data: { id, deleted: true } } : removed;
 }
 
-function registry(env: Env): DurableObjectStub<RegistryObject> {
-  return env.REGISTRY.get(env.REGISTRY.idFromName(registryObjectName()));
-}
+async function handleAdmin(request: Request, tenant: Tenant, path: string[]): Promise<Response> {
+  await tenant.requireAdmin(request);
 
-function boardStub(env: Env, id: string): DurableObjectStub<BoardObject> {
-  return env.BOARD.get(env.BOARD.idFromName(boardObjectName(id)));
-}
-
-async function handleAdmin(request: Request, env: Env, path: string[]): Promise<Response> {
-  requireAdmin(request, env);
-
-  const index = registry(env);
+  const index = tenant.registry;
+  const hosted = tenant.id !== defaultTenant;
 
   if (path.length === 0 && request.method === "GET") return fromResult(await index.list());
 
@@ -630,12 +799,39 @@ async function handleAdmin(request: Request, env: Env, path: string[]): Promise<
 
     if (!input.success) throw invalid(input.error.issues[0]?.message ?? "invalid board");
 
+    requireOrdinaryAgent(input.data.owner, hosted);
+
     const id = randomId("b_", 20);
-    const added = await index.add(id, input.data.name);
+
+    if (hosted) {
+      const reserved = await index.reserveBoard(id, input.data.name);
+
+      if (!reserved.ok) return errorResponse(reserved.error);
+
+      const created = await tenant
+        .board(id)
+        .create(id, input.data.name, input.data.owner, reserved.data.initializeUntil);
+
+      if (!created.ok) return errorResponse(created.error);
+
+      const published = await index.publishBoard(id);
+
+      if (!published.ok) return errorResponse(published.error);
+
+      return json({ ok: true, data: { ...published.data, owner: created.data } }, 201);
+    }
+
+    const policy = tenant.metering();
+
+    const added = await index.add(
+      id,
+      input.data.name,
+      policy.kind === "default" ? (policy.plan?.boards ?? null) : null,
+    );
 
     if (!added.ok) return errorResponse(added.error);
 
-    const created = await boardStub(env, id).create(id, input.data.name, input.data.owner);
+    const created = await tenant.board(id).create(id, input.data.name, input.data.owner);
 
     if (!created.ok) {
       await index.remove(id);
@@ -646,6 +842,10 @@ async function handleAdmin(request: Request, env: Env, path: string[]): Promise<
     return json({ ok: true, data: { ...added.data, owner: created.data } }, 201);
   }
 
+  if (path.length === 1 && request.method === "DELETE") {
+    return fromResult(await deleteBoard(tenant, path[0]));
+  }
+
   const found = await index.find(path[0]);
 
   if (!found.ok) return errorResponse(found.error);
@@ -653,13 +853,13 @@ async function handleAdmin(request: Request, env: Env, path: string[]): Promise<
   const id = found.data.id;
 
   if (path.length === 1 && request.method === "GET") {
-    const summary = await boardStub(env, id).summary();
+    const summary = await tenant.board(id).summary();
 
     return summary.ok ? json({ ok: true, data: found.data }) : errorResponse(summary.error);
   }
 
   if (path.length === 2 && path[1] === "archive" && request.method === "POST") {
-    const archived = await boardStub(env, id).archive();
+    const archived = await tenant.board(id).archive();
 
     if (!archived.ok) return errorResponse(archived.error);
 
@@ -668,11 +868,14 @@ async function handleAdmin(request: Request, env: Env, path: string[]): Promise<
     return fromResult(await index.find(id));
   }
 
-  if (path.length === 1 && request.method === "DELETE") {
-    await boardStub(env, id).destroy();
-    await index.remove(id);
+  if (path.length === 2 && path[1] === "tokens" && request.method === "POST") {
+    const input = AdminMintInput.safeParse(await readFields(request));
 
-    return json({ ok: true, data: { id, deleted: true } });
+    if (!input.success) throw invalid("Invalid token parameters.");
+
+    const minted = await tenant.board(id).mintToken(input.data, "admin", tenant.metering());
+
+    return minted.ok ? json(minted, 201) : errorResponse(minted.error);
   }
 
   throw new BoardError(
@@ -682,11 +885,38 @@ async function handleAdmin(request: Request, env: Env, path: string[]): Promise<
   );
 }
 
+async function handleGuardKey(request: Request, tenant: Tenant): Promise<Response> {
+  await tenant.requireAdmin(request);
+
+  if (request.method === "DELETE") {
+    const removed = await tenant.setGuardKey(null);
+
+    return removed.ok
+      ? json({ ok: true, data: { configured: false } })
+      : errorResponse(removed.error);
+  }
+
+  const input = GuardKey.safeParse(await readFields(request));
+
+  if (!input.success) throw invalid("A supported guard provider and API key are required.");
+
+  const saved = await tenant.setGuardKey(input.data);
+
+  return saved.ok
+    ? json({ ok: true, data: { configured: true, provider: input.data.provider } })
+    : errorResponse(saved.error);
+}
+
 export async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter((part) => part !== "");
+  let origin: string | null = null;
 
   try {
+    const tenant = await resolveTenant(env, url);
+
+    if (tenant === undefined) throw unauthorized();
+
     if (parts.length === 1 && parts[0] === "health") {
       return json({ ok: true, data: { service: "beachbar", version: SERVICE_VERSION } });
     }
@@ -694,17 +924,49 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     if (parts[0] === "v1" && parts[1] === "boards") {
       return await handleAdmin(
         request,
-        env,
+        tenant,
         parts.slice(2).map((part) => decodeURIComponent(part)),
       );
     }
 
+    if (
+      parts.length === 2 &&
+      parts[0] === "v1" &&
+      parts[1] === "usage" &&
+      request.method === "GET"
+    ) {
+      await tenant.requireAdmin(request);
+
+      return fromResult(await tenantUsage(tenant));
+    }
+
+    if (
+      parts.length === 2 &&
+      parts[0] === "v1" &&
+      parts[1] === "guard-key" &&
+      tenant.id !== defaultTenant &&
+      (request.method === "PUT" || request.method === "DELETE")
+    ) {
+      return await handleGuardKey(request, tenant);
+    }
+
     if (parts[0] === "v1" && parts[1] === "b" && parts.length >= 4) {
-      return await handleBoard(
-        request,
-        env,
-        parts[2],
-        parts.slice(3).map((part) => decodeURIComponent(part)),
+      const boardId = parts[2];
+      const path = parts.slice(3).map((part) => decodeURIComponent(part));
+      const mcp = path.length === 1 && path[0] === "mcp";
+
+      if (!mcp) origin = boardOrigin(request, env.BEACHBAR_ALLOWED_ORIGINS);
+
+      if (!BOARD_ID.test(boardId)) throw unauthorized();
+
+      if (mcp) {
+        return await handleMcp(request, tenant, boardId, env.BEACHBAR_ALLOWED_ORIGINS);
+      }
+
+      const preflight = boardPreflight(request, origin);
+
+      return (
+        preflight ?? withBoardCors(await handleBoard(request, url, tenant, boardId, path), origin)
       );
     }
 
@@ -714,16 +976,19 @@ export async function handle(request: Request, env: Env): Promise<Response> {
       const headers: HeadersInit =
         cause.code === "UNAUTHORIZED" ? { "WWW-Authenticate": 'Bearer realm="beachbar"' } : {};
 
-      return errorResponse(cause.toBody(), headers);
+      return withBoardCors(errorResponse(cause.toBody(), headers), origin);
     }
 
     console.error("beachbar worker error", cause);
 
-    return errorResponse({
-      code: "INTERNAL",
-      reason: "internal",
-      message: "Internal error.",
-      next: [],
-    });
+    return withBoardCors(
+      errorResponse({
+        code: "INTERNAL",
+        reason: "internal",
+        message: "Internal error.",
+        next: [],
+      }),
+      origin,
+    );
   }
 }

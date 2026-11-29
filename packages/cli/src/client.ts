@@ -27,6 +27,7 @@ import {
   Thread,
   ThreadSummary,
   TokenInfo,
+  UsageReport,
   WS_PROTOCOL,
   WS_TOKEN_PREFIX,
 } from "@beachside-internal/beachbar-protocol";
@@ -125,7 +126,7 @@ export class HttpClient {
       if (!envelope.ok) {
         const error = envelope.error;
 
-        throw new BoardError(error.code, error.reason, error.message, error.next);
+        throw new BoardError(error.code, error.reason, error.message, error.next, error.retryAt);
       }
 
       return envelope.data;
@@ -482,7 +483,7 @@ export class BoardClient {
   }
 }
 
-/** Board management with the deployment's admin key. */
+/** Board management and reporting with the selected server's admin key. */
 export class AdminClient {
   private readonly http: HttpClient;
 
@@ -490,20 +491,26 @@ export class AdminClient {
     readonly origin: string,
     adminKey: string,
   ) {
-    this.http = new HttpClient(`${origin.replace(/\/+$/, "")}/v1/boards`, adminKey, null);
+    this.http = new HttpClient(`${origin.replace(/\/+$/, "")}/v1`, adminKey, null);
   }
 
   async list(): Promise<BoardInfo[]> {
     return z
       .array(BoardInfo)
-      .parse(await this.http.request({ method: "GET", path: "", idempotent: true }));
+      .parse(await this.http.request({ method: "GET", path: "/boards", idempotent: true }));
+  }
+
+  async usage(): Promise<UsageReport> {
+    return UsageReport.parse(
+      await this.http.request({ method: "GET", path: "/usage", idempotent: true }),
+    );
   }
 
   async create(name: string, owner: string): Promise<CreatedBoard> {
     return CreatedBoard.parse(
       await this.http.request({
         method: "POST",
-        path: "",
+        path: "/boards",
         body: { name, owner },
         idempotent: false,
       }),
@@ -514,7 +521,7 @@ export class AdminClient {
     return BoardInfo.parse(
       await this.http.request({
         method: "GET",
-        path: `/${encodeURIComponent(key)}`,
+        path: `/boards/${encodeURIComponent(key)}`,
         idempotent: true,
       }),
     );
@@ -524,7 +531,7 @@ export class AdminClient {
     return BoardInfo.parse(
       await this.http.request({
         method: "POST",
-        path: `/${encodeURIComponent(key)}/archive`,
+        path: `/boards/${encodeURIComponent(key)}/archive`,
         idempotent: false,
       }),
     );
@@ -533,7 +540,7 @@ export class AdminClient {
   async remove(key: string): Promise<void> {
     await this.http.request({
       method: "DELETE",
-      path: `/${encodeURIComponent(key)}`,
+      path: `/boards/${encodeURIComponent(key)}`,
       idempotent: false,
     });
   }

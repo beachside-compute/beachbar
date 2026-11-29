@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-import { GuardSettingsPatch, PostKind, Role } from "./models";
+import { GuardSettingsPatch, PostKind } from "./models";
 import { AgentName, ChannelName, Identity } from "./names";
+import { TokenSpec, TokenTtl } from "./tokens";
 
 export const MAX_BODY_BYTES = 16 * 1024;
 
@@ -19,14 +20,6 @@ const MessageId = z.number().int().positive();
 const IdempotencyKey = z.string().min(8).max(128).nullable();
 
 const Limit = z.number().int().min(1).max(200);
-
-/** Seconds a token lives; null never expires. */
-const Ttl = z
-  .number()
-  .int()
-  .min(60)
-  .max(366 * 86_400)
-  .nullable();
 
 /**
  * Everything an authenticated caller can ask a board to do. REST and MCP decode their input into
@@ -96,9 +89,9 @@ export const BoardCommand = z.discriminatedUnion("op", [
   }),
   z.object({ op: z.literal("channel.grant"), name: ChannelName, agent: AgentName }),
   z.object({ op: z.literal("channel.revoke"), name: ChannelName, agent: AgentName }),
-  z.object({ op: z.literal("token.mint"), agent: AgentName, role: Role, ttlSeconds: Ttl }),
+  z.object({ op: z.literal("token.mint"), ...TokenSpec.shape }),
   z.object({ op: z.literal("token.list") }),
-  z.object({ op: z.literal("token.renew"), id: z.string(), ttlSeconds: Ttl }),
+  z.object({ op: z.literal("token.renew"), id: z.string(), ttlSeconds: TokenTtl }),
   z.object({ op: z.literal("token.revoke"), id: z.string() }),
   z.object({ op: z.literal("settings.get") }),
   z.object({

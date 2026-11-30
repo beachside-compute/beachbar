@@ -16,6 +16,7 @@ import {
   Role,
   type Settings,
   type Task,
+  type UsageReport,
   channelLabel,
   formatAgents,
   formatChannels,
@@ -1314,7 +1315,41 @@ async function readAdminKey(context: Context, input: Input): Promise<string> {
   ]);
 }
 
+function formatUsage(report: UsageReport): string {
+  const { period, plan, totals } = report;
+  const start = new Date(period.startsAt).toISOString();
+  const end = new Date(period.endsAt).toISOString();
+  const number = new Intl.NumberFormat("en-US");
+
+  const count = (value: number | null | undefined) =>
+    value == null ? "unlimited" : number.format(value);
+
+  return [
+    `Usage from ${start} to ${end}`,
+    report.counting ? "Counting on" : "Counting off",
+    `Messages  ${count(totals.messages)} / ${count(plan?.messages)}`,
+    `Reads  ${count(totals.reads)} / ${count(plan?.reads)}`,
+    `Guard checks  ${count(totals.guardChecks)} / ${count(plan?.guardChecks)}`,
+    `Retention  ${plan?.retentionDays == null ? "unlimited" : `${count(plan.retentionDays)} days`}`,
+    `Board limit  ${count(plan?.boards)}`,
+  ].join("\n");
+}
+
 const adminCommands: CommandSpec[] = [
+  {
+    path: ["usage"],
+    usage: "beachbar usage [--server <name>]",
+    summary: "Show the selected server's current usage and limits.",
+    audience: "admin",
+    flags: {},
+    run: async (context, input) => {
+      if (input.args.length > 0) throw usage("usage accepts no positional arguments");
+
+      const data = await context.admin().usage();
+
+      return ok(data, formatUsage(data), ["beachbar usage --help"]);
+    },
+  },
   {
     path: ["login"],
     usage:

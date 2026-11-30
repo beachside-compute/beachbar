@@ -1,6 +1,6 @@
 import type { Store } from "./store";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 const V1 = `
 CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -79,6 +79,36 @@ CREATE INDEX events_ts ON events(ts);
 CREATE VIRTUAL TABLE messages_fts USING fts5(body, content='messages', content_rowid='id');
 `;
 
+const V2 = `
+CREATE TABLE usage_days (
+  period_start INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  messages INTEGER NOT NULL DEFAULT 0,
+  reads INTEGER NOT NULL DEFAULT 0,
+  guard_checks INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (period_start, day)
+) WITHOUT ROWID;
+CREATE TABLE allowance (
+  period_start INTEGER NOT NULL,
+  dimension TEXT NOT NULL,
+  entitlement INTEGER,
+  revision INTEGER NOT NULL,
+  PRIMARY KEY (period_start, dimension)
+) WITHOUT ROWID;
+CREATE TABLE metering_plan (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  period_start INTEGER NOT NULL,
+  plan TEXT,
+  revision INTEGER NOT NULL
+);
+CREATE TABLE read_grace (
+  period_start INTEGER NOT NULL,
+  identity TEXT NOT NULL,
+  used_at INTEGER NOT NULL,
+  PRIMARY KEY (period_start, identity)
+) WITHOUT ROWID;
+`;
+
 /** True once the board was created. Checked without writing, so unknown IDs leave no storage. */
 export function isInitialized(store: Store): boolean {
   return (
@@ -89,23 +119,37 @@ export function isInitialized(store: Store): boolean {
 }
 
 export function migrate(store: Store): void {
-  if (!isInitialized(store)) {
-    store.script(V1);
-    store.run("INSERT INTO meta (k, v) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
+  if (migrateInitialized(store)) return;
 
-    return;
-  }
+  store.script(V1 + V2);
+  store.run("INSERT INTO meta (k, v) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
+}
+
+/** Upgrade an existing board. An unknown board is never initialized by a read. */
+export function migrateInitialized(store: Store): boolean {
+  if (!isInitialized(store)) return false;
 
   const rows = store.all<{ v: string }>("SELECT v FROM meta WHERE k = 'schema_version'");
   const version = rows.length === 0 ? 0 : Number(rows[0].v);
+
+  if (version === SCHEMA_VERSION) return true;
 
   if (version > SCHEMA_VERSION) {
     throw new Error(`board schema ${version} is newer than this service (${SCHEMA_VERSION})`);
   }
 
-  // Indexes added after a board was created; each is safe to run again.
-  store.script(`
-    CREATE INDEX IF NOT EXISTS channel_members_member ON channel_members(member);
-    CREATE INDEX IF NOT EXISTS messages_author ON messages(author, id);
-  `);
+  store.transaction(() => {
+    // Some existing boards predate these indexes even though they have schema version 1.
+    store.script(`
+      CREATE INDEX IF NOT EXISTS channel_members_member ON channel_members(member);
+      CREATE INDEX IF NOT EXISTS messages_author ON messages(author, id);
+    `);
+    store.script(V2);
+    store.run(
+      "INSERT INTO meta (k, v) VALUES ('schema_version', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+      String(SCHEMA_VERSION),
+    );
+  });
+
+  return true;
 }

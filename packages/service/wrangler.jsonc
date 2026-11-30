@@ -9,7 +9,11 @@
     "bindings": [
       { "name": "BOARD", "class_name": "BoardObject" },
       { "name": "REGISTRY", "class_name": "RegistryObject" },
+      { "name": "DIRECTORY", "class_name": "TenantDirectory" },
     ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BoardObject", "RegistryObject"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["BoardObject", "RegistryObject"] },
+    { "tag": "v2", "new_sqlite_classes": ["TenantDirectory"] },
+  ],
 }

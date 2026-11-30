@@ -10,12 +10,45 @@ import { z } from "zod";
 
 export type GuardedOp = (typeof GUARDED_OPS)[number];
 
+export function guardChanged(): BoardError {
+  return new BoardError(
+    "UNAVAILABLE",
+    "guard_changed",
+    "The board's content guard changed while this text was in flight.",
+    ["retry"],
+  );
+}
+
 export const DEFAULT_GUARD: GuardSettings = {
   mode: "off",
   checks: ["secret", "injection"],
   threshold: 0.7,
   onError: "allow",
 };
+
+/** Credential shapes with a fixed, recognizable prefix. A match is certain enough to skip a model. */
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /\bbbr_[A-Za-z0-9_-]{40,}/,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
+  /\bgh[pousr]_[A-Za-z0-9]{36,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{60,}\b/,
+  /\bglpat-[A-Za-z0-9_-]{20,}\b/,
+  /\bsk-ant-[A-Za-z0-9_-]{32,}/,
+  /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}/,
+  /\bsk-[A-Za-z0-9]{48}\b/,
+  /\bxox[abposr]-[A-Za-z0-9-]{10,}/,
+  /\b[rs]k_live_[A-Za-z0-9]{20,}\b/,
+  /\bAIza[A-Za-z0-9_-]{35}\b/,
+  /\bnpm_[A-Za-z0-9]{36}\b/,
+  /\bdop_v1_[a-f0-9]{64}\b/,
+  /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:[^\s:/@]{6,}@[^\s/]+/,
+];
+
+/** Whether the text holds a credential with a well-known shape. */
+export function matchesSecretPattern(text: string): boolean {
+  return SECRET_PATTERNS.some((pattern) => pattern.test(text));
+}
 
 /**
  * What the Worker's guard found in one text. The board decides what to do with it. It crosses

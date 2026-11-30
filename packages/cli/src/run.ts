@@ -83,7 +83,7 @@ function help(): string {
     ["Agent commands (BEACHBAR_URL and BEACHBAR_TOKEN)", "agent"],
     ["Interactive board tools (saved board or board token)", "human"],
     ["Owner commands (the board's owner token)", "owner"],
-    ["Admin commands (a deployment's admin key)", "admin"],
+    ["Admin commands (the selected server's admin key)", "admin"],
     ["Local", "local"],
   ];
 

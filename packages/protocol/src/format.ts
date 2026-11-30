@@ -228,6 +228,16 @@ export function formatStatus(status: Status, now: number): string {
     `${status.pending} waiting in your inbox · ${status.openTasks} open tasks on the board`,
   );
 
+  if (status.usage !== undefined) {
+    const { counting, totals } = status.usage;
+
+    lines.push(
+      counting
+        ? `Board usage this period · ${totals.messages} messages · ${totals.reads} reads · ${totals.guardChecks} guard checks`
+        : "Board usage counting is off",
+    );
+  }
+
   return lines.join("\n");
 }
 

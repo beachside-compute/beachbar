@@ -14,7 +14,7 @@ export const cliGroups = [
   { id: "agent", title: "Agent commands", note: "Run with BEACHBAR_URL and BEACHBAR_TOKEN set." },
   { id: "human", title: "Interactive board tools", note: "Use a saved board or a board token." },
   { id: "owner", title: "Owner commands", note: "Run with the board's owner token." },
-  { id: "admin", title: "Admin commands", note: "Run with a deployment's admin key." },
+  { id: "admin", title: "Admin commands", note: "Run with the selected server's admin key." },
   { id: "local", title: "Local commands", note: "Configuration, integrations and help." },
 ];
 

@@ -2,28 +2,37 @@ import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 
 import {
+  BillingPeriod,
   type BoardCommand,
   BoardError,
+  type BoardUsage,
   type ErrorBody,
+  HostedPersonTokenSpec,
   type MintedToken,
+  Plan,
   Role,
   type SocketFrame,
   SubscriptionMode,
+  TokenSpec,
   WS_PROTOCOL,
 } from "@beachside-internal/beachbar-protocol";
 
+import { AllowanceGrant, MeteringPolicy } from "./core/allowance";
+import { billingPeriod } from "./core/billing-period";
 import {
   type AuthInput,
   BoardCore,
   type BoardSummary,
   EventRejection,
   type Json,
+  MeteredRunOptions,
   type Subscription,
 } from "./core/board";
-import { type GuardRequest, GuardVerdict } from "./core/guard";
 import { systemClock } from "./core/store";
 import { DurableStore } from "./durable-store";
-import type { Env } from "./env";
+import { type Env, boardObjectScope } from "./env";
+import { defaultTenant } from "./tenants/identity";
+import { initializationExpired, initializing } from "./tenants/lifecycle";
 
 export interface Failure {
   ok: false;
@@ -34,6 +43,12 @@ export type Result<T> = { ok: true; data: T } | Failure;
 
 /** Internal header the Worker sets on WebSocket upgrades after stripping client headers. */
 export const AUTH_HEADER = "x-beachbar-auth";
+
+export const METERING_HEADER = "x-beachbar-metering";
+
+export const ALLOWANCE_HEADER = "x-beachbar-allowance";
+
+export const INTERNAL_WAIT_HEADER = "x-beachbar-internal-wait";
 
 export const PROTOCOL_HEADER = "x-beachbar-protocol";
 
@@ -53,6 +68,11 @@ const InternalAuth = z.object({
   client: z.string(),
 });
 
+const MeteredUpgrade = z.object({
+  policy: MeteringPolicy,
+  grant: AllowanceGrant.optional(),
+});
+
 const Attachment = z.object({
   mode: SubscriptionMode,
   identity: z.string(),
@@ -62,6 +82,7 @@ const Attachment = z.object({
   advance: z.boolean(),
   taskRefusals: z.boolean().optional(),
   once: z.boolean(),
+  meterLive: z.boolean().default(true),
 });
 
 type Attachment = z.infer<typeof Attachment>;
@@ -109,9 +130,31 @@ export class BoardObject extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
-  async create(id: string, name: string, owner: string): Promise<Result<MintedToken>> {
+  async create(
+    id: string,
+    name: string,
+    owner: string,
+    initializeUntil?: number,
+  ): Promise<Result<MintedToken>> {
     try {
-      return { ok: true, data: this.core.init(id, name, owner) };
+      const scope = boardObjectScope(this.ctx.id.name);
+
+      if (scope?.boardId !== id) {
+        throw new BoardError(
+          "INVALID",
+          "invalid_board_target",
+          "Board initialization target is invalid.",
+        );
+      }
+
+      if (
+        scope.tenant !== defaultTenant &&
+        (initializeUntil === undefined || systemClock.now() >= initializeUntil)
+      ) {
+        throw initializationExpired();
+      }
+
+      return { ok: true, data: this.core.init(id, name, owner, scope.tenant) };
     } catch (cause) {
       return failure(cause);
     }
@@ -135,12 +178,88 @@ export class BoardObject extends DurableObject<Env> {
     }
   }
 
-  async destroy(): Promise<Result<null>> {
+  mintToken(
+    input: TokenSpec,
+    source: "admin" | "platform",
+    rawPolicy: MeteringPolicy,
+  ): Result<MintedToken> {
+    try {
+      const policy = MeteringPolicy.parse(rawPolicy);
+      const spec = (source === "platform" ? HostedPersonTokenSpec : TokenSpec).parse(input);
+      const minted = this.core.mintTrusted(spec, source);
+
+      this.fanOut([minted.seq], policy);
+
+      return { ok: true, data: minted.token };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
+  async destroy(initializeUntil?: number): Promise<Result<null>> {
+    // Like create, evaluate the lease on the target object before touching storage.
+    if (!this.deletionReady(initializeUntil)) return failure(initializing());
+
     for (const socket of this.ctx.getWebSockets()) closeQuietly(socket, 1001, "board deleted");
 
     await this.ctx.storage.deleteAll();
 
     return { ok: true, data: null };
+  }
+
+  usageSnapshot(policy: MeteringPolicy, period: BillingPeriod): Result<BoardUsage> {
+    try {
+      const usage = this.core.usageReport(
+        MeteringPolicy.parse(policy),
+        BillingPeriod.parse(period),
+      );
+
+      return { ok: true, data: usage };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
+  freezeForDeletion(
+    policy: MeteringPolicy,
+    cycleAnchor: number,
+    initializeUntil?: number,
+  ): Result<BoardUsage | null> {
+    if (!this.deletionReady(initializeUntil)) return failure(initializing());
+
+    try {
+      const checkedPolicy = MeteringPolicy.parse(policy);
+      const anchor = Plan.shape.cycleAnchor.parse(cycleAnchor);
+
+      const frozenAt = this.core.freezeForDeletion();
+
+      if (frozenAt === null) return { ok: true, data: null };
+
+      for (const socket of this.ctx.getWebSockets()) closeQuietly(socket, 1001, "board deleted");
+
+      const period = billingPeriod(anchor, frozenAt);
+
+      return { ok: true, data: this.core.usageReport(checkedPolicy, period) };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
+  private deletionReady(initializeUntil: number | undefined): boolean {
+    const tenant = this.core.tenant() ?? boardObjectScope(this.ctx.id.name)?.tenant;
+
+    return (
+      tenant === defaultTenant ||
+      (initializeUntil !== undefined && systemClock.now() >= initializeUntil)
+    );
+  }
+
+  trimHostedHistory(retentionDays: number | null): void {
+    try {
+      this.core.trimHostedHistory(Plan.shape.retentionDays.parse(retentionDays));
+    } catch (cause) {
+      failure(cause);
+    }
   }
 
   /** Checks a token, with the same lockout as every other call. Serialized like `run`. */
@@ -154,36 +273,34 @@ export class BoardObject extends DurableObject<Env> {
     }
   }
 
-  /**
-   * Runs one command. The reply is the serialized envelope, so the Worker can pass it through.
-   * When the content guard applies and no verdict came with the command, the reply is
-   * `{ guard: { text, guard } }` instead, and nothing ran: the Worker checks the text (the board
-   * makes no outbound calls) and sends the command again with the verdict.
-   */
-  async run(auth: AuthInput, command: BoardCommand, verdict?: GuardVerdict): Promise<string> {
-    let reply: Result<Json> | { guard: GuardRequest };
+  /** Returns the command result or asks the Worker for its next guard or allowance input. */
+  async run(auth: AuthInput, command: BoardCommand, raw: MeteredRunOptions): Promise<string> {
+    const options = MeteredRunOptions.parse(raw);
 
     try {
       const caller = this.core.authenticate(auth);
-      const request = verdict === undefined ? this.core.guardFor(caller, command) : null;
+      const outcome = this.core.runMetered(caller, command, options);
 
-      if (request === null) {
-        // The verdict crosses an RPC boundary: parse it rather than trust its type.
-        const checked = verdict === undefined ? null : GuardVerdict.parse(verdict);
-        const outcome = this.core.execute(caller, command, checked);
+      if (!("data" in outcome)) return JSON.stringify(outcome);
 
-        this.fanOut(outcome.events);
-        reply = { ok: true, data: outcome.data };
-      } else {
-        reply = { guard: request };
-      }
+      this.fanOut(outcome.events, options.policy);
+
+      return this.commandResult({ ok: true, data: outcome.data }, outcome.events, options.policy);
     } catch (cause) {
-      if (cause instanceof EventRejection) this.fanOut(cause.events);
+      const events = cause instanceof EventRejection ? cause.events : [];
 
-      reply = failure(cause);
+      if (events.length > 0) this.fanOut(events, options.policy);
+
+      return this.commandResult(failure(cause), events, options.policy);
+    }
+  }
+
+  private commandResult(result: Result<Json>, events: number[], policy: MeteringPolicy): string {
+    if (policy.kind === "hosted" && events.some((seq) => seq % 200 === 0)) {
+      return JSON.stringify({ result, trimHosted: true });
     }
 
-    return JSON.stringify(reply);
+    return JSON.stringify(result);
   }
 
   /** WebSocket upgrades only; the Worker has already checked the request. */
@@ -200,6 +317,7 @@ export class BoardObject extends DurableObject<Env> {
       const url = new URL(request.url);
       const thread = url.searchParams.get("thread");
       const mode = SubscriptionMode.parse(url.searchParams.get("mode") ?? "inbox");
+      const meterLive = request.headers.get(INTERNAL_WAIT_HEADER) !== "1";
 
       if ((mode === "thread") !== (thread !== null)) {
         throw new BoardError(
@@ -229,7 +347,23 @@ export class BoardObject extends DurableObject<Env> {
         advance: url.searchParams.get("peek") !== "1",
         taskRefusals: url.searchParams.get("taskRefusals") === "1",
         once: url.searchParams.get("once") === "1",
+        meterLive,
       };
+
+      if (meterLive) {
+        const upgrade = MeteredUpgrade.parse(
+          JSON.parse(request.headers.get(METERING_HEADER) ?? "null"),
+        );
+
+        const allowance = this.core.meterSocketCatchUp(upgrade.policy, upgrade.grant ?? null);
+
+        if (allowance !== null) {
+          return Response.json(
+            { allowance },
+            { status: 409, headers: { [ALLOWANCE_HEADER]: "1" } },
+          );
+        }
+      }
     } catch (cause) {
       const result = failure(cause);
 
@@ -279,8 +413,10 @@ export class BoardObject extends DurableObject<Env> {
     closeQuietly(socket, code === 1005 ? 1000 : code, "closed");
   }
 
-  private fanOut(seqs: number[]): void {
+  private fanOut(seqs: number[], policy: MeteringPolicy): void {
     if (seqs.length === 0) return;
+
+    let reads = 0;
 
     for (const socket of this.ctx.getWebSockets()) {
       const parsed = Attachment.safeParse(socket.deserializeAttachment());
@@ -305,10 +441,15 @@ export class BoardObject extends DurableObject<Env> {
 
       const last = events[events.length - 1].seq;
 
-      if (send(socket, { type: "events", events, cursor: last }))
+      if (send(socket, { type: "events", events, cursor: last })) {
         this.core.acknowledge(subscription, last);
+
+        if (attachment.meterLive) reads += events.length;
+      }
 
       if (attachment.once) closeQuietly(socket, 1000, "delivered");
     }
+
+    this.core.meterSocketDelivery(policy, reads);
   }
 }

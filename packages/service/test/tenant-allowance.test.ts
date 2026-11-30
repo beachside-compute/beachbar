@@ -181,3 +181,25 @@ test("retirement settles used units once, returns unused reservations, and prese
     { messages: 20, reads: 2, retired_messages: 3, retired_reads: 2 },
   ]);
 });
+
+test("registry pruning retains recent grants and deletion markers for boards still being removed", () => {
+  const { store, grants, take } = fixture();
+  const old = Date.UTC(2024, 0, 1);
+
+  take("old", request("messages"), plan(), 1, old);
+  const recent = take("new", request("messages"));
+
+  store.script(`
+    CREATE TABLE boards(id TEXT PRIMARY KEY);
+    INSERT INTO boards VALUES ('deleting');
+    INSERT INTO retired_boards VALUES ('gone', ${old}, 'gone', '{}', '[]');
+    INSERT INTO retired_boards VALUES ('deleting', ${old}, 'deleting', '{}', '[]');
+  `);
+
+  grants.prune(0, recent.period.startsAt);
+
+  expect(store.all("SELECT period FROM grants")).toEqual([{ period: recent.period.startsAt }]);
+  expect(store.all("SELECT board_id FROM board_grants")).toEqual([{ board_id: "new" }]);
+  expect(grants.isRetired("gone")).toBe(false);
+  expect(grants.isRetired("deleting")).toBe(true);
+});

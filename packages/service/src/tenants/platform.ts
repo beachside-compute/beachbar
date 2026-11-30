@@ -41,7 +41,11 @@ interface TenantPage {
   next: string | null;
 }
 
-type TenantDetails = TenantRecord & { plan: Plan | null; usage: UsageReport | null };
+type TenantDetails = TenantRecord & {
+  plan: Plan | null;
+  usage: UsageReport | null;
+  cycleAnchor: number | null;
+};
 
 function operable(tenant: TenantState | null): tenant is TenantState {
   return (
@@ -140,14 +144,28 @@ export class PlatformControl extends WorkerEntrypoint<Env> {
       const tenant: TenantRecord = { id, status, createdAt, updatedAt };
 
       if (!operable(state)) {
-        return { ok: true, data: { ...tenant, plan: null, usage: null } };
+        return { ok: true, data: { ...tenant, plan: null, usage: null, cycleAnchor: null } };
       }
 
-      const usage = await tenantUsage(tenantFor(this.env, id));
+      const context = tenantFor(this.env, id);
+      const usage = await tenantUsage(context);
 
-      return usage.ok
-        ? { ok: true, data: { ...tenant, plan: usage.data.plan, usage: usage.data } }
-        : usage;
+      if (!usage.ok) return usage;
+
+      const plan = usage.data.plan;
+
+      if (plan !== null) {
+        return {
+          ok: true,
+          data: { ...tenant, plan, usage: usage.data, cycleAnchor: plan.cycleAnchor },
+        };
+      }
+
+      const anchor = await context.registry.cycleAnchor();
+
+      return anchor.ok
+        ? { ok: true, data: { ...tenant, plan, usage: usage.data, cycleAnchor: anchor.data } }
+        : anchor;
     });
   }
 

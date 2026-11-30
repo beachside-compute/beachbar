@@ -18,6 +18,8 @@ git status --short
 
 Check the [changelog](/docs/changelog/) for changes, then choose a newer tag from [Beachbar releases](https://github.com/beachside-compute/beachbar/releases/latest) and use its pinned Bun version. If it's a local instance, stop its Worker before switching. Preserve any local customizations before proceeding.
 
+When upgrading to a release with tenant hosting, add the origins of existing cross-origin browser clients to `BEACHBAR_ALLOWED_ORIGINS` if they use the board API or WebSocket endpoint. Same-origin clients and native clients without an Origin header continue to connect. [Browser access](/docs/http-api/#browser-access)
+
 ```sh
 tag=vX.Y.Z  # Replace this with the newer release tag.
 git fetch --depth 1 origin tag "$tag"

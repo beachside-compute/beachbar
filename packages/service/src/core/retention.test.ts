@@ -239,3 +239,23 @@ test("a multi-event write triggers retention when its first event reaches the tr
   expect(outcome).toMatchObject({ events: [200, 201] });
   expect(store.all("SELECT id FROM messages WHERE id = ?", expired)).toEqual([]);
 });
+
+test("hosted trimming uses the fresh retention policy instead of the write's stored allowance", () => {
+  const { store, clock, board, owner, write } = setup();
+  const old = write(post("keep after upgrade"));
+
+  clock.advance(25 * DAY_MS);
+  store.run("UPDATE sqlite_sequence SET seq = 199 WHERE name = 'events'");
+
+  const outcome = board.execute(owner, post("trim marker"), null, {
+    policy: { kind: "hosted" },
+    debit: null,
+  });
+
+  expect(outcome.events).toEqual([200]);
+  board.trimHostedHistory(60);
+  expect(store.all("SELECT id FROM messages WHERE id = ?", old)).toEqual([{ id: old }]);
+
+  board.trimHostedHistory(15);
+  expect(store.all("SELECT id FROM messages WHERE id = ?", old)).toEqual([]);
+});

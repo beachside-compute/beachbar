@@ -47,7 +47,9 @@ async function platformConfigs(scratch: string, platform: PlatformFixture): Prom
     ...source.vars,
     ...testVars,
     BEACHBAR_TENANT_DOMAIN: platform.tenants ? TENANT_DOMAIN : undefined,
-    BEACHBAR_HOST_ALIASES: platform.tenants ? HOST_ALIAS.toUpperCase() + "." : undefined,
+    BEACHBAR_HOST_ALIASES: platform.tenants
+      ? HOST_ALIAS.toUpperCase() + ".,localhost,127.0.0.1"
+      : undefined,
     BEACHBAR_PLATFORM_HTTP_ENABLED: undefined,
     BEACHBAR_ALLOWED_ORIGINS: platform.allowedOrigins,
     BEACHBAR_USAGE: platform.defaultUsage,
@@ -64,6 +66,11 @@ async function platformConfigs(scratch: string, platform: PlatformFixture): Prom
       name: "beachbar-test-bridge",
       main: resolve(import.meta.dir, "fixtures/platform-bridge.ts"),
       compatibility_date: source.compatibility_date,
+      durable_objects: {
+        bindings: [
+          { name: "TEST_REGISTRY", class_name: "RegistryObject", script_name: source.name },
+        ],
+      },
       services: [
         { binding: "BEACHBAR", service: source.name },
         { binding: "CONTROL", service: source.name, entrypoint: "PlatformControl" },

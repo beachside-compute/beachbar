@@ -9,7 +9,10 @@ const hostname = z
   .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/);
 
 const tenantDomain = hostname.max(220);
-const hostAliases = z.array(hostname).max(32);
+
+const hostAliases = z
+  .array(z.union([hostname, z.ipv4(), z.literal("localhost"), z.literal("[::1]")]))
+  .max(32);
 
 function normalizedHost(host: string): string {
   return host.toLowerCase().replace(/\.$/, "");

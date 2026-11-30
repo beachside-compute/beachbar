@@ -232,6 +232,14 @@ export class RegistryObject extends DurableObject<Env> {
     return { ok: true, data: parsePlan(row) };
   }
 
+  cycleAnchor(): Result<number | null> {
+    const row = this.tenantRow();
+
+    if (row === null || row.sealed !== 0) return failure(tenantNotFound());
+
+    return { ok: true, data: row.cycle_anchor };
+  }
+
   setPlan(plan: Plan | null): Result<null> {
     const row = this.tenantRow();
 
@@ -247,7 +255,7 @@ export class RegistryObject extends DurableObject<Env> {
         new BoardError(
           "CONFLICT",
           "plan_cycle_immutable",
-          "A tenant's billing anchor cannot change.",
+          `The tenant's billing anchor is ${row.cycle_anchor}. To remove limits, submit an unlimited plan with this anchor.`,
         ),
       );
     }
@@ -298,15 +306,13 @@ export class RegistryObject extends DurableObject<Env> {
           this.store.all<HostedBoardRow>("SELECT * FROM boards WHERE name = ?", name),
         );
 
-        if (existing !== null) return failure(boardExists(name));
+        if (existing !== null) {
+          return failure(existing.pending === 1 ? initializing() : boardExists(name));
+        }
 
         this.requireBoardSlot(parsePlan(tenant)?.boards ?? null);
         const now = Date.now();
         const initializeUntil = now + INITIALIZATION_LEASE_MS;
-
-        if (tenant.cycle_anchor === null) {
-          this.store.run("UPDATE tenant SET cycle_anchor = ?", CALENDAR_MONTH_ANCHOR);
-        }
 
         this.store.run(
           "INSERT INTO boards (id, name, created_at, pending, initialize_until) VALUES (?, ?, ?, 1, ?)",
@@ -324,13 +330,53 @@ export class RegistryObject extends DurableObject<Env> {
   }
 
   publishBoard(id: string): Result<BoardInfo> {
+    return this.store.transaction(() => {
+      if (!this.hostedAvailable()) return failure(tenantNotFound());
+
+      const row = first(
+        this.store.all<BoardRow>(
+          "UPDATE boards SET pending = 0 WHERE id = ? AND pending = 1 AND initialize_until > ? RETURNING *",
+          id,
+          Date.now(),
+        ),
+      );
+
+      if (row === null) return failure(initializationExpired());
+
+      this.store.run(
+        "UPDATE tenant SET cycle_anchor = ? WHERE cycle_anchor IS NULL",
+        CALENDAR_MONTH_ANCHOR,
+      );
+
+      return { ok: true, data: toInfo(row) };
+    });
+  }
+
+  expiredReservations(name: string): Result<BoardReservation[]> {
     if (!this.hostedAvailable()) return failure(tenantNotFound());
 
-    const row = first(
-      this.store.all<BoardRow>("UPDATE boards SET pending = 0 WHERE id = ? RETURNING *", id),
+    return {
+      ok: true,
+      data: this.store.all<BoardReservation>(
+        `SELECT id, initialize_until AS initializeUntil FROM boards
+         WHERE pending = 1 AND initialize_until <= ?
+         ORDER BY name = ? DESC, initialize_until LIMIT 16`,
+        Date.now(),
+        name,
+      ),
+    };
+  }
+
+  forgetReservation(id: string): Result<null> {
+    if (!this.hostedAvailable()) return failure(tenantNotFound());
+
+    this.store.run(
+      "DELETE FROM boards WHERE id = ? AND pending = 1 AND initialize_until <= ?",
+      id,
+      Date.now(),
     );
 
-    return row === null ? failure(boardNotFound(id)) : { ok: true, data: toInfo(row) };
+    return { ok: true, data: null };
   }
 
   async list(): Promise<Result<BoardInfo[]>> {
@@ -401,16 +447,19 @@ export class RegistryObject extends DurableObject<Env> {
 
       if (board === null) return failure(boardNotFound(boardId));
 
-      return {
-        ok: true,
-        data: this.allowance.take(
-          boardId,
-          parsed.data,
-          tenant === null ? defaultPlan : parsePlan(tenant),
-          tenant?.plan_revision ?? 0,
-          Date.now(),
-        ),
-      };
+      const plan = tenant === null ? defaultPlan : parsePlan(tenant);
+
+      const grant = this.allowance.take(
+        boardId,
+        parsed.data,
+        plan,
+        tenant?.plan_revision ?? 0,
+        Date.now(),
+      );
+
+      this.allowance.prune(plan?.cycleAnchor ?? CALENDAR_MONTH_ANCHOR, grant.period.startsAt);
+
+      return { ok: true, data: grant };
     });
   }
 
@@ -429,6 +478,10 @@ export class RegistryObject extends DurableObject<Env> {
       if (board === null) return failure(boardNotFound(id));
 
       this.allowance.retire(id, board.name, report);
+      this.allowance.prune(
+        this.tenantRow()?.cycle_anchor ?? CALENDAR_MONTH_ANCHOR,
+        report.period.startsAt,
+      );
 
       return { ok: true, data: null };
     });

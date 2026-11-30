@@ -24,6 +24,7 @@ import {
   BoardCore,
   type BoardSummary,
   EventRejection,
+  type Json,
   MeteredRunOptions,
   type Subscription,
 } from "./core/board";
@@ -123,15 +124,9 @@ function closeQuietly(socket: WebSocket, code: number, reason: string): void {
 export class BoardObject extends DurableObject<Env> {
   private readonly core: BoardCore;
 
-  private readonly scope = boardObjectScope(this.ctx.id.name);
-
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.core = new BoardCore(
-      new DurableStore(ctx.storage),
-      systemClock,
-      this.scope?.tenant !== defaultTenant,
-    );
+    this.core = new BoardCore(new DurableStore(ctx.storage), systemClock);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
@@ -142,7 +137,9 @@ export class BoardObject extends DurableObject<Env> {
     initializeUntil?: number,
   ): Promise<Result<MintedToken>> {
     try {
-      if (this.scope?.boardId !== id) {
+      const scope = boardObjectScope(this.ctx.id.name);
+
+      if (scope?.boardId !== id) {
         throw new BoardError(
           "INVALID",
           "invalid_board_target",
@@ -151,13 +148,13 @@ export class BoardObject extends DurableObject<Env> {
       }
 
       if (
-        this.scope.tenant !== defaultTenant &&
+        scope.tenant !== defaultTenant &&
         (initializeUntil === undefined || systemClock.now() >= initializeUntil)
       ) {
         throw initializationExpired();
       }
 
-      return { ok: true, data: this.core.init(id, name, owner) };
+      return { ok: true, data: this.core.init(id, name, owner, scope.tenant) };
     } catch (cause) {
       return failure(cause);
     }
@@ -249,10 +246,20 @@ export class BoardObject extends DurableObject<Env> {
   }
 
   private deletionReady(initializeUntil: number | undefined): boolean {
+    const tenant = this.core.tenant() ?? boardObjectScope(this.ctx.id.name)?.tenant;
+
     return (
-      this.scope?.tenant === defaultTenant ||
+      tenant === defaultTenant ||
       (initializeUntil !== undefined && systemClock.now() >= initializeUntil)
     );
+  }
+
+  trimHostedHistory(retentionDays: number | null): void {
+    try {
+      this.core.trimHostedHistory(Plan.shape.retentionDays.parse(retentionDays));
+    } catch (cause) {
+      failure(cause);
+    }
   }
 
   /** Checks a token, with the same lockout as every other call. Serialized like `run`. */
@@ -278,12 +285,22 @@ export class BoardObject extends DurableObject<Env> {
 
       this.fanOut(outcome.events, options.policy);
 
-      return JSON.stringify({ ok: true, data: outcome.data });
+      return this.commandResult({ ok: true, data: outcome.data }, outcome.events, options.policy);
     } catch (cause) {
-      if (cause instanceof EventRejection) this.fanOut(cause.events, options.policy);
+      const events = cause instanceof EventRejection ? cause.events : [];
 
-      return JSON.stringify(failure(cause));
+      if (events.length > 0) this.fanOut(events, options.policy);
+
+      return this.commandResult(failure(cause), events, options.policy);
     }
+  }
+
+  private commandResult(result: Result<Json>, events: number[], policy: MeteringPolicy): string {
+    if (policy.kind === "hosted" && events.some((seq) => seq % 200 === 0)) {
+      return JSON.stringify({ result, trimHosted: true });
+    }
+
+    return JSON.stringify(result);
   }
 
   /** WebSocket upgrades only; the Worker has already checked the request. */

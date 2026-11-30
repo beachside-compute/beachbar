@@ -388,7 +388,6 @@ export class BoardCore {
   constructor(
     private readonly store: Store,
     private readonly clock: Clock,
-    private readonly hostedIdentities = false,
   ) {
     this.meter = new BoardMeter(store, clock);
   }
@@ -397,17 +396,26 @@ export class BoardCore {
     return isInitialized(this.store);
   }
 
+  tenant(): string | null {
+    return this.initialized() ? (this.meta("tenant") ?? "default") : null;
+  }
+
+  private get hostedIdentities(): boolean {
+    return this.tenant() !== "default";
+  }
+
   /** Creates the board and its owner token. Fails if the board exists. */
-  init(id: string, name: string, owner: string): MintedToken {
+  init(id: string, name: string, owner: string, tenant = "default"): MintedToken {
     if (this.initialized()) throw new BoardError("CONFLICT", "board_exists", "Board exists.");
 
-    requireOrdinaryAgent(owner, this.hostedIdentities);
+    requireOrdinaryAgent(owner, tenant !== "default");
 
     return this.store.transaction(() => {
       migrate(this.store);
       const now = this.clock.now();
 
       this.setMeta("board_id", id);
+      this.setMeta("tenant", tenant);
       this.setMeta("name", name);
       this.setMeta("created_at", String(now));
       this.store.run(
@@ -1261,7 +1269,18 @@ export class BoardCore {
   }
 
   private trim(policy: MeteringPolicy | null): void {
-    const days = policy === null ? null : this.meter.retentionDays(policy);
+    if (policy?.kind === "hosted") return;
+
+    this.trimHistory(policy?.plan?.retentionDays ?? null);
+  }
+
+  trimHostedHistory(days: number | null): void {
+    this.requireInitialized();
+    this.requireServing();
+    this.store.transaction(() => this.trimHistory(days));
+  }
+
+  private trimHistory(days: number | null): void {
     const now = this.clock.now();
     const retention = days === null ? EVENT_RETENTION_MS : days * DAY;
 

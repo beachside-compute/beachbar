@@ -510,6 +510,7 @@ const GuardReply = z.object({
 
 const BoardReply = z.union([
   Envelope,
+  z.object({ result: Envelope, trimHosted: z.literal(true) }),
   AllowanceReply,
   GuardReply,
   z.object({ tenantGuard: z.literal(true) }),
@@ -609,6 +610,19 @@ export async function runCommand(
     );
 
     if ("ok" in result) return result;
+
+    if ("trimHosted" in result) {
+      try {
+        const plan = await board.tenant.registry.plan();
+
+        if (plan.ok) await board.stub.trimHostedHistory(plan.data?.retentionDays ?? null);
+      } catch {
+        // Retention maintenance must not replace a committed command's result.
+        console.warn("Beachbar hosted retention maintenance failed");
+      }
+
+      return result.result;
+    }
 
     if (verdict !== undefined && !("allowance" in result)) throw guardChanged();
 
@@ -785,6 +799,25 @@ async function deleteBoard(tenant: Tenant, key: string): Promise<Result<Json>> {
   return removed.ok ? { ok: true, data: { id, deleted: true } } : removed;
 }
 
+async function reclaimHostedReservations(tenant: Tenant, name: string): Promise<Result<null>> {
+  const index = tenant.registry;
+  const expired = await index.expiredReservations(name);
+
+  if (!expired.ok) return expired;
+
+  for (const entry of expired.data) {
+    const destroyed = await tenant.board(entry.id).destroy(entry.initializeUntil);
+
+    if (!destroyed.ok) return destroyed;
+
+    const removed = await index.forgetReservation(entry.id);
+
+    if (!removed.ok) return removed;
+  }
+
+  return { ok: true, data: null };
+}
+
 async function handleAdmin(request: Request, tenant: Tenant, path: string[]): Promise<Response> {
   await tenant.requireAdmin(request);
 
@@ -804,6 +837,10 @@ async function handleAdmin(request: Request, tenant: Tenant, path: string[]): Pr
     const id = randomId("b_", 20);
 
     if (hosted) {
+      const reclaimed = await reclaimHostedReservations(tenant, input.data.name);
+
+      if (!reclaimed.ok) return errorResponse(reclaimed.error);
+
       const reserved = await index.reserveBoard(id, input.data.name);
 
       if (!reserved.ok) return errorResponse(reserved.error);

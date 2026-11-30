@@ -367,14 +367,6 @@ export class BoardMeter {
       days: usageDays(this.store, period.startsAt),
     };
   }
-
-  retentionDays(policy: MeteringPolicy): number | null {
-    if (policy.kind === "default") return policy.plan?.retentionDays ?? null;
-
-    this.ready();
-
-    return parseStoredPlan(this.storedPlan())?.retentionDays ?? null;
-  }
 }
 
 function parseStoredPlan(saved: StoredPlan | null): Plan | null {

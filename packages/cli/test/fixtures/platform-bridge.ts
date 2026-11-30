@@ -9,6 +9,9 @@ type RpcInput = z.infer<typeof RpcInput>;
 type RpcResult = z.infer<typeof Envelope>;
 
 interface Env {
+  TEST_REGISTRY: {
+    getByName(name: string): { reserveBoard(id: string, name: string): Promise<RpcResult> };
+  };
   BEACHBAR: { fetch(request: Request): Promise<Response> };
   CONTROL: {
     provision(input: RpcInput): Promise<RpcResult>;
@@ -32,6 +35,18 @@ export default {
       const input = RpcInput.parse(await request.json());
 
       switch (url.pathname) {
+        case "/__rpc/reserveBoard": {
+          const { tenant, id, name } = z
+            .object({
+              tenant: z.string(),
+              id: z.string(),
+              name: z.string(),
+            })
+            .parse(input);
+
+          return Response.json(await env.TEST_REGISTRY.getByName(tenant).reserveBoard(id, name));
+        }
+
         case "/__rpc/provision":
           return Response.json(await env.CONTROL.provision(input));
         case "/__rpc/list":

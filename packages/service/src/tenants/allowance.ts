@@ -7,7 +7,7 @@ import {
 import { z } from "zod";
 
 import type { AllowanceDimension, AllowanceGrant, AllowanceRequest } from "../core/allowance";
-import { CALENDAR_MONTH_ANCHOR, billingPeriod } from "../core/billing-period";
+import { CALENDAR_MONTH_ANCHOR, billingPeriod, priorPeriodStart } from "../core/billing-period";
 import { type Store, first } from "../core/store";
 
 const SCHEMA = `
@@ -85,6 +85,29 @@ export class TenantAllowance {
 
   initialize(): void {
     if (!this.initialized()) this.store.script(SCHEMA);
+  }
+
+  prune(anchor: number, periodStart: number): void {
+    const cutoff = priorPeriodStart(anchor, periodStart, 13);
+
+    if (cutoff === anchor) return;
+
+    this.store.run(
+      "DELETE FROM grants WHERE period IN (SELECT period FROM grants WHERE period < ? ORDER BY period LIMIT 256)",
+      cutoff,
+    );
+    this.store.run(
+      "DELETE FROM board_grants WHERE rowid IN (SELECT rowid FROM board_grants WHERE period < ? ORDER BY period LIMIT 256)",
+      cutoff,
+    );
+    this.store.run(
+      `DELETE FROM retired_boards WHERE id IN (
+         SELECT id FROM retired_boards WHERE period < ?
+           AND NOT EXISTS (SELECT 1 FROM boards WHERE boards.id = retired_boards.id)
+         ORDER BY period LIMIT 256
+       )`,
+      cutoff,
+    );
   }
 
   /** The caller checks board eligibility and keeps the grant in the same transaction. */

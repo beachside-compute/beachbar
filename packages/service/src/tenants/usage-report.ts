@@ -1,5 +1,6 @@
 import type {
   BillingPeriod,
+  BoardUsage,
   Plan,
   UsageDay,
   UsageReport,
@@ -16,6 +17,8 @@ interface UsageWindow {
   period: BillingPeriod;
   plan: Plan | null;
 }
+
+const SNAPSHOT_CONCURRENCY = 8;
 
 export async function usageWindow(tenant: Tenant): Promise<Result<UsageWindow>> {
   const policy = tenant.metering();
@@ -47,13 +50,21 @@ export async function tenantUsage(tenant: Tenant): Promise<Result<UsageReport>> 
 
   if (!listed.ok) return listed;
 
-  const live = await Promise.all(
-    listed.data.map(async ({ id, name }) => ({
-      id,
-      name,
-      usage: await tenant.board(id).usageSnapshot(policy, period),
-    })),
-  );
+  const live: { id: string; name: string; usage: Result<BoardUsage> }[] = [];
+
+  for (let offset = 0; offset < listed.data.length; offset += SNAPSHOT_CONCURRENCY) {
+    const batch = listed.data.slice(offset, offset + SNAPSHOT_CONCURRENCY);
+
+    live.push(
+      ...(await Promise.all(
+        batch.map(async ({ id, name }) => ({
+          id,
+          name,
+          usage: await tenant.board(id).usageSnapshot(policy, period),
+        })),
+      )),
+    );
+  }
 
   // Read retirements last so a board deleted during snapshotting contributes its final totals.
   const retired = await registry.retiredUsage(period.startsAt);

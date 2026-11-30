@@ -407,3 +407,14 @@ describe("metered board commands", () => {
     expect(store.all("SELECT name FROM sqlite_master")).toEqual([]);
   });
 });
+
+test("reopened boards recover their tenant scope from storage and legacy boards use default", () => {
+  const store = new SqliteStore();
+  const clock = new ManualClock();
+
+  new BoardCore(store, clock).init("b_hosted", "hosted", "owner", "tenantaa");
+  expect(new BoardCore(store, clock).tenant()).toBe("tenantaa");
+
+  store.run("DELETE FROM meta WHERE k = 'tenant'");
+  expect(new BoardCore(store, clock).tenant()).toBe("default");
+});

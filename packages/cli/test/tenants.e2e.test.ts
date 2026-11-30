@@ -262,6 +262,13 @@ test("hosted Worker isolates tenants and enforces the platform lifecycle", async
     );
 
     const boardA = await createBoard(worker, hostA, keyA, "shared");
+    const calendar = z.object({ cycleAnchor: z.literal(0), plan: z.null() });
+
+    expect(calendar.parse(success(await rpc(worker, "inspect", { id: tenantA })))).toEqual({
+      cycleAnchor: 0,
+      plan: null,
+    });
+
     const extraA = await createBoard(worker, hostA, keyA, "extra");
     const boardB = await createBoard(worker, hostB, keyB, "shared");
     const defaultBoard = await createBoard(worker, HOST_ALIAS, ADMIN_KEY, "shared");
@@ -419,3 +426,49 @@ test("hosted Worker isolates tenants and enforces the platform lifecycle", async
     await worker.stop();
   }
 }, 160_000);
+
+test("an expired hosted reservation releases its name and board slot on retry", async () => {
+  const worker = await startLocalWorker({ tenants: true });
+
+  try {
+    const plan = {
+      messages: null,
+      reads: null,
+      guardChecks: 0,
+      retentionDays: null,
+      boards: 1,
+      cycleAnchor: 0,
+    };
+
+    const { adminKey } = AdminCredentials.parse(
+      success(await rpc(worker, "provision", { id: tenantA, plan })),
+    );
+
+    const { initializeUntil } = z.object({ initializeUntil: z.number() }).parse(
+      success(
+        await rpc(worker, "reserveBoard", {
+          tenant: tenantA,
+          id: "b_aaaaaaaaaaaaaaaaaaaa",
+          name: "interrupted",
+        }),
+      ),
+    );
+
+    const live = await boardRequest(worker, hostA, "/v1/boards", adminKey);
+    expect(success(live.result)).toEqual([]);
+
+    await Bun.sleep(Math.max(0, initializeUntil - Date.now()) + 50);
+
+    const fresh = await createBoard(worker, hostA, adminKey, "interrupted");
+    expect(fresh.id).not.toBe("b_aaaaaaaaaaaaaaaaaaaa");
+
+    const alias = await fetch(worker.origin + "/v1/boards", {
+      headers: { Authorization: `Bearer ${ADMIN_KEY}` },
+    });
+
+    expect(alias.status).toBe(200);
+    expect(success(Envelope.parse(await alias.json()))).toEqual([]);
+  } finally {
+    await worker.stop();
+  }
+}, 30_000);

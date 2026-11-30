@@ -52,6 +52,7 @@ import {
   type GuardedOp,
   GuardVerdict,
   decide,
+  guardChanged,
   matchesSecretPattern,
 } from "./guard";
 import { closeNames, parseMentions } from "./mentions";
@@ -813,12 +814,7 @@ export class BoardCore {
     // The verdict answers the checks of the settings it was asked with; a check added since is
     // unanswered, and must not pass as clean.
     if (verdict === null || guard.checks.some((check) => !verdict.checks.includes(check))) {
-      throw new BoardError(
-        "UNAVAILABLE",
-        "guard_changed",
-        "The board's content guard was turned on while this text was in flight.",
-        ["retry"],
-      );
+      throw guardChanged();
     }
 
     const decision = decide(guard, guardedOp(command), verdict);

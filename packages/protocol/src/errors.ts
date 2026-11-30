@@ -45,18 +45,21 @@ export class BoardError extends Error {
 
   readonly next: string[];
 
+  readonly retryAt?: number;
+
   constructor(
     code: ErrorCode,
     reason: string,
     message: string,
     next: string[] = [],
-    readonly retryAt?: number,
+    retryAt?: number,
   ) {
     super(message);
     this.name = "BoardError";
     this.code = code;
     this.reason = reason;
     this.next = next;
+    this.retryAt = retryAt;
   }
 
   toBody(): ErrorBody {

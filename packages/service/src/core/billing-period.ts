@@ -5,7 +5,7 @@ export const CALENDAR_MONTH_ANCHOR = 0;
 function boundary(anchor: Date, months: number): number {
   const date = new Date(anchor.getTime());
 
-  // Use the original anchor each time, so a short month does not move the next boundary.
+  // Find the target month's last day, then clamp the original anchor day to it.
   date.setUTCMonth(anchor.getUTCMonth() + months + 1, 0);
 
   return date.setUTCDate(Math.min(anchor.getUTCDate(), date.getUTCDate()));

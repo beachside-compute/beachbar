@@ -36,7 +36,7 @@ import { AllowanceGrant, AllowanceRequest, type MeteringPolicy } from "./core/al
 import { CALENDAR_MONTH_ANCHOR } from "./core/billing-period";
 import type { AuthInput, Json } from "./core/board";
 import { hashSecret, randomId } from "./core/crypto";
-import type { GuardVerdict } from "./core/guard";
+import { type GuardVerdict, guardChanged } from "./core/guard";
 import { requireOrdinaryAgent } from "./core/token-names";
 import { boardOrigin, boardPreflight, withBoardCors } from "./cors";
 import type { Env } from "./env";
@@ -515,7 +515,7 @@ const BoardReply = z.union([
   z.object({ tenantGuard: z.literal(true) }),
 ]);
 
-const MAX_BOARD_PHASES = 8;
+const MAX_BOARD_CONTINUATIONS = 8;
 
 function tooManyPhases(): BoardError {
   return new BoardError(
@@ -595,7 +595,7 @@ export async function runCommand(
   let resolveTenantModel = board.policy.kind === "hosted";
   let tenantGuard: ContentGuard | null = null;
 
-  for (let phase = 0; phase < MAX_BOARD_PHASES; phase += 1) {
+  for (let continuations = 0; ; continuations += 1) {
     const result = BoardReply.parse(
       JSON.parse(
         await board.stub.run(board.auth, command, {
@@ -610,6 +610,10 @@ export async function runCommand(
 
     if ("ok" in result) return result;
 
+    if (verdict !== undefined && !("allowance" in result)) throw guardChanged();
+
+    if (continuations === MAX_BOARD_CONTINUATIONS) throw tooManyPhases();
+
     if ("allowance" in result) {
       grant = await takeBlock(board, result.allowance);
       continue;
@@ -622,8 +626,6 @@ export async function runCommand(
       continue;
     }
 
-    if (verdict !== undefined) break;
-
     const { text, guard, useOperatorModel } = result.guard;
 
     const checker =
@@ -635,8 +637,6 @@ export async function runCommand(
     verdict = await checker.check(text, guard.checks);
     grant = undefined;
   }
-
-  throw tooManyPhases();
 }
 
 export async function runStatus(board: BoardRequest): Promise<Result<Json>> {
@@ -675,12 +675,14 @@ async function upgradeSocket(board: BoardRequest, request: Request, url: URL): P
 
   let grant: AllowanceGrant | undefined;
 
-  for (let phase = 0; phase < MAX_BOARD_PHASES; phase += 1) {
+  for (let continuations = 0; ; continuations += 1) {
     headers.set(METERING_HEADER, JSON.stringify({ policy: board.policy, grant }));
     const response = await board.stub.fetch(`https://board.internal/ws${url.search}`, { headers });
 
     if (response.headers.get(ALLOWANCE_HEADER) === "1") {
       const requested = AllowanceReply.parse(await response.json());
+
+      if (continuations === MAX_BOARD_CONTINUATIONS) throw tooManyPhases();
 
       grant = await takeBlock(board, requested.allowance);
       continue;
@@ -694,8 +696,6 @@ async function upgradeSocket(board: BoardRequest, request: Request, url: URL): P
 
     return response;
   }
-
-  throw tooManyPhases();
 }
 
 async function handleBoard(

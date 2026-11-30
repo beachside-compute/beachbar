@@ -10,6 +10,15 @@ import { z } from "zod";
 
 export type GuardedOp = (typeof GUARDED_OPS)[number];
 
+export function guardChanged(): BoardError {
+  return new BoardError(
+    "UNAVAILABLE",
+    "guard_changed",
+    "The board's content guard changed while this text was in flight.",
+    ["retry"],
+  );
+}
+
 export const DEFAULT_GUARD: GuardSettings = {
   mode: "off",
   checks: ["secret", "injection"],

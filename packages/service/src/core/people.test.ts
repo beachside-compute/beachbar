@@ -102,6 +102,7 @@ describe("people on hosted boards", () => {
     const revoked = board.revokeTrusted(sandbox.id);
 
     expect(revoked.token.revokedAt).not.toBeNull();
+    expect(revoked.token.sandboxId).toBe("sbx_123");
     expect(revoked.events).toHaveLength(1);
 
     const away = agents(board, alice).filter((agent) => agent.name.startsWith("worker-1"));
@@ -148,5 +149,76 @@ describe("people on hosted boards", () => {
     clock.advance(16 * 60_000);
 
     expect(board.activity().present).toEqual([]);
+  });
+});
+
+describe("people from the platform", () => {
+  test("they can get direct messages, mentions and tasks in private channels", () => {
+    const { board } = hosted();
+
+    board.authenticate(alice);
+
+    const bob = board.authenticate({ ...alice, actor: { name: "u.bob", role: "observer" } });
+
+    const worker = board.mintTrusted(
+      { agent: "worker-1", role: "lead", ttlSeconds: DAY, sandboxId: null },
+      "platform",
+    ).token;
+
+    const agent = board.authenticate({
+      tokenHash: hashSecret(worker.token),
+      sub: null,
+      client: "test",
+    });
+
+    board.execute(agent, { op: "dm", to: "u.alice", body: "hello", idempotencyKey: null });
+    board.execute(agent, { op: "channel.create", name: "inner", private: true, members: [] });
+    board.execute(agent, {
+      op: "task.add",
+      channel: "inner",
+      body: "for alice",
+      assignee: "u.alice",
+      idempotencyKey: null,
+    });
+
+    expect(
+      refusal(() =>
+        board.execute(agent, {
+          op: "task.add",
+          channel: null,
+          body: "for bob",
+          assignee: "u.bob",
+          idempotencyKey: null,
+        }),
+      ),
+    ).toBe("assignee_read_only");
+    expect(bob.role).toBe("observer");
+  });
+});
+
+describe("older boards", () => {
+  test("a board from before people and sandbox ids upgrades on its first call", () => {
+    const store = new SqliteStore();
+    const clock = new ManualClock();
+    const owner = new BoardCore(store, clock).init("b_older", "older", "owner");
+
+    store.script(`
+      ALTER TABLE agents DROP COLUMN kind;
+      ALTER TABLE tokens DROP COLUMN sandbox_id;
+      UPDATE meta SET v = '2' WHERE k = 'schema_version';
+    `);
+
+    // Unmetered commands never touch the meter, which used to be the only place that upgraded.
+    const board = new BoardCore(store, clock);
+
+    const caller = board.authenticate({
+      tokenHash: hashSecret(owner.token),
+      sub: null,
+      client: "test",
+    });
+
+    expect(z.array(Agent).parse(board.execute(caller, { op: "agents" }).data)).toMatchObject([
+      { name: "owner", kind: "agent" },
+    ]);
   });
 });

@@ -24,6 +24,8 @@ export const AllowanceRequest = z.object({
   entitlement: Count.nullable(),
   revision: Count.nullable(),
   settleOnly: z.boolean().optional(),
+  // Units the board needs at once, such as one read per open socket; 1 when absent.
+  need: z.int().positive().optional(),
 });
 
 export type AllowanceRequest = z.infer<typeof AllowanceRequest>;
@@ -175,6 +177,7 @@ export class BoardMeter {
     dimension: AllowanceDimension,
     grant: AllowanceGrant | null,
     graceIdentity: string | null = null,
+    need = 1,
   ): UsageGate {
     if (!counting(policy)) return { charge: null, permitted: true };
 
@@ -184,7 +187,10 @@ export class BoardMeter {
 
     if (policy.kind === "hosted" && saved === null) {
       return {
-        allowance: { dimension, periodStart: null, used: 0, entitlement: null, revision: null },
+        allowance: withNeed(
+          { dimension, periodStart: null, used: 0, entitlement: null, revision: null },
+          need,
+        ),
       };
     }
 
@@ -221,7 +227,7 @@ export class BoardMeter {
     if (
       !patternOnly &&
       entitlement !== null &&
-      used < Math.min(entitlement, limit ?? entitlement)
+      used + need <= Math.min(entitlement, limit ?? entitlement)
     ) {
       return { charge, permitted: true };
     }
@@ -239,13 +245,16 @@ export class BoardMeter {
     }
 
     return {
-      allowance: {
-        dimension,
-        periodStart: period.startsAt,
-        used,
-        entitlement,
-        revision: local?.revision ?? null,
-      },
+      allowance: withNeed(
+        {
+          dimension,
+          periodStart: period.startsAt,
+          used,
+          entitlement,
+          revision: local?.revision ?? null,
+        },
+        need,
+      ),
     };
   }
 
@@ -330,7 +339,6 @@ export class BoardMeter {
     }
   }
 
-  /** A previously accepted subscription can still deliver after reaching the cap. */
   /** The plan's retention in days, or null when nothing expires. */
   retentionDays(policy: MeteringPolicy): number | null {
     if (policy.kind === "default") return policy.plan?.retentionDays ?? null;
@@ -340,6 +348,7 @@ export class BoardMeter {
     return parseStoredPlan(this.storedPlan())?.retentionDays ?? null;
   }
 
+  /** A previously accepted subscription can still deliver after reaching the cap. */
   deliver(policy: MeteringPolicy, reads: number): void {
     if (!counting(policy) || reads === 0) return;
 
@@ -376,6 +385,13 @@ export class BoardMeter {
       days: usageDays(this.store, period.startsAt),
     };
   }
+}
+
+/** Requests for a single unit leave `need` out, as they did before it existed. */
+function withNeed(request: AllowanceRequest, need: number): AllowanceRequest {
+  if (need > 1) request.need = need;
+
+  return request;
 }
 
 function parseStoredPlan(saved: StoredPlan | null): Plan | null {

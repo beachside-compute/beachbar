@@ -339,3 +339,31 @@ test("cleanup is due only while something will expire, and removes old messages 
   board.noteRetention(readPolicy(null));
   expect(board.cleanup()).toBeNull();
 });
+
+test("an old thread with a recent reply is due when its newest message expires", () => {
+  // Due at the root's expiry, cleanup would wake daily and remove nothing until the reply expires.
+  const { clock, board, write } = setup();
+
+  board.noteRetention(readPolicy(15));
+
+  const root = write(post("root"));
+
+  clock.advance(10 * DAY_MS);
+  write(post("reply", root));
+  expect(board.cleanupDueAt()).toBe(clock.now() + 15 * DAY_MS);
+});
+
+test("a token revoked after it expired is due a week after it expired", () => {
+  const { clock, board, owner } = setup();
+
+  const minted = MintedToken.parse(
+    board.execute(owner, { op: "token.mint", agent: "helper", role: "worker", ttlSeconds: 86_400 })
+      .data,
+  );
+
+  const expiresAt = clock.now() + DAY_MS;
+
+  clock.advance(3 * DAY_MS);
+  board.execute(owner, { op: "token.revoke", id: minted.id });
+  expect(board.cleanupDueAt()).toBe(expiresAt + 7 * DAY_MS);
+});

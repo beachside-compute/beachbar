@@ -82,10 +82,11 @@ test("metering works through HTTP, MCP and an open WebSocket without charging th
 
     await socketFrame(socket, (frame) => frame.type === "ready");
 
+    // Both reads are spent (the wait and the socket's catch-up), so the post commits but the
+    // open socket is told and closed instead of getting the event for free.
     const delivered = socketFrame(
       socket,
-      (frame) =>
-        frame.type === "events" && frame.events.some((event) => event.message?.body === marker),
+      (frame) => frame.type === "rate_limited" && frame.reason === "read_limit",
     );
 
     const write = (key: string) =>
@@ -160,7 +161,7 @@ test("metering works through HTTP, MCP and an open WebSocket without charging th
                 storage.query("SELECT messages, reads, guard_checks FROM usage_days").get(),
               ).toEqual({
                 messages: 1,
-                reads: 5,
+                reads: 4,
                 guard_checks: 0,
               });
             } finally {

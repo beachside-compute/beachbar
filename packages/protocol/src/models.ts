@@ -319,6 +319,13 @@ export const SocketFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ready"), cursor: z.number().int() }),
   z.object({ type: z.literal("events"), events: z.array(BoardEvent), cursor: z.number().int() }),
   z.object({ type: z.literal("closing"), reason: z.string() }),
+  // The board's read limit is reached: the socket closes and new events are not delivered.
+  z.object({
+    type: z.literal("rate_limited"),
+    reason: z.literal("read_limit"),
+    message: z.string(),
+    retryAt: z.number().int(),
+  }),
 ]);
 
 export type SocketFrame = z.infer<typeof SocketFrame>;

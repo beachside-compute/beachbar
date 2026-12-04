@@ -120,7 +120,7 @@ export class TenantAllowance {
   ): AllowanceGrant {
     this.initialize();
     const period = billingPeriod(plan?.cycleAnchor ?? CALENDAR_MONTH_ANCHOR, now);
-    const { dimension, settleOnly = false } = request;
+    const { dimension, settleOnly = false, need = 1 } = request;
     const start = period.startsAt;
     const previous = this.grant(start, boardId, dimension);
     const samePeriod = request.periodStart === start;
@@ -145,8 +145,8 @@ export class TenantAllowance {
     else if (settleOnly) entitlement = accounted;
     else if (current) {
       // The high-water charge covers consumed WebSocket reads beyond outstanding reserved units.
-      if (used >= held || previous?.entitlement === null) {
-        block = Math.min(room, Math.max(BLOCK_FLOOR[dimension], Math.floor(limit / 100)));
+      if (used + need > held || previous?.entitlement === null) {
+        block = Math.min(room, Math.max(BLOCK_FLOOR[dimension], Math.floor(limit / 100), need));
       }
 
       entitlement = accounted + block;
@@ -173,7 +173,10 @@ export class TenantAllowance {
     if (overage + block > 0) this.incrementCharge(start, dimension, overage + block);
 
     const exhausted =
-      !settleOnly && limit !== null && used >= Math.min(limit, entitlement ?? 0) && room === block;
+      !settleOnly &&
+      limit !== null &&
+      used + need > Math.min(limit, entitlement ?? 0) &&
+      room === block;
 
     return { period, dimension, plan, entitlement, revision, planRevision, exhausted };
   }

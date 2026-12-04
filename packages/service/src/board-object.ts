@@ -250,12 +250,15 @@ export class BoardObject extends DurableObject<Env> {
     try {
       this.core.noteRetention(policy);
 
-      if ((await this.ctx.storage.getAlarm()) !== null) return;
-
       const due = this.core.cleanupDueAt();
 
-      if (due !== null)
-        await this.ctx.storage.setAlarm(Math.max(Date.now() + CLEANUP_INTERVAL_MS, due));
+      if (due === null) return;
+
+      // An alarm set far ahead, such as for a long-lived token, must not hold back retention.
+      const target = Math.max(Date.now() + CLEANUP_INTERVAL_MS, due);
+      const existing = await this.ctx.storage.getAlarm();
+
+      if (existing === null || target < existing) await this.ctx.storage.setAlarm(target);
     } catch {
       // Scheduling cleanup never fails the command that wrote; the next write tries again.
     }
@@ -362,11 +365,13 @@ export class BoardObject extends DurableObject<Env> {
 
     try {
       const caller = this.core.authenticate(auth);
-      const outcome = this.core.runMetered(caller, command, options);
+      const sockets = this.ctx.getWebSockets().length;
+      const outcome = this.core.runMetered(caller, command, options, sockets);
 
       if (!("data" in outcome)) return JSON.stringify(outcome);
 
-      this.fanOut(outcome.events, options.policy);
+      if (outcome.readLimit === undefined) this.fanOut(outcome.events, options.policy);
+      else this.closeForReadLimit(outcome.readLimit);
 
       if (outcome.events.length > 0) await this.scheduleCleanup(options.policy);
 
@@ -496,6 +501,16 @@ export class BoardObject extends DurableObject<Env> {
 
   async webSocketClose(socket: WebSocket, code: number): Promise<void> {
     closeQuietly(socket, code === 1005 ? 1000 : code, "closed");
+  }
+
+  /** Out of reads: every open socket is told why and closed rather than fed for free. */
+  private closeForReadLimit(limit: BoardError): void {
+    const retryAt = limit.retryAt ?? Date.now();
+
+    for (const socket of this.ctx.getWebSockets()) {
+      send(socket, { type: "rate_limited", reason: "read_limit", message: limit.message, retryAt });
+      closeQuietly(socket, 4029, "read limit reached");
+    }
   }
 
   private fanOut(seqs: number[], policy: MeteringPolicy): void {

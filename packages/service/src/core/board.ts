@@ -60,7 +60,7 @@ import {
 } from "./guard";
 import { closeNames, parseMentions } from "./mentions";
 import { expireMessages, removeSearchEntry } from "./retention";
-import { isInitialized, migrate } from "./schema";
+import { isInitialized, migrate, migrateInitialized } from "./schema";
 import { type Clock, type SqlValue, type Store, first } from "./store";
 import { requireOrdinaryAgent } from "./token-names";
 
@@ -124,6 +124,8 @@ export interface Outcome {
   data: Json;
   /** Sequence numbers of events this command appended, for fan-out. */
   events: number[];
+  /** Set when open sockets cannot all be paid for: they are told and closed instead of fed. */
+  readLimit?: BoardError;
 }
 
 export const MeteredRunOptions = z.object({
@@ -417,8 +419,19 @@ export class BoardCore {
     this.meter = new BoardMeter(store, clock);
   }
 
+  /** Set once this object has brought an existing board's schema up to date. */
+  private schemaReady = false;
+
+  /** True once the board exists. The first check also upgrades an older board's schema. */
   initialized(): boolean {
-    return isInitialized(this.store);
+    if (!isInitialized(this.store)) return false;
+
+    if (!this.schemaReady) {
+      migrateInitialized(this.store);
+      this.schemaReady = true;
+    }
+
+    return true;
   }
 
   tenant(): string | null {
@@ -581,7 +594,7 @@ export class BoardCore {
 
     const token = first(
       this.store.all<TokenRow>(
-        "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens WHERE id = ?",
+        "SELECT id, agent, role, created_at, expires_at, revoked_at, sandbox_id FROM tokens WHERE id = ?",
         tokenId,
       ),
     );
@@ -627,7 +640,16 @@ export class BoardCore {
   }
 
   /** Runs the next synchronous phase without spending the write budget on allowance challenges. */
-  runMetered(caller: Caller, command: BoardCommand, options: MeteredRunOptions): MeteredOutcome {
+  /**
+   * `sockets` is how many WebSockets are open: a write delivers its event to each, so it needs
+   * that many reads before it commits.
+   */
+  runMetered(
+    caller: Caller,
+    command: BoardCommand,
+    options: MeteredRunOptions,
+    sockets = 0,
+  ): MeteredOutcome {
     this.requireInitialized();
     this.precheck(caller, command);
     const { policy, grant = null, verdict = null } = options;
@@ -655,9 +677,37 @@ export class BoardCore {
       if (gate.charge !== null) debit = { dimension, charge: gate.charge };
     }
 
+    let readLimit: BoardError | undefined;
+
+    if (dimension === "messages" && sockets > 0) {
+      const delivery = this.socketReads(policy, grant, sockets);
+
+      if (delivery instanceof BoardError) readLimit = delivery;
+      else if (delivery !== null) return { allowance: delivery };
+    }
+
     if (request !== null) return this.giveGuard(caller, request, options, grant);
 
-    return this.execute(caller, command, verdict, { policy, debit });
+    const outcome = this.execute(caller, command, verdict, { policy, debit });
+
+    return readLimit === undefined ? outcome : { ...outcome, readLimit };
+  }
+
+  /** Null when the open sockets' reads are covered, or the read limit that stops them. */
+  private socketReads(
+    policy: MeteringPolicy,
+    grant: AllowanceGrant | null,
+    sockets: number,
+  ): AllowanceRequest | BoardError | null {
+    try {
+      const gate = this.meter.check(policy, "reads", grant, null, sockets);
+
+      return "allowance" in gate ? gate.allowance : null;
+    } catch (cause) {
+      if (cause instanceof BoardError && cause.reason === "read_limit") return cause;
+
+      throw cause;
+    }
   }
 
   private meteredDimension(
@@ -1416,10 +1466,13 @@ export class BoardCore {
 
     if (days !== null) {
       const oldest = first(
+        // A thread expires as a whole once its newest message does, so take each thread's newest.
         this.store.all<{ at: number | null }>(
-          `SELECT min(created_at) AS at FROM messages m
-            WHERE NOT EXISTS (SELECT 1 FROM tasks kept
-                               WHERE kept.id = coalesce(m.root, m.id) AND kept.state <> 'done')`,
+          `SELECT min(last) AS at FROM (
+             SELECT max(m.created_at) AS last FROM messages m
+              WHERE NOT EXISTS (SELECT 1 FROM tasks kept
+                                 WHERE kept.id = coalesce(m.root, m.id) AND kept.state <> 'done')
+              GROUP BY coalesce(m.root, m.id))`,
         ),
       )?.at;
 
@@ -1428,8 +1481,9 @@ export class BoardCore {
 
     const token = first(
       this.store.all<{ at: number | null }>(
-        `SELECT min(coalesce(revoked_at, expires_at)) AS at FROM tokens
-          WHERE revoked_at IS NOT NULL OR expires_at IS NOT NULL`,
+        // Whichever of revocation and expiry came first.
+        `SELECT min(min(coalesce(revoked_at, expires_at), coalesce(expires_at, revoked_at))) AS at
+           FROM tokens WHERE revoked_at IS NOT NULL OR expires_at IS NOT NULL`,
       ),
     )?.at;
 
@@ -2268,7 +2322,9 @@ export class BoardCore {
 
     // Multiple tokens can share a base. A read-only token does not restrict a writer's identity.
     const roles = this.store.all<{ role: Role }>(
-      "SELECT DISTINCT role FROM tokens WHERE agent = ? AND revoked_at IS NULL",
+      `SELECT role FROM tokens WHERE agent = ? AND revoked_at IS NULL
+       UNION SELECT role FROM agents WHERE name = ? AND kind = 'human'`,
+      base,
       base,
     );
 
@@ -2289,7 +2345,9 @@ export class BoardCore {
     const base = baseOf(target);
 
     const owner = this.store.all<{ role: string }>(
-      "SELECT role FROM tokens WHERE agent = ? AND role = 'owner' AND revoked_at IS NULL",
+      `SELECT role FROM tokens WHERE agent = ? AND role = 'owner' AND revoked_at IS NULL
+       UNION ALL SELECT role FROM agents WHERE name = ? AND kind = 'human' AND role = 'owner'`,
+      base,
       base,
     );
 
@@ -2372,8 +2430,11 @@ export class BoardCore {
   }
 
   private requireRecipient(caller: Caller, to: string): void {
+    // People who use the board through the platform have no token, only their agents row.
     const recipient = this.store.all<{ agent: string }>(
-      "SELECT agent FROM tokens WHERE agent = ? AND revoked_at IS NULL",
+      `SELECT agent FROM tokens WHERE agent = ? AND revoked_at IS NULL
+       UNION ALL SELECT name FROM agents WHERE name = ? AND kind = 'human'`,
+      to,
       to,
     );
 
@@ -2970,7 +3031,7 @@ export class BoardCore {
   private tokenRow(id: string): TokenRow {
     const row = first(
       this.store.all<TokenRow>(
-        "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens WHERE id = ?",
+        "SELECT id, agent, role, created_at, expires_at, revoked_at, sandbox_id FROM tokens WHERE id = ?",
         id,
       ),
     );

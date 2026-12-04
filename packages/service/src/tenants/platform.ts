@@ -5,6 +5,7 @@ import {
   AgentName,
   BoardError,
   type BoardInfo,
+  type ListedBoard,
   BoardName,
   HostedMintFields,
   type MintedToken,
@@ -274,11 +275,28 @@ export class PlatformControl extends WorkerEntrypoint<Env> {
     });
   }
 
-  listBoards(input: z.input<typeof IdInput>): Promise<Result<BoardInfo[]>> {
+  /** The tenant's boards. Live boards carry who is around and their task counts. */
+  listBoards(input: z.input<typeof IdInput>): Promise<Result<ListedBoard[]>> {
     return platform(this.env, IdInput, input, async ({ id }) => {
       const tenant = await activeTenant(this.env, id);
 
-      return tenant.ok ? await tenant.data.registry.list() : tenant;
+      if (!tenant.ok) return tenant;
+
+      const boards = await tenant.data.registry.list();
+
+      if (!boards.ok) return boards;
+
+      const listed = await Promise.all(
+        boards.data.map(async (board): Promise<ListedBoard> => {
+          if (board.archivedAt !== null) return { ...board, activity: null };
+
+          const activity = await tenant.data.board(board.id).activity();
+
+          return { ...board, activity: activity.ok ? activity.data : null };
+        }),
+      );
+
+      return { ok: true, data: listed };
     });
   }
 

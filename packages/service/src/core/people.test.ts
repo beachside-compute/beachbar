@@ -126,4 +126,27 @@ describe("people on hosted boards", () => {
     expect(refusal(() => board.init("b_self", "self", "u.owner"))).toBe("reserved_agent_name");
     expect(board.init("b_self", "self", "owner").agent).toBe("owner");
   });
+
+  test("a board's activity lists who is around and counts tasks", () => {
+    const { board, clock } = hosted();
+    const owner = board.authenticate(alice);
+
+    board.execute(owner, {
+      op: "task.add",
+      channel: null,
+      body: "write the note",
+      assignee: null,
+      idempotencyKey: null,
+    });
+
+    expect(board.activity()).toMatchObject({
+      present: [{ name: "u.alice", kind: "human", presence: "online" }],
+      tasks: { open: 1, taken: 0, done: 0 },
+      lastActivityAt: clock.now(),
+    });
+
+    clock.advance(16 * 60_000);
+
+    expect(board.activity().present).toEqual([]);
+  });
 });

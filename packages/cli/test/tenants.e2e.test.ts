@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import {
   BoardInfo,
+  ListedBoard,
   CreatedBoard,
   Envelope,
   Plan,
@@ -267,14 +268,14 @@ test("hosted Worker isolates tenants by path and manages them over RPC only", as
 
     const defaultBoard = await createDefaultBoard(worker, "shared");
 
+
     expect(new Set([boardA.id, boardB.id, defaultBoard.id]).size).toBe(3);
-    expect(
-      z
-        .array(BoardInfo)
-        .parse(success(await platformCall(worker, "listBoards", { id: tenantA })))
-        .map(({ id }) => id)
-        .sort(),
-    ).toEqual([boardA.id, extraA.id].sort());
+    const listedA = z
+      .array(ListedBoard)
+      .parse(success(await platformCall(worker, "listBoards", { id: tenantA })));
+
+    expect(listedA.map(({ id }) => id).sort()).toEqual([boardA.id, extraA.id].sort());
+    expect(listedA[0]?.activity).toMatchObject({ tasks: { open: 0, taken: 0, done: 0 } });
 
     const tokenA = await hostedToken(worker, tenantA, "shared", "lead");
     const tokenB = await hostedToken(worker, tenantB, boardB.id, "lead");

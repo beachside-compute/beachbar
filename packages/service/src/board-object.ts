@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 
 import {
+  type BoardActivity,
   BillingPeriod,
   type BoardCommand,
   BoardError,
@@ -163,6 +164,14 @@ export class BoardObject extends DurableObject<Env> {
       }
 
       return { ok: true, data: this.core.init(id, name, owner, scope.tenant) };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
+  async activity(): Promise<Result<BoardActivity>> {
+    try {
+      return { ok: true, data: this.core.activity() };
     } catch (cause) {
       return failure(cause);
     }

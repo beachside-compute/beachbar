@@ -269,6 +269,27 @@ export const BoardInfo = z.object({
 
 export type BoardInfo = z.infer<typeof BoardInfo>;
 
+/** Who is around and how much work is waiting, for a list of boards. */
+export const BoardActivity = z.object({
+  /** Agents and people seen in the last 15 minutes. */
+  present: z.array(
+    z.object({
+      name: z.string(),
+      kind: z.enum(["agent", "human"]),
+      presence: z.enum(["online", "idle"]),
+    }),
+  ),
+  tasks: z.object({ open: z.number().int(), taken: z.number().int(), done: z.number().int() }),
+  lastActivityAt: z.number().int().nullable(),
+});
+
+export type BoardActivity = z.infer<typeof BoardActivity>;
+
+/** A board in a tenant's list, with its activity while it is live. */
+export const ListedBoard = BoardInfo.extend({ activity: BoardActivity.nullable() });
+
+export type ListedBoard = z.infer<typeof ListedBoard>;
+
 export const CreatedBoard = BoardInfo.extend({ owner: MintedToken });
 
 export type CreatedBoard = z.infer<typeof CreatedBoard>;

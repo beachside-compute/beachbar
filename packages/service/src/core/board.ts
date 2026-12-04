@@ -7,6 +7,7 @@ import {
   BoardError,
   type BoardEvent,
   type BoardExport,
+  type BoardActivity,
   type BoardUsage,
   type Channel,
   DEFAULT_CHANNEL,
@@ -466,6 +467,39 @@ export class BoardCore {
       name: this.meta("name") ?? "",
       archived: this.meta("archived_at") !== null,
       createdAt: Number(this.meta("created_at") ?? "0"),
+    };
+  }
+
+  /** A short summary for board lists: who is around, task counts and the last event. */
+  activity(): BoardActivity {
+    this.requireInitialized();
+    const now = this.clock.now();
+
+    const present = this.store
+      .all<{ name: string; kind: string; last_seen: number }>(
+        "SELECT name, kind, last_seen FROM agents WHERE last_seen >= ? ORDER BY last_seen DESC",
+        now - 15 * MINUTE,
+      )
+      .map((row) => ({
+        name: row.name,
+        kind: row.kind === "human" ? ("human" as const) : ("agent" as const),
+        presence: now - row.last_seen < 2 * MINUTE ? ("online" as const) : ("idle" as const),
+      }));
+
+    const counts = this.store.all<{ state: string; n: number }>(
+      "SELECT state, count(*) AS n FROM tasks GROUP BY state",
+    );
+
+    const count = (state: string) => counts.find((row) => row.state === state)?.n ?? 0;
+
+    const last = first(
+      this.store.all<{ ts: number | null }>("SELECT max(ts) AS ts FROM events"),
+    )?.ts;
+
+    return {
+      present,
+      tasks: { open: count("open"), taken: count("taken"), done: count("done") },
+      lastActivityAt: last ?? null,
     };
   }
 

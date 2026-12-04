@@ -268,8 +268,8 @@ test("hosted Worker isolates tenants by path and manages them over RPC only", as
 
     const defaultBoard = await createDefaultBoard(worker, "shared");
 
-
     expect(new Set([boardA.id, boardB.id, defaultBoard.id]).size).toBe(3);
+
     const listedA = z
       .array(ListedBoard)
       .parse(success(await platformCall(worker, "listBoards", { id: tenantA })));

@@ -331,6 +331,15 @@ export class BoardMeter {
   }
 
   /** A previously accepted subscription can still deliver after reaching the cap. */
+  /** The plan's retention in days, or null when nothing expires. */
+  retentionDays(policy: MeteringPolicy): number | null {
+    if (policy.kind === "default") return policy.plan?.retentionDays ?? null;
+
+    this.ready();
+
+    return parseStoredPlan(this.storedPlan())?.retentionDays ?? null;
+  }
+
   deliver(policy: MeteringPolicy, reads: number): void {
     if (!counting(policy) || reads === 0) return;
 

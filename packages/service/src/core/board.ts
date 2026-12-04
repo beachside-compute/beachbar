@@ -253,6 +253,12 @@ const DAY = 24 * 60 * MINUTE;
 
 const EVENT_RETENTION_MS = 30 * DAY;
 
+/** Revoked and expired tokens stay listed for a week, then the daily cleanup removes them. */
+const TOKEN_PRUNE_AFTER_MS = 7 * DAY;
+
+/** Batches of expired messages one cleanup removes; the rest wait for the next day. */
+const CLEANUP_BATCHES = 40;
+
 const WRITES_PER_MINUTE = 60;
 
 const MAX_AGENTS = 500;
@@ -400,6 +406,8 @@ export class BoardCore {
   private readonly failures = new Map<string, Failures>();
 
   private readonly meter: BoardMeter;
+  // Set for the duration of one execute(): reads hide messages created before it.
+  private readCutoff: number | null = null;
 
   constructor(
     private readonly store: Store,
@@ -790,41 +798,50 @@ export class BoardCore {
 
     const note = this.judge(caller, command, verdict, policy);
 
-    const result = this.store.transaction(() => {
-      const events: number[] = [];
+    this.readCutoff = this.retentionCutoff(policy);
 
-      try {
-        const repeated = debit?.dimension === "messages" && this.alreadyWritten(caller, command);
-        const data = this.dispatch(caller, command, events);
+    let result: { data: Json; events: number[] } | EventRejection;
 
-        if (debit !== null && !repeated) this.meter.record(debit.charge, { [debit.dimension]: 1 });
+    try {
+      result = this.store.transaction(() => {
+        const events: number[] = [];
 
-        if (note !== null) events.push(this.appendGuardNote(caller, note, data));
+        try {
+          const repeated = debit?.dimension === "messages" && this.alreadyWritten(caller, command);
+          const data = this.dispatch(caller, command, events);
 
-        if (events.some((seq) => seq % 200 === 0)) this.trim(policy);
+          if (debit !== null && !repeated)
+            this.meter.record(debit.charge, { [debit.dimension]: 1 });
 
-        return { data, events };
-      } catch (cause) {
-        if (!(cause instanceof HeldTaskConflict)) throw cause;
+          if (note !== null) events.push(this.appendGuardNote(caller, note, data));
 
-        // The failed conditional update left the task unchanged. Commit only the refusal event.
-        const { task } = cause;
+          if (events.some((seq) => seq % 200 === 0)) this.trim(policy);
 
-        const seq = this.append(
-          "task.take_refused",
-          caller.name,
-          task.channel,
-          null,
-          task.id,
-          [],
-          task.holder ?? "someone",
-        );
+          return { data, events };
+        } catch (cause) {
+          if (!(cause instanceof HeldTaskConflict)) throw cause;
 
-        if (seq % 200 === 0) this.trim(policy);
+          // The failed conditional update left the task unchanged. Commit only the refusal event.
+          const { task } = cause;
 
-        return new EventRejection(cause, [seq]);
-      }
-    });
+          const seq = this.append(
+            "task.take_refused",
+            caller.name,
+            task.channel,
+            null,
+            task.id,
+            [],
+            task.holder ?? "someone",
+          );
+
+          if (seq % 200 === 0) this.trim(policy);
+
+          return new EventRejection(cause, [seq]);
+        }
+      });
+    } finally {
+      this.readCutoff = null;
+    }
 
     if (result instanceof EventRejection) throw result;
 
@@ -1325,7 +1342,96 @@ export class BoardCore {
     this.store.transaction(() => this.trimHistory(days));
   }
 
-  private trimHistory(days: number | null): void {
+  /** The plan's retention for this board's reads, or null when nothing expires. */
+  retentionDays(policy: MeteringPolicy): number | null {
+    return this.meter.retentionDays(policy);
+  }
+
+  /**
+   * Remembers a self-hosted board's retention for the cleanup alarm, which runs without a
+   * request's policy. Hosted boards read their stored plan instead. Writes only on a change.
+   */
+  noteRetention(policy: MeteringPolicy): void {
+    if (policy.kind !== "default" || !isInitialized(this.store)) return;
+
+    const days = policy.plan?.retentionDays ?? null;
+    const saved = days === null ? "" : String(days);
+
+    if (this.meta("cleanup_retention_days") !== saved)
+      this.setMeta("cleanup_retention_days", saved);
+  }
+
+  private cleanupRetention(): number | null {
+    if (this.tenant() !== "default") return this.meter.retentionDays({ kind: "hosted" });
+
+    const saved = this.meta("cleanup_retention_days");
+
+    return saved === null || saved === "" ? null : Number(saved);
+  }
+
+  /**
+   * When cleanup next has work: the oldest message's expiry under the plan's retention, or a week
+   * after the oldest token stopped working. Null when there is nothing to clean up, so idle boards
+   * with nothing pending never wake.
+   */
+  cleanupDueAt(): number | null {
+    if (!isInitialized(this.store) || this.meta("deleting") !== null) return null;
+
+    const days = this.cleanupRetention();
+    const due: number[] = [];
+
+    if (days !== null) {
+      const oldest = first(
+        this.store.all<{ at: number | null }>(
+          `SELECT min(created_at) AS at FROM messages m
+            WHERE NOT EXISTS (SELECT 1 FROM tasks kept
+                               WHERE kept.id = coalesce(m.root, m.id) AND kept.state <> 'done')`,
+        ),
+      )?.at;
+
+      if (oldest !== null && oldest !== undefined) due.push(oldest + days * DAY);
+    }
+
+    const token = first(
+      this.store.all<{ at: number | null }>(
+        `SELECT min(coalesce(revoked_at, expires_at)) AS at FROM tokens
+          WHERE revoked_at IS NOT NULL OR expires_at IS NOT NULL`,
+      ),
+    )?.at;
+
+    if (token !== null && token !== undefined) due.push(token + TOKEN_PRUNE_AFTER_MS);
+
+    return due.length === 0 ? null : Math.min(...due);
+  }
+
+  /**
+   * The daily cleanup: removes messages past retention, events past theirs, and tokens that were
+   * revoked or expired more than a week ago. Returns when cleanup is next due, or null.
+   */
+  cleanup(): number | null {
+    if (!isInitialized(this.store) || this.meta("deleting") !== null) return null;
+
+    const days = this.cleanupRetention();
+    const now = this.clock.now();
+
+    for (let batch = 0; batch < CLEANUP_BATCHES; batch++) {
+      const removed = this.store.transaction(() => this.trimHistory(days));
+
+      if (removed === 0) break;
+    }
+
+    this.store.run(
+      `DELETE FROM tokens
+        WHERE (revoked_at IS NOT NULL AND revoked_at < ?)
+           OR (expires_at IS NOT NULL AND expires_at < ?)`,
+      now - TOKEN_PRUNE_AFTER_MS,
+      now - TOKEN_PRUNE_AFTER_MS,
+    );
+
+    return this.cleanupDueAt();
+  }
+
+  private trimHistory(days: number | null): number {
     const now = this.clock.now();
     const retention = days === null ? EVENT_RETENTION_MS : days * DAY;
 
@@ -1334,7 +1440,7 @@ export class BoardCore {
       now - Math.min(retention, EVENT_RETENTION_MS),
     );
 
-    if (days !== null) expireMessages(this.store, now - retention);
+    return days === null ? 0 : expireMessages(this.store, now - retention);
   }
 
   private advance(identity: string, seq: number): void {
@@ -1384,6 +1490,48 @@ export class BoardCore {
              OR ${column} IN (SELECT channel FROM channel_members WHERE member = ?))`,
       bindings: [caller.base],
     };
+  }
+
+  /** The oldest creation time a read may show under the plan's retention, or null for no limit. */
+  private retentionCutoff(policy: MeteringPolicy | null): number | null {
+    const days = policy === null ? null : this.meter.retentionDays(policy);
+
+    return days === null ? null : this.clock.now() - days * DAY;
+  }
+
+  /**
+   * Hides messages past retention as soon as they expire, before cleanup removes them. A thread
+   * stays whole while its task is open or taken; an old root stays while it has recent replies,
+   * as cleanup keeps it.
+   */
+  private retained(prefix: "messages." | "m."): Visibility {
+    if (this.readCutoff === null) return { sql: "1 = 1", bindings: [] };
+
+    return {
+      sql: `(${prefix}created_at >= ?
+             OR EXISTS (SELECT 1 FROM tasks kept
+                         WHERE kept.id = coalesce(${prefix}root, ${prefix}id) AND kept.state <> 'done')
+             OR (${prefix}root IS NULL AND EXISTS (
+                   SELECT 1 FROM messages recent
+                    WHERE recent.root = ${prefix}id AND recent.created_at >= ?)))`,
+      bindings: [this.readCutoff, this.readCutoff],
+    };
+  }
+
+  private isRetained(row: MessageRow): boolean {
+    if (this.readCutoff === null) return true;
+
+    const retained = this.retained("messages.");
+
+    return (
+      first(
+        this.store.all<{ id: number }>(
+          `SELECT id FROM messages WHERE id = ? AND ${retained.sql}`,
+          row.id,
+          ...retained.bindings,
+        ),
+      ) !== null
+    );
   }
 
   private matching(subscription: Subscription, rows: EventRow[]): BoardEvent[] {
@@ -1560,8 +1708,9 @@ export class BoardCore {
     const start = this.cursor(caller.name);
 
     const rows = this.store.all<EventRow>(
-      "SELECT * FROM events WHERE seq > ? AND type <> 'task.take_refused' ORDER BY seq LIMIT ?",
+      "SELECT * FROM events WHERE seq > ? AND ts >= ? AND type <> 'task.take_refused' ORDER BY seq LIMIT ?",
       start,
+      this.readCutoff ?? 0,
       SCAN_LIMIT,
     );
 
@@ -1652,7 +1801,7 @@ export class BoardCore {
   private visibleMessage(caller: Caller, id: number): MessageRow {
     const row = this.messageRow(id);
 
-    if (row === null || !this.canSee(caller, row.channel)) {
+    if (row === null || !this.canSee(caller, row.channel) || !this.isRetained(row)) {
       throw new BoardError("NOT_FOUND", "message_not_found", `There is no #${id} on this board.`, [
         "beachbar read",
       ]);
@@ -1667,14 +1816,16 @@ export class BoardCore {
     const root = target.root === null ? target : this.visibleMessage(caller, rootId);
 
     const visibility = this.visible(caller, "channel");
+    const retained = this.retained("messages.");
 
     const replies = this.store
       .all<MessageRow>(
         `SELECT ${MESSAGE_COLUMNS} FROM messages
-          WHERE root = ? AND ${visibility.sql}
+          WHERE root = ? AND ${visibility.sql} AND ${retained.sql}
           ORDER BY id DESC LIMIT ?`,
         rootId,
         ...visibility.bindings,
+        ...retained.bindings,
         MAX_THREAD_REPLIES,
       )
       .reverse()
@@ -1700,8 +1851,9 @@ export class BoardCore {
     }
 
     const visibility = this.visible(caller, "m.channel");
+    const retained = this.retained("m.");
     const channelFilter = channel === null ? "" : "AND m.channel = ?";
-    const bindings: SqlValue[] = [...visibility.bindings];
+    const bindings: SqlValue[] = [...visibility.bindings, ...retained.bindings];
 
     if (channel !== null) bindings.push(channel);
 
@@ -1712,7 +1864,7 @@ export class BoardCore {
               (SELECT count(*) FROM messages r WHERE r.root = m.id AND r.deleted_at IS NULL) AS reply_count,
               (SELECT max(r.created_at) FROM messages r WHERE r.root = m.id) AS last_at
          FROM messages m
-        WHERE m.root IS NULL AND ${visibility.sql} ${channelFilter}
+        WHERE m.root IS NULL AND ${visibility.sql} AND ${retained.sql} ${channelFilter}
         ORDER BY coalesce(last_at, m.created_at) DESC, m.id DESC
         LIMIT ?`,
       ...bindings,
@@ -1739,15 +1891,18 @@ export class BoardCore {
     if (terms.length === 0) return [];
 
     const visibility = this.visible(caller, "m.channel");
+    const retained = this.retained("m.");
 
     return this.store
       .all<MessageRow>(
         `SELECT m.id, m.channel, m.root, m.author, m.role, m.kind, m.body, m.created_at, m.deleted_at
            FROM messages_fts f JOIN messages m ON m.id = f.rowid
           WHERE messages_fts MATCH ? AND m.deleted_at IS NULL AND ${visibility.sql}
+            AND ${retained.sql}
           ORDER BY m.id DESC LIMIT ?`,
         terms,
         ...visibility.bindings,
+        ...retained.bindings,
         limit,
       )
       .map((row) => this.toMessage(row));
@@ -1760,6 +1915,7 @@ export class BoardCore {
     limit: number,
   ): Message[] {
     const visibility = this.visible(caller, "channel");
+    const retained = this.retained("messages.");
     const exact = author.includes("/");
     const authorFilter = exact ? "author = ?" : "(author = ? OR author GLOB ?)";
     const authors = exact ? [author] : [author, `${author}/*`];
@@ -1768,10 +1924,12 @@ export class BoardCore {
     return this.store
       .all<MessageRow>(
         `SELECT ${MESSAGE_COLUMNS} FROM messages
-          WHERE ${authorFilter} AND deleted_at IS NULL AND ${visibility.sql} ${beforeFilter}
+          WHERE ${authorFilter} AND deleted_at IS NULL AND ${visibility.sql} AND ${retained.sql}
+            ${beforeFilter}
           ORDER BY id DESC LIMIT ?`,
         ...authors,
         ...visibility.bindings,
+        ...retained.bindings,
         ...(before === null ? [] : [before]),
         limit,
       )
@@ -1855,8 +2013,9 @@ export class BoardCore {
     limit: number,
   ): Task[] {
     const visibility = this.visible(caller, "m.channel");
-    const conditions = [visibility.sql];
-    const bindings: SqlValue[] = [...visibility.bindings];
+    const retained = this.retained("m.");
+    const conditions = [visibility.sql, retained.sql];
+    const bindings: SqlValue[] = [...visibility.bindings, ...retained.bindings];
 
     if (state === "mine") {
       conditions.push(

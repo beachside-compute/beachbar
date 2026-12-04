@@ -56,6 +56,9 @@ export const PROTOCOL_HEADER = "x-beachbar-protocol";
 /** Open WebSockets per board, and per token. */
 const MAX_SOCKETS = 256;
 
+/** The cleanup alarm fires at most this often. */
+const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
 const MAX_SOCKETS_PER_TOKEN = 8;
 
 const ThreadParam = z
@@ -122,8 +125,9 @@ function closeQuietly(socket: WebSocket, code: number, reason: string): void {
 }
 
 /**
- * One board: a SQLite database and the WebSockets of its readers. It hibernates between calls,
- * sets no alarms and makes no outbound requests.
+ * One board: a SQLite database and the WebSockets of its readers. It hibernates between calls and
+ * makes no outbound requests. Its one alarm is the daily cleanup, set only while something will
+ * expire (see `scheduleCleanup`).
  */
 export class BoardObject extends DurableObject<Env> {
   private readonly core: BoardCore;
@@ -182,11 +186,11 @@ export class BoardObject extends DurableObject<Env> {
     }
   }
 
-  mintToken(
+  async mintToken(
     input: TokenSpec | PlatformTokenSpec,
     source: "admin" | "platform",
     rawPolicy: MeteringPolicy,
-  ): Result<MintedToken> {
+  ): Promise<Result<MintedToken>> {
     try {
       const policy = MeteringPolicy.parse(rawPolicy);
 
@@ -198,6 +202,7 @@ export class BoardObject extends DurableObject<Env> {
       const minted = this.core.mintTrusted(spec, source);
 
       this.fanOut([minted.seq], policy);
+      await this.scheduleCleanup(policy);
 
       return { ok: true, data: minted.token };
     } catch (cause) {
@@ -213,17 +218,45 @@ export class BoardObject extends DurableObject<Env> {
     }
   }
 
-  revokeToken(tokenId: string, rawPolicy: MeteringPolicy): Result<TokenInfo> {
+  async revokeToken(tokenId: string, rawPolicy: MeteringPolicy): Promise<Result<TokenInfo>> {
     try {
       const policy = MeteringPolicy.parse(rawPolicy);
       const revoked = this.core.revokeTrusted(z.string().max(64).parse(tokenId));
 
       this.fanOut(revoked.events, policy);
+      await this.scheduleCleanup(policy);
 
       return { ok: true, data: revoked.token };
     } catch (cause) {
       return failure(cause);
     }
+  }
+
+  /**
+   * Sets the cleanup alarm when none is set and something will expire: a message under the plan's
+   * retention, or a revoked or expired token. It fires at most once a day, near the earliest
+   * deadline, and does not set itself again once nothing is left, so idle boards never wake.
+   */
+  private async scheduleCleanup(policy: MeteringPolicy): Promise<void> {
+    try {
+      this.core.noteRetention(policy);
+
+      if ((await this.ctx.storage.getAlarm()) !== null) return;
+
+      const due = this.core.cleanupDueAt();
+
+      if (due !== null)
+        await this.ctx.storage.setAlarm(Math.max(Date.now() + CLEANUP_INTERVAL_MS, due));
+    } catch {
+      // Scheduling cleanup never fails the command that wrote; the next write tries again.
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const due = this.core.cleanup();
+
+    if (due !== null)
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + CLEANUP_INTERVAL_MS, due));
   }
 
   /** Closes every open WebSocket, for example when the tenant is suspended. */
@@ -242,6 +275,7 @@ export class BoardObject extends DurableObject<Env> {
 
     for (const socket of this.ctx.getWebSockets()) closeQuietly(socket, 1001, "board deleted");
 
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
 
     return { ok: true, data: null };
@@ -324,6 +358,8 @@ export class BoardObject extends DurableObject<Env> {
       if (!("data" in outcome)) return JSON.stringify(outcome);
 
       this.fanOut(outcome.events, options.policy);
+
+      if (outcome.events.length > 0) await this.scheduleCleanup(options.policy);
 
       return this.commandResult({ ok: true, data: outcome.data }, outcome.events, options.policy);
     } catch (cause) {

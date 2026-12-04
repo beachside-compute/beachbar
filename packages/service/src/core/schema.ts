@@ -1,6 +1,6 @@
 import type { Store } from "./store";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const V1 = `
 CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -109,6 +109,11 @@ CREATE TABLE read_grace (
 ) WITHOUT ROWID;
 `;
 
+const V3 = `
+ALTER TABLE agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent';
+ALTER TABLE tokens ADD COLUMN sandbox_id TEXT;
+`;
+
 /** True once the board was created. Checked without writing, so unknown IDs leave no storage. */
 export function isInitialized(store: Store): boolean {
   return (
@@ -121,7 +126,7 @@ export function isInitialized(store: Store): boolean {
 export function migrate(store: Store): void {
   if (migrateInitialized(store)) return;
 
-  store.script(V1 + V2);
+  store.script(V1 + V2 + V3);
   store.run("INSERT INTO meta (k, v) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
 }
 
@@ -144,7 +149,11 @@ export function migrateInitialized(store: Store): boolean {
       CREATE INDEX IF NOT EXISTS channel_members_member ON channel_members(member);
       CREATE INDEX IF NOT EXISTS messages_author ON messages(author, id);
     `);
-    store.script(V2);
+
+    if (version < 2) store.script(V2);
+
+    if (version < 3) store.script(V3);
+
     store.run(
       "INSERT INTO meta (k, v) VALUES ('schema_version', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
       String(SCHEMA_VERSION),

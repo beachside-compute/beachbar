@@ -18,7 +18,7 @@ export function removeSearchEntry(store: Store, id: number, body: string): void 
 }
 
 /** Removes one bounded batch. The caller's transaction includes all dependent rows. */
-export function expireMessages(store: Store, cutoff: number): void {
+export function expireMessages(store: Store, cutoff: number): number {
   const roots = store.all<ExpiredMessage>(
     `SELECT thread.id, thread.body, thread.deleted_at
      FROM messages AS thread
@@ -52,7 +52,7 @@ export function expireMessages(store: Store, cutoff: number): void {
     if (expired.length === MESSAGE_BATCH) break;
   }
 
-  if (expired.length === 0) return;
+  if (expired.length === 0) return 0;
 
   for (const row of expired) {
     if (row.deleted_at === null) removeSearchEntry(store, row.id, row.body);
@@ -66,4 +66,6 @@ export function expireMessages(store: Store, cutoff: number): void {
     store.run(`DELETE FROM tasks WHERE state = 'done' AND id IN (${placeholders})`, ...ids);
     store.run(`DELETE FROM messages WHERE id IN (${placeholders})`, ...ids);
   }
+
+  return expired.length;
 }

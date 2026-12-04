@@ -285,6 +285,45 @@ describe("metered board commands", () => {
     });
   });
 
+  test("a write asks for one read per open socket first, and stops at the read limit", () => {
+    const { board, owner, clock } = setup();
+    const cap = plan({ reads: 10 });
+    const policy: MeteringPolicy = { kind: "default", counting: true, plan: cap };
+    const period = billingPeriod(0, clock.now());
+    const options: MeteredRunOptions = { policy, operatorModel: false };
+
+    expect(board.runMetered(owner, POST, options, 3)).toMatchObject({
+      allowance: { dimension: "reads", need: 3 },
+    });
+
+    const reads: AllowanceGrant = {
+      dimension: "reads",
+      period,
+      plan: cap,
+      entitlement: 3,
+      revision: 1,
+      planRevision: 0,
+      exhausted: false,
+    };
+
+    const delivered = applied(board.runMetered(owner, POST, { ...options, grant: reads }, 3));
+
+    expect(delivered.readLimit).toBeUndefined();
+    board.meterSocketDelivery(policy, 3);
+
+    const spent = applied(
+      board.runMetered(
+        owner,
+        POST,
+        { ...options, grant: { ...reads, revision: 2, exhausted: true } },
+        3,
+      ),
+    );
+
+    expect(spent.readLimit?.reason).toBe("read_limit");
+    expect(board.usageReport(policy, period).totals).toMatchObject({ messages: 2, reads: 3 });
+  });
+
   test("the next non-read call settles socket overage once without spending another read", () => {
     const { board, owner, clock } = setup();
     const cap = plan({ reads: 2 });

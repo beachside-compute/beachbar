@@ -5,12 +5,15 @@ import {
   BoardError,
   MintedToken,
   PostResult,
+  ThreadSummary,
 } from "@beachside-internal/beachbar-protocol";
+import { z } from "zod";
 
 import { ManualClock, SqliteStore } from "../testing/sqlite-store";
 import type { MeteringPolicy } from "./allowance";
 import { BoardCore } from "./board";
 import { hashSecret } from "./crypto";
+import { incrementUsage } from "./usage";
 import type { GuardVerdict } from "./guard";
 
 const DAY_MS = 86_400_000;
@@ -258,4 +261,155 @@ test("hosted trimming uses the fresh retention policy instead of the write's sto
 
   board.trimHostedHistory(15);
   expect(store.all("SELECT id FROM messages WHERE id = ?", old)).toEqual([]);
+});
+
+function readPolicy(retentionDays: number | null): MeteringPolicy {
+  return {
+    kind: "default",
+    counting: false,
+    plan: {
+      messages: null,
+      reads: null,
+      guardChecks: null,
+      boards: null,
+      cycleAnchor: 0,
+      retentionDays,
+    },
+  };
+}
+
+test("reads hide expired messages at once, before any cleanup runs", () => {
+  const { clock, board, owner, write, task } = setup();
+  const old = write(post("oldnote"));
+  const oldTask = task("old open task");
+  const kept = write(post("oldroot"));
+
+  clock.advance(10 * DAY_MS);
+  write(post("fresh reply", kept));
+  const fresh = write(post("freshnote"));
+
+  const read = (command: BoardCommand, days: number | null) =>
+    board.execute(owner, command, null, {
+      policy: readPolicy(days),
+      debit: null,
+    }).data;
+
+  const threadIds = (days: number | null) =>
+    z
+      .array(ThreadSummary)
+      .parse(read({ op: "read", channel: null, thread: null, limit: 50 }, days))
+      .map((thread) => thread.root.id)
+      .sort((a, b) => a - b);
+
+  expect(threadIds(null)).toEqual(expect.arrayContaining([old, oldTask, kept, fresh]));
+  expect(threadIds(7)).toEqual([oldTask, kept, fresh].sort((a, b) => a - b));
+
+  expect(() => read({ op: "read", channel: null, thread: old, limit: 50 }, 7)).toThrow(BoardError);
+  expect(read({ op: "read", channel: null, thread: old, limit: 50 }, null)).toMatchObject({
+    root: { id: old },
+  });
+  expect(read({ op: "search", query: "oldnote", limit: 10 }, 7)).toEqual([]);
+  expect(read({ op: "search", query: "freshnote", limit: 10 }, 7)).toHaveLength(1);
+});
+
+test("cleanup is due only while something will expire, and removes old messages and tokens", () => {
+  const { store, clock, board, owner, write } = setup();
+
+  board.noteRetention(readPolicy(null));
+  expect(board.cleanupDueAt()).toBeNull();
+
+  write(post("note"));
+  expect(board.cleanupDueAt()).toBeNull();
+
+  board.noteRetention(readPolicy(15));
+  expect(board.cleanupDueAt()).toBe(clock.now() + 15 * DAY_MS);
+
+  const minted = MintedToken.parse(
+    board.execute(owner, { op: "token.mint", agent: "helper", role: "worker", ttlSeconds: 3600 })
+      .data,
+  );
+
+  clock.advance(16 * DAY_MS);
+  write(post("recent"));
+  expect(board.cleanup()).toBe(clock.now() + 15 * DAY_MS);
+
+  const messages = store.all<{ body: string }>("SELECT body FROM messages ORDER BY id");
+  expect(messages.map((row) => row.body)).toEqual(["recent"]);
+  expect(store.all("SELECT id FROM tokens WHERE id = ?", minted.id)).toEqual([]);
+
+  board.noteRetention(readPolicy(null));
+  expect(board.cleanup()).toBeNull();
+});
+
+test("an old thread with a recent reply is due when its newest message expires", () => {
+  // Due at the root's expiry, cleanup would wake daily and remove nothing until the reply expires.
+  const { clock, board, write } = setup();
+
+  board.noteRetention(readPolicy(15));
+
+  const root = write(post("root"));
+
+  clock.advance(10 * DAY_MS);
+  write(post("reply", root));
+  expect(board.cleanupDueAt()).toBe(clock.now() + 15 * DAY_MS);
+});
+
+test("a token revoked after it expired is due a week after it expired", () => {
+  const { clock, board, owner } = setup();
+
+  const minted = MintedToken.parse(
+    board.execute(owner, { op: "token.mint", agent: "helper", role: "worker", ttlSeconds: 86_400 })
+      .data,
+  );
+
+  const expiresAt = clock.now() + DAY_MS;
+
+  clock.advance(3 * DAY_MS);
+  board.execute(owner, { op: "token.revoke", id: minted.id });
+  expect(board.cleanupDueAt()).toBe(expiresAt + 7 * DAY_MS);
+});
+
+test("cleanup also drops usage history older than the kept months", () => {
+  const { store, clock, board, write } = setup();
+  const longAgo = clock.now() - 800 * DAY_MS;
+
+  incrementUsage(store, longAgo, longAgo, { reads: 3 });
+  board.noteRetention(readPolicy(15));
+  write(post("note"));
+  board.cleanup();
+
+  expect(store.all("SELECT * FROM usage_days WHERE period_start = ?", longAgo)).toEqual([]);
+});
+
+test("reply counts and exports leave out expired messages, and replies to them are refused early", () => {
+  const { clock, board, owner, write } = setup();
+  const root = write(post("root"));
+
+  write(post("old reply", root));
+  clock.advance(10 * DAY_MS);
+  write(post("fresh reply", root));
+
+  const policy = readPolicy(7);
+
+  const run = (command: BoardCommand) =>
+    board.execute(owner, command, null, { policy, debit: null }).data;
+
+  const threads = z
+    .array(ThreadSummary)
+    .parse(run({ op: "read", channel: null, thread: null, limit: 50 }));
+
+  expect(threads.find((thread) => thread.root.id === root)?.replies).toBe(1);
+
+  const exported = z
+    .object({ messages: z.array(z.object({ body: z.string() })) })
+    .parse(run({ op: "export" }));
+
+  expect(exported.messages.map((message) => message.body)).toEqual(["root", "fresh reply"]);
+
+  const lone = write(post("lone"));
+
+  clock.advance(10 * DAY_MS);
+  expect(() =>
+    board.runMetered(owner, post("late reply", lone), { policy, operatorModel: false }),
+  ).toThrow(BoardError);
 });

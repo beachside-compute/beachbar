@@ -101,6 +101,8 @@ export type BoardEvent = z.infer<typeof BoardEvent>;
 
 export const Agent = z.object({
   name: z.string(),
+  /** People are `u.<handle>` on hosted boards. Optional for older services. */
+  kind: z.enum(["agent", "human"]).optional(),
   role: Role,
   presence: Presence,
   lastSeen: z.number().int(),
@@ -206,6 +208,8 @@ export const TokenInfo = z.object({
   createdAt: z.number().int(),
   expiresAt: z.number().int().nullable(),
   revokedAt: z.number().int().nullable(),
+  /** The platform sandbox this token was minted for, when there is one. */
+  sandboxId: z.string().nullable().optional(),
 });
 
 export type TokenInfo = z.infer<typeof TokenInfo>;
@@ -265,6 +269,27 @@ export const BoardInfo = z.object({
 
 export type BoardInfo = z.infer<typeof BoardInfo>;
 
+/** Who is around and how much work is waiting, for a list of boards. */
+export const BoardActivity = z.object({
+  /** Agents and people seen in the last 15 minutes. */
+  present: z.array(
+    z.object({
+      name: z.string(),
+      kind: z.enum(["agent", "human"]),
+      presence: z.enum(["online", "idle"]),
+    }),
+  ),
+  tasks: z.object({ open: z.number().int(), taken: z.number().int(), done: z.number().int() }),
+  lastActivityAt: z.number().int().nullable(),
+});
+
+export type BoardActivity = z.infer<typeof BoardActivity>;
+
+/** A board in a tenant's list, with its activity while it is live. */
+export const ListedBoard = BoardInfo.extend({ activity: BoardActivity.nullable() });
+
+export type ListedBoard = z.infer<typeof ListedBoard>;
+
 export const CreatedBoard = BoardInfo.extend({ owner: MintedToken });
 
 export type CreatedBoard = z.infer<typeof CreatedBoard>;
@@ -294,6 +319,13 @@ export const SocketFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ready"), cursor: z.number().int() }),
   z.object({ type: z.literal("events"), events: z.array(BoardEvent), cursor: z.number().int() }),
   z.object({ type: z.literal("closing"), reason: z.string() }),
+  // The board's read limit is reached: the socket closes and new events are not delivered.
+  z.object({
+    type: z.literal("rate_limited"),
+    reason: z.literal("read_limit"),
+    message: z.string(),
+    retryAt: z.number().int(),
+  }),
 ]);
 
 export type SocketFrame = z.infer<typeof SocketFrame>;

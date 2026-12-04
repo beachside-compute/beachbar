@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { z } from "zod";
 
 import {
-  CreatedBoard,
+  BoardInfo,
   Envelope,
   MintedToken,
   Status,
@@ -11,26 +11,20 @@ import {
 
 import {
   ADMIN_KEY,
-  TENANT_DOMAIN,
   type LocalWorker,
-  hostedPath,
+  hostedToken,
+  hostedUrl,
+  platformCall,
   startLocalWorker,
+  success,
 } from "./local-worker";
 
-const AdminKey = z.object({ adminKey: z.string().min(24) });
-
-async function request(
-  worker: LocalWorker,
-  host: string,
-  path: string,
-  key: string | null,
-  options: RequestInit = {},
-) {
+async function request(url: string, key: string | null, options: RequestInit = {}) {
   const headers = new Headers(options.headers);
 
   if (key !== null) headers.set("Authorization", `Bearer ${key}`);
 
-  const response = await fetch(worker.origin + hostedPath(host, path), { ...options, headers });
+  const response = await fetch(url, { ...options, headers });
 
   return { status: response.status, result: Envelope.parse(await response.json()) };
 }
@@ -42,41 +36,21 @@ function jsonPost(data: z.core.util.JSONType, headers?: HeadersInit): RequestIni
   return { method: "POST", headers: output, body: JSON.stringify(data) };
 }
 
-function success(result: z.infer<typeof Envelope>) {
-  if (!result.ok) throw new Error(`Unexpected Beachbar error: ${result.error.reason}`);
-
-  return result.data;
-}
-
 function reason(result: z.infer<typeof Envelope>): string | null {
   return result.ok ? null : result.error.reason;
 }
 
-async function control(worker: LocalWorker, method: string, body: z.core.util.JSONType) {
-  const response = await fetch(`${worker.origin}/__rpc/${method}`, jsonPost(body));
-
-  expect(response.status).toBe(200);
-
-  return success(Envelope.parse(await response.json()));
+async function report(worker: LocalWorker, id: string) {
+  return UsageReport.parse(success(await platformCall(worker, "usage", { id })));
 }
 
-async function report(worker: LocalWorker, host: string, key: string) {
-  const response = await request(worker, host, "/v1/usage", key);
-
-  expect(response.status).toBe(200);
-
-  return UsageReport.parse(success(response.result));
-}
-
-async function deleteWithRetry(worker: LocalWorker, host: string, path: string, key: string) {
+async function deleteWithRetry(worker: LocalWorker, id: string, board: string) {
   const stopAt = Date.now() + 7000;
 
   for (;;) {
-    const response = await request(worker, host, path, key, { method: "DELETE" });
+    const result = await platformCall(worker, "deleteBoard", { id, board });
 
-    if (reason(response.result) !== "initialization_in_progress" || Date.now() >= stopAt) {
-      return response;
-    }
+    if (reason(result) !== "initialization_in_progress" || Date.now() >= stopAt) return result;
 
     await Bun.sleep(200);
   }
@@ -86,8 +60,6 @@ test("usage stays tenant-scoped and keeps exact daily totals through concurrent 
   const worker = await startLocalWorker({ tenants: true, defaultUsage: "off" });
   const tenant = "usagecase";
   const otherTenant = "othercase";
-  const host = `${tenant}.${TENANT_DOMAIN}`;
-  const otherHost = `${otherTenant}.${TENANT_DOMAIN}`;
 
   const plan = {
     messages: null,
@@ -98,67 +70,60 @@ test("usage stays tenant-scoped and keeps exact daily totals through concurrent 
     cycleAnchor: 0,
   };
 
+  const create = (name: string) =>
+    platformCall(worker, "createBoard", { id: tenant, name, owner: "u.owner" });
+
   try {
-    const { adminKey } = AdminKey.parse(await control(worker, "provision", { id: tenant, plan }));
+    success(await platformCall(worker, "provision", { id: tenant, plan }));
+    success(await platformCall(worker, "provision", { id: otherTenant, plan: null }));
 
-    const { adminKey: otherKey } = AdminKey.parse(
-      await control(worker, "provision", { id: otherTenant, plan: null }),
-    );
-
-    const contenders = await Promise.all(
-      ["first", "second"].map((name) =>
-        request(worker, host, "/v1/boards", adminKey, jsonPost({ name })),
-      ),
-    );
-
-    const winner = contenders.find(({ status }) => status === 201);
-    const blocked = contenders.find(({ status }) => status === 409);
+    const contenders = await Promise.all(["first", "second"].map(create));
+    const winner = contenders.find((result) => result.ok);
+    const blocked = contenders.find((result) => !result.ok);
 
     expect(winner !== undefined).toBe(true);
-    expect(blocked === undefined ? null : reason(blocked.result)).toBe("board_limit");
+    expect(blocked === undefined ? null : reason(blocked)).toBe("board_limit");
 
     if (winner === undefined) throw new Error("A hosted board should have been created");
 
-    const board = CreatedBoard.parse(success(winner.result));
-    const boardPath = `/v1/b/${board.id}`;
-    const ownerToken = board.owner.token;
+    const board = BoardInfo.parse(success(winner));
+    const boardUrl = hostedUrl(worker, tenant, `/b/${board.id}`);
+    const ownerToken = (await hostedToken(worker, tenant, board.id, "lead")).token;
     const post = jsonPost({ body: "Count this once" }, { "Idempotency-Key": crypto.randomUUID() });
 
-    success((await request(worker, host, boardPath + "/messages", ownerToken, post)).result);
-    success((await request(worker, host, boardPath + "/messages", ownerToken, post)).result);
-    success((await request(worker, host, boardPath + "/messages", ownerToken)).result);
+    success((await request(boardUrl + "/messages", ownerToken, post)).result);
+    success((await request(boardUrl + "/messages", ownerToken, post)).result);
+    success((await request(boardUrl + "/messages", ownerToken)).result);
 
     const { token: workerToken } = MintedToken.parse(
       success(
         (
           await request(
-            worker,
-            host,
-            boardPath + "/tokens",
+            boardUrl + "/tokens",
             ownerToken,
-            jsonPost({ agent: "agent", role: "worker", ttlSeconds: null }),
+            jsonPost({ agent: "agent", role: "worker", ttlSeconds: 3600 }),
           )
         ).result,
       ),
     );
 
     const ownerStatus = Status.parse(
-      success((await request(worker, host, boardPath + "/status", ownerToken)).result),
+      success((await request(boardUrl + "/status", ownerToken)).result),
     );
 
     const workerStatus = Status.parse(
-      success((await request(worker, host, boardPath + "/status", workerToken)).result),
+      success((await request(boardUrl + "/status", workerToken)).result),
     );
 
     expect(workerStatus.usage).toBeUndefined();
 
-    for (const key of [null, ownerToken, otherKey, ADMIN_KEY]) {
-      const denied = await request(worker, host, "/v1/usage", key);
-      expect(denied.status).toBe(401);
-      expect(reason(denied.result)).toBe("admin_unauthorized");
+    // Hosted usage is only on the private platform binding.
+    for (const key of [null, ownerToken, ADMIN_KEY]) {
+      const denied = await request(hostedUrl(worker, tenant, "/usage"), key);
+      expect(denied.status).toBe(404);
     }
 
-    const usage = await report(worker, host, adminKey);
+    const usage = await report(worker, tenant);
     const used = { messages: 1, reads: 1, guardChecks: 0 };
     expect(usage.counting).toBe(true);
     expect(usage.plan).toEqual(plan);
@@ -177,69 +142,50 @@ test("usage stays tenant-scoped and keeps exact daily totals through concurrent 
 
     const inspected = z
       .object({ usage: UsageReport })
-      .parse(await control(worker, "inspect", { id: tenant }));
+      .parse(success(await platformCall(worker, "inspect", { id: tenant })));
 
     expect(inspected.usage).toEqual(usage);
-    expect((await report(worker, otherHost, otherKey)).totals).toEqual({
+    expect((await report(worker, otherTenant)).totals).toEqual({
       messages: 0,
       reads: 0,
       guardChecks: 0,
     });
 
-    const local = await report(worker, TENANT_DOMAIN, ADMIN_KEY);
-    expect(local.counting).toBe(false);
-    expect(local.plan).toBeNull();
+    const local = await request(`${worker.origin}/v1/usage`, ADMIN_KEY);
+    expect(local.status).toBe(200);
+    expect(UsageReport.parse(success(local.result)).counting).toBe(false);
+    expect(UsageReport.parse(success(local.result)).plan).toBeNull();
 
-    const adminPath = `/v1/boards/${board.id}`;
-    const archived = await request(worker, host, adminPath + "/archive", adminKey, jsonPost({}));
-    expect(archived.status).toBe(200);
-
-    const archivedLimit = await request(
-      worker,
-      host,
-      "/v1/boards",
-      adminKey,
-      jsonPost({ name: "extra" }),
-    );
-
-    expect(reason(archivedLimit.result)).toBe("board_limit");
+    success(await platformCall(worker, "archiveBoard", { id: tenant, board: board.id }));
+    expect(reason(await create("extra"))).toBe("board_limit");
 
     const deletions = await Promise.all([
-      deleteWithRetry(worker, host, adminPath, adminKey),
-      deleteWithRetry(worker, host, adminPath, adminKey),
+      deleteWithRetry(worker, tenant, board.id),
+      deleteWithRetry(worker, tenant, board.id),
     ]);
 
-    expect(deletions.some(({ status }) => status === 200)).toBe(true);
+    expect(deletions.some((result) => result.ok)).toBe(true);
 
     for (const deletion of deletions) {
-      if (deletion.status !== 200) expect(reason(deletion.result)).toBe("board_not_found");
+      if (!deletion.ok) expect(reason(deletion)).toBe("board_not_found");
     }
 
-    const retry = await request(worker, host, adminPath, adminKey, { method: "DELETE" });
-    expect(retry.status).toBe(404);
-    const retained = await report(worker, host, adminKey);
+    expect(reason(await platformCall(worker, "deleteBoard", { id: tenant, board: board.id }))).toBe(
+      "board_not_found",
+    );
+
+    const retained = await report(worker, tenant);
     expect(retained).toEqual({ ...usage, boards: [{ ...usage.boards[0], retired: true }] });
 
     const deniedPost = await request(
-      worker,
-      host,
-      boardPath + "/messages",
+      boardUrl + "/messages",
       ownerToken,
       jsonPost({ body: "After deletion" }),
     );
 
     expect(deniedPost.status).toBe(401);
-
-    const newBoard = await request(
-      worker,
-      host,
-      "/v1/boards",
-      adminKey,
-      jsonPost({ name: "extra" }),
-    );
-
-    expect(newBoard.status).toBe(201);
-    expect((await report(worker, host, adminKey)).totals).toEqual(used);
+    expect((await create("extra")).ok).toBe(true);
+    expect((await report(worker, tenant)).totals).toEqual(used);
   } finally {
     await worker.stop();
   }

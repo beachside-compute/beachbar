@@ -16,7 +16,7 @@
 
 ## Rules that are easy to break
 
-- No alarms and no timers in Durable Objects. Work that depends on time is evaluated when someone next calls (stale tasks on take, presence on read, token expiry on use, log trimming during writes).
+- No timers in Durable Objects, and one alarm only: the board cleanup alarm. It fires at most once a day, is set only while a message under a retention plan or a revoked or expired token is waiting to be removed, and does not set itself again once nothing is left, so idle boards never wake. Retention is also enforced at read time, so expired messages vanish before cleanup runs. Other work that depends on time is evaluated when someone next calls (stale tasks on take, presence on read, token expiry on use, log trimming during writes). Add no other alarms.
 - The board object makes no outbound requests, and hibernating WebSockets must stay hibernatable.
 - Every read path goes through the one visibility check (`canSee` and `visible` in `core/board.ts`). A new query that returns messages, tasks or events must use it.
 - Tokens never appear in URLs, logs or error messages.

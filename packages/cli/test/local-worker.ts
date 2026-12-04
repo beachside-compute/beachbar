@@ -5,9 +5,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 import { z } from "zod";
 
+import { BoardInfo, Envelope, MintedToken } from "@beachside-internal/beachbar-protocol";
+
 export const ADMIN_KEY = "test-admin-key-0123456789abcdefghij";
-export const TENANT_DOMAIN = "beachbar.test";
-export const HOST_ALIAS = "beachbar-alias.test";
 
 export interface LocalWorker {
   origin: string;
@@ -46,11 +46,7 @@ async function platformConfigs(scratch: string, platform: PlatformFixture): Prom
   const vars = {
     ...source.vars,
     ...testVars,
-    BEACHBAR_TENANT_DOMAIN: platform.tenants ? TENANT_DOMAIN : undefined,
-    BEACHBAR_HOST_ALIASES: platform.tenants
-      ? HOST_ALIAS.toUpperCase() + ".,localhost,127.0.0.1"
-      : undefined,
-    BEACHBAR_PLATFORM_HTTP_ENABLED: undefined,
+    BEACHBAR_HOSTED: platform.tenants ? "true" : undefined,
     BEACHBAR_ALLOWED_ORIGINS: platform.allowedOrigins,
     BEACHBAR_USAGE: platform.defaultUsage,
     BEACHBAR_GUARD_ROOT_KEY: platform.guardRoot,
@@ -75,6 +71,7 @@ async function platformConfigs(scratch: string, platform: PlatformFixture): Prom
         { binding: "BEACHBAR", service: source.name },
         { binding: "CONTROL", service: source.name, entrypoint: "PlatformControl" },
         { binding: "OPERATOR", service: source.name, entrypoint: "PlatformOperator" },
+        { binding: "PROXY", service: source.name, entrypoint: "BoardProxy" },
       ],
     }),
   );
@@ -141,7 +138,7 @@ export async function startLocalWorker(platform?: PlatformFixture): Promise<Loca
       },
     );
 
-    const health = platform?.tenants ? hostedPath(TENANT_DOMAIN, "/health") : "/health";
+    const health = "/health";
     const deadline = Date.now() + 60_000;
 
     while (child.exitCode === null && Date.now() < deadline) {
@@ -177,6 +174,63 @@ export async function startLocalWorker(platform?: PlatformFixture): Promise<Loca
   }
 }
 
-export function hostedPath(host: string, path: string): string {
-  return `/__host/${host}${path}`;
+/** A hosted tenant's public board routes live under `/v1/t/<tenant>`. */
+export function hostedUrl(worker: LocalWorker, tenant: string, path: string): string {
+  return `${worker.origin}/v1/t/${tenant}${path}`;
+}
+
+/** Calls a private entrypoint through the test bridge: `rpc` is PlatformControl. */
+export async function platformCall(
+  worker: LocalWorker,
+  method: string,
+  input: Record<string, z.core.util.JSONType>,
+  scope: "rpc" | "operator" | "proxy" | "registry" = "rpc",
+): Promise<z.infer<typeof Envelope>> {
+  const response = await fetch(`${worker.origin}/__${scope}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+
+  if (response.status !== 200) throw new Error(`Bridge call ${method} returned ${response.status}`);
+
+  return Envelope.parse(await response.json());
+}
+
+export function success(result: z.infer<typeof Envelope>): z.core.util.JSONType {
+  if (!result.ok) throw new Error(`Unexpected Beachbar error: ${result.error.reason}`);
+
+  return result.data;
+}
+
+/** Provisions a tenant and creates one hosted board owned by `u.owner`. */
+export async function hostedBoard(
+  worker: LocalWorker,
+  tenant: string,
+  name: string,
+  plan: z.core.util.JSONType = null,
+): Promise<BoardInfo> {
+  success(await platformCall(worker, "provision", { id: tenant, plan }));
+
+  return BoardInfo.parse(
+    success(await platformCall(worker, "createBoard", { id: tenant, name, owner: "u.owner" })),
+  );
+}
+
+/** Mints a token on a hosted board, for an agent unless the name is `u.<handle>`. */
+export async function hostedToken(
+  worker: LocalWorker,
+  tenant: string,
+  board: string,
+  agent: string,
+  role = "owner",
+  ttlSeconds = 86_400,
+): Promise<MintedToken> {
+  const kind = agent.startsWith("u.") ? "human" : "agent";
+
+  return MintedToken.parse(
+    success(
+      await platformCall(worker, "mintToken", { id: tenant, board, agent, kind, role, ttlSeconds }),
+    ),
+  );
 }

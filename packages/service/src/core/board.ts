@@ -7,6 +7,7 @@ import {
   BoardError,
   type BoardEvent,
   type BoardExport,
+  type BoardActivity,
   type BoardUsage,
   type Channel,
   DEFAULT_CHANNEL,
@@ -27,13 +28,17 @@ import {
   type Thread,
   type ThreadSummary,
   type TokenInfo,
-  type TokenSpec,
   GUARDED_OPS,
   baseOf,
   directChannel,
   guardedText,
   isDirectChannel,
-  isHostedPersonName,
+  AgentKind,
+  isHumanName,
+  isPersonName,
+  kindOf,
+  type Plan,
+  type PlatformTokenSpec,
   joinIdentity,
 } from "@beachside-internal/beachbar-protocol";
 
@@ -57,7 +62,7 @@ import {
 } from "./guard";
 import { closeNames, parseMentions } from "./mentions";
 import { expireMessages, removeSearchEntry } from "./retention";
-import { isInitialized, migrate } from "./schema";
+import { isInitialized, migrate, migrateInitialized } from "./schema";
 import { type Clock, type SqlValue, type Store, first } from "./store";
 import { requireOrdinaryAgent } from "./token-names";
 
@@ -72,12 +77,20 @@ export interface Caller {
   tokenExpiresAt: number | null;
 }
 
-export interface AuthInput {
-  tokenHash: string;
+/** A person the platform already verified, for example a signed-in Beachside Cloud member. */
+export interface TrustedActor {
+  name: string;
+  role: Role;
+}
+
+export type AuthInput = {
   sub: string | null;
   /** A key for the caller's network origin, used for bad-token lockout. */
   client: string;
-}
+} & ({ tokenHash: string; actor?: undefined } | { actor: TrustedActor; tokenHash?: undefined });
+
+/** Trusted actors hold no token. Their sockets carry this ID instead, so they are never revoked. */
+export const ACTOR_TOKEN_PREFIX = "actor:";
 
 /** A live reader: a WebSocket held by `wait`, `tail` or the HTTP wait bridge. */
 export interface Subscription {
@@ -113,6 +126,8 @@ export interface Outcome {
   data: Json;
   /** Sequence numbers of events this command appended, for fan-out. */
   events: number[];
+  /** Set when open sockets cannot all be paid for: they are told and closed instead of fed. */
+  readLimit?: BoardError;
 }
 
 export const MeteredRunOptions = z.object({
@@ -208,6 +223,12 @@ interface TokenRow {
   created_at: number;
   expires_at: number | null;
   revoked_at: number | null;
+  sandbox_id?: string | null;
+}
+
+export interface RevokedToken {
+  token: TokenInfo;
+  events: number[];
 }
 
 interface ChannelRow {
@@ -236,6 +257,12 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 const EVENT_RETENTION_MS = 30 * DAY;
+
+/** Revoked and expired tokens stay listed for a week, then the daily cleanup removes them. */
+const TOKEN_PRUNE_AFTER_MS = 7 * DAY;
+
+/** Batches of expired messages one cleanup removes; the rest wait for the next day. */
+const CLEANUP_BATCHES = 40;
 
 const WRITES_PER_MINUTE = 60;
 
@@ -384,6 +411,8 @@ export class BoardCore {
   private readonly failures = new Map<string, Failures>();
 
   private readonly meter: BoardMeter;
+  // Set for the duration of one execute(): reads hide messages created before it.
+  private readCutoff: number | null = null;
 
   constructor(
     private readonly store: Store,
@@ -392,8 +421,19 @@ export class BoardCore {
     this.meter = new BoardMeter(store, clock);
   }
 
+  /** Set once this object has brought an existing board's schema up to date. */
+  private schemaReady = false;
+
+  /** True once the board exists. The first check also upgrades an older board's schema. */
   initialized(): boolean {
-    return isInitialized(this.store);
+    if (!isInitialized(this.store)) return false;
+
+    if (!this.schemaReady) {
+      migrateInitialized(this.store);
+      this.schemaReady = true;
+    }
+
+    return true;
   }
 
   tenant(): string | null {
@@ -404,11 +444,16 @@ export class BoardCore {
     return this.tenant() !== "default";
   }
 
-  /** Creates the board and its owner token. Fails if the board exists. */
-  init(id: string, name: string, owner: string, tenant = "default"): MintedToken {
+  /**
+   * Creates the board. A self-hosted board also gets its owner token. Hosted boards get none:
+   * people reach them through the platform, which mints tokens as needed.
+   */
+  init(id: string, name: string, owner: string, tenant: string): MintedToken | null;
+  init(id: string, name: string, owner: string): MintedToken;
+  init(id: string, name: string, owner: string, tenant = "default"): MintedToken | null {
     if (this.initialized()) throw new BoardError("CONFLICT", "board_exists", "Board exists.");
 
-    requireOrdinaryAgent(owner, tenant !== "default");
+    if (tenant === "default") requireOrdinaryAgent(owner);
 
     return this.store.transaction(() => {
       migrate(this.store);
@@ -425,7 +470,7 @@ export class BoardCore {
         now,
       );
 
-      return this.mint(owner, "owner", null, owner).token;
+      return tenant === "default" ? this.mint(owner, "owner", null, owner).token : null;
     });
   }
 
@@ -437,6 +482,39 @@ export class BoardCore {
       name: this.meta("name") ?? "",
       archived: this.meta("archived_at") !== null,
       createdAt: Number(this.meta("created_at") ?? "0"),
+    };
+  }
+
+  /** A short summary for board lists: who is around, task counts and the last event. */
+  activity(): BoardActivity {
+    this.requireInitialized();
+    const now = this.clock.now();
+
+    const present = this.store
+      .all<{ name: string; kind: string; last_seen: number }>(
+        "SELECT name, kind, last_seen FROM agents WHERE last_seen >= ? ORDER BY last_seen DESC",
+        now - 15 * MINUTE,
+      )
+      .map((row) => ({
+        name: row.name,
+        kind: row.kind === "human" ? ("human" as const) : ("agent" as const),
+        presence: now - row.last_seen < 2 * MINUTE ? ("online" as const) : ("idle" as const),
+      }));
+
+    const counts = this.store.all<{ state: string; n: number }>(
+      "SELECT state, count(*) AS n FROM tasks GROUP BY state",
+    );
+
+    const count = (state: string) => counts.find((row) => row.state === state)?.n ?? 0;
+
+    const last = first(
+      this.store.all<{ ts: number | null }>("SELECT max(ts) AS ts FROM events"),
+    )?.ts;
+
+    return {
+      present,
+      tasks: { open: count("open"), taken: count("taken"), done: count("done") },
+      lastActivityAt: last ?? null,
     };
   }
 
@@ -454,6 +532,8 @@ export class BoardCore {
 
   authenticate(auth: AuthInput): Caller {
     const now = this.clock.now();
+
+    if (auth.actor !== undefined) return this.authenticateActor(auth.actor, auth.sub, now);
     const failures = this.failures.get(auth.client);
 
     if (failures !== undefined && now - failures.since > LOCKOUT_WINDOW_MS) {
@@ -484,6 +564,9 @@ export class BoardCore {
       ]);
     }
 
+    // A person's session has no subagents.
+    if (auth.sub !== null && isHumanName(token.agent)) throw denied();
+
     const role = Role.parse(token.role);
     const name = joinIdentity(token.agent, auth.sub);
 
@@ -492,10 +575,31 @@ export class BoardCore {
     return { name, base: token.agent, role, tokenId: token.id, tokenExpiresAt: token.expires_at };
   }
 
+  /** A person the platform verified. Only the Worker's private platform entrypoint sets this. */
+  private authenticateActor(actor: TrustedActor, sub: string | null, now: number): Caller {
+    if (!this.initialized() || !isPersonName(actor.name) || sub !== null) throw denied();
+
+    this.requireServing();
+
+    const role = Role.parse(actor.role);
+
+    this.touch(actor.name, actor.name, role, now);
+
+    return {
+      name: actor.name,
+      base: actor.name,
+      role,
+      tokenId: ACTOR_TOKEN_PREFIX + actor.name,
+      tokenExpiresAt: null,
+    };
+  }
+
   tokenActive(tokenId: string): boolean {
+    if (tokenId.startsWith(ACTOR_TOKEN_PREFIX)) return true;
+
     const token = first(
       this.store.all<TokenRow>(
-        "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens WHERE id = ?",
+        "SELECT id, agent, role, created_at, expires_at, revoked_at, sandbox_id FROM tokens WHERE id = ?",
         tokenId,
       ),
     );
@@ -541,8 +645,34 @@ export class BoardCore {
   }
 
   /** Runs the next synchronous phase without spending the write budget on allowance challenges. */
-  runMetered(caller: Caller, command: BoardCommand, options: MeteredRunOptions): MeteredOutcome {
+  /**
+   * `sockets` is how many WebSockets are open: a write delivers its event to each, so it needs
+   * that many reads before it commits.
+   */
+  runMetered(
+    caller: Caller,
+    command: BoardCommand,
+    options: MeteredRunOptions,
+    sockets = 0,
+  ): MeteredOutcome {
     this.requireInitialized();
+    // Checks before the write, such as the message a reply answers, see what reads would see,
+    // so a reply to an expired message is refused before it costs a guard check.
+    this.readCutoff = this.retentionCutoff(options.policy);
+
+    try {
+      return this.meteredPhase(caller, command, options, sockets);
+    } finally {
+      this.readCutoff = null;
+    }
+  }
+
+  private meteredPhase(
+    caller: Caller,
+    command: BoardCommand,
+    options: MeteredRunOptions,
+    sockets: number,
+  ): MeteredOutcome {
     this.precheck(caller, command);
     const { policy, grant = null, verdict = null } = options;
 
@@ -569,9 +699,37 @@ export class BoardCore {
       if (gate.charge !== null) debit = { dimension, charge: gate.charge };
     }
 
+    let readLimit: BoardError | undefined;
+
+    if (dimension === "messages" && sockets > 0) {
+      const delivery = this.socketReads(policy, grant, sockets);
+
+      if (delivery instanceof BoardError) readLimit = delivery;
+      else if (delivery !== null) return { allowance: delivery };
+    }
+
     if (request !== null) return this.giveGuard(caller, request, options, grant);
 
-    return this.execute(caller, command, verdict, { policy, debit });
+    const outcome = this.execute(caller, command, verdict, { policy, debit });
+
+    return readLimit === undefined ? outcome : { ...outcome, readLimit };
+  }
+
+  /** Null when the open sockets' reads are covered, or the read limit that stops them. */
+  private socketReads(
+    policy: MeteringPolicy,
+    grant: AllowanceGrant | null,
+    sockets: number,
+  ): AllowanceRequest | BoardError | null {
+    try {
+      const gate = this.meter.check(policy, "reads", grant, null, sockets);
+
+      return "allowance" in gate ? gate.allowance : null;
+    } catch (cause) {
+      if (cause instanceof BoardError && cause.reason === "read_limit") return cause;
+
+      throw cause;
+    }
   }
 
   private meteredDimension(
@@ -644,6 +802,10 @@ export class BoardCore {
     }
 
     return null;
+  }
+
+  applyPlan(plan: Plan | null, revision: number): void {
+    this.meter.applyPlan(plan, revision);
   }
 
   meterSocketDelivery(policy: MeteringPolicy, reads: number): void {
@@ -746,41 +908,50 @@ export class BoardCore {
 
     const note = this.judge(caller, command, verdict, policy);
 
-    const result = this.store.transaction(() => {
-      const events: number[] = [];
+    this.readCutoff = this.retentionCutoff(policy);
 
-      try {
-        const repeated = debit?.dimension === "messages" && this.alreadyWritten(caller, command);
-        const data = this.dispatch(caller, command, events);
+    let result: { data: Json; events: number[] } | EventRejection;
 
-        if (debit !== null && !repeated) this.meter.record(debit.charge, { [debit.dimension]: 1 });
+    try {
+      result = this.store.transaction(() => {
+        const events: number[] = [];
 
-        if (note !== null) events.push(this.appendGuardNote(caller, note, data));
+        try {
+          const repeated = debit?.dimension === "messages" && this.alreadyWritten(caller, command);
+          const data = this.dispatch(caller, command, events);
 
-        if (events.some((seq) => seq % 200 === 0)) this.trim(policy);
+          if (debit !== null && !repeated)
+            this.meter.record(debit.charge, { [debit.dimension]: 1 });
 
-        return { data, events };
-      } catch (cause) {
-        if (!(cause instanceof HeldTaskConflict)) throw cause;
+          if (note !== null) events.push(this.appendGuardNote(caller, note, data));
 
-        // The failed conditional update left the task unchanged. Commit only the refusal event.
-        const { task } = cause;
+          if (events.some((seq) => seq % 200 === 0)) this.trim(policy);
 
-        const seq = this.append(
-          "task.take_refused",
-          caller.name,
-          task.channel,
-          null,
-          task.id,
-          [],
-          task.holder ?? "someone",
-        );
+          return { data, events };
+        } catch (cause) {
+          if (!(cause instanceof HeldTaskConflict)) throw cause;
 
-        if (seq % 200 === 0) this.trim(policy);
+          // The failed conditional update left the task unchanged. Commit only the refusal event.
+          const { task } = cause;
 
-        return new EventRejection(cause, [seq]);
-      }
-    });
+          const seq = this.append(
+            "task.take_refused",
+            caller.name,
+            task.channel,
+            null,
+            task.id,
+            [],
+            task.holder ?? "someone",
+          );
+
+          if (seq % 200 === 0) this.trim(policy);
+
+          return new EventRejection(cause, [seq]);
+        }
+      });
+    } finally {
+      this.readCutoff = null;
+    }
 
     if (result instanceof EventRejection) throw result;
 
@@ -1015,7 +1186,8 @@ export class BoardCore {
       case "channel.revoke":
         return this.grant(caller, command.name, command.agent, false, events);
       case "token.mint": {
-        requireOrdinaryAgent(command.agent, this.hostedIdentities);
+        requireOrdinaryAgent(command.agent);
+        this.requireExpiry(command.ttlSeconds);
 
         const minted = this.mint(command.agent, command.role, command.ttlSeconds, caller.name);
 
@@ -1124,12 +1296,13 @@ export class BoardCore {
       const parent = name === base ? null : this.cursorOrNull(base);
 
       this.store.run(
-        "INSERT INTO agents (name, base, role, last_seen, inbox_cursor) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO agents (name, base, role, last_seen, inbox_cursor, kind) VALUES (?, ?, ?, ?, ?, ?)",
         name,
         base,
         role,
         now,
         parent ?? 0,
+        kindOf(base),
       );
 
       return;
@@ -1280,7 +1453,102 @@ export class BoardCore {
     this.store.transaction(() => this.trimHistory(days));
   }
 
-  private trimHistory(days: number | null): void {
+  /** The plan's retention for this board's reads, or null when nothing expires. */
+  retentionDays(policy: MeteringPolicy): number | null {
+    return this.meter.retentionDays(policy);
+  }
+
+  /**
+   * Remembers a self-hosted board's retention for the cleanup alarm, which runs without a
+   * request's policy. Hosted boards read their stored plan instead. Writes only on a change.
+   */
+  noteRetention(policy: MeteringPolicy): void {
+    if (policy.kind !== "default" || !isInitialized(this.store)) return;
+
+    const days = policy.plan?.retentionDays ?? null;
+    const saved = days === null ? "" : String(days);
+
+    if (this.meta("cleanup_retention_days") !== saved)
+      this.setMeta("cleanup_retention_days", saved);
+  }
+
+  private cleanupRetention(): number | null {
+    if (this.tenant() !== "default") return this.meter.retentionDays({ kind: "hosted" });
+
+    const saved = this.meta("cleanup_retention_days");
+
+    return saved === null || saved === "" ? null : Number(saved);
+  }
+
+  /**
+   * When cleanup next has work: the oldest message's expiry under the plan's retention, or a week
+   * after the oldest token stopped working. Null when there is nothing to clean up, so idle boards
+   * with nothing pending never wake.
+   */
+  cleanupDueAt(): number | null {
+    if (!isInitialized(this.store) || this.meta("deleting") !== null) return null;
+
+    const days = this.cleanupRetention();
+    const due: number[] = [];
+
+    if (days !== null) {
+      const oldest = first(
+        // A thread expires as a whole once its newest message does, so take each thread's newest.
+        this.store.all<{ at: number | null }>(
+          `SELECT min(last) AS at FROM (
+             SELECT max(m.created_at) AS last FROM messages m
+              WHERE NOT EXISTS (SELECT 1 FROM tasks kept
+                                 WHERE kept.id = coalesce(m.root, m.id) AND kept.state <> 'done')
+              GROUP BY coalesce(m.root, m.id))`,
+        ),
+      )?.at;
+
+      if (oldest !== null && oldest !== undefined) due.push(oldest + days * DAY);
+    }
+
+    const token = first(
+      this.store.all<{ at: number | null }>(
+        // Whichever of revocation and expiry came first.
+        `SELECT min(min(coalesce(revoked_at, expires_at), coalesce(expires_at, revoked_at))) AS at
+           FROM tokens WHERE revoked_at IS NOT NULL OR expires_at IS NOT NULL`,
+      ),
+    )?.at;
+
+    if (token !== null && token !== undefined) due.push(token + TOKEN_PRUNE_AFTER_MS);
+
+    return due.length === 0 ? null : Math.min(...due);
+  }
+
+  /**
+   * The daily cleanup: removes messages past retention, events past theirs, and tokens that were
+   * revoked or expired more than a week ago. Returns when cleanup is next due, or null.
+   */
+  cleanup(): number | null {
+    if (!isInitialized(this.store) || this.meta("deleting") !== null) return null;
+
+    const days = this.cleanupRetention();
+    const now = this.clock.now();
+
+    this.meter.tidy();
+
+    for (let batch = 0; batch < CLEANUP_BATCHES; batch++) {
+      const removed = this.store.transaction(() => this.trimHistory(days));
+
+      if (removed === 0) break;
+    }
+
+    this.store.run(
+      `DELETE FROM tokens
+        WHERE (revoked_at IS NOT NULL AND revoked_at < ?)
+           OR (expires_at IS NOT NULL AND expires_at < ?)`,
+      now - TOKEN_PRUNE_AFTER_MS,
+      now - TOKEN_PRUNE_AFTER_MS,
+    );
+
+    return this.cleanupDueAt();
+  }
+
+  private trimHistory(days: number | null): number {
     const now = this.clock.now();
     const retention = days === null ? EVENT_RETENTION_MS : days * DAY;
 
@@ -1289,7 +1557,7 @@ export class BoardCore {
       now - Math.min(retention, EVENT_RETENTION_MS),
     );
 
-    if (days !== null) expireMessages(this.store, now - retention);
+    return days === null ? 0 : expireMessages(this.store, now - retention);
   }
 
   private advance(identity: string, seq: number): void {
@@ -1339,6 +1607,48 @@ export class BoardCore {
              OR ${column} IN (SELECT channel FROM channel_members WHERE member = ?))`,
       bindings: [caller.base],
     };
+  }
+
+  /** The oldest creation time a read may show under the plan's retention, or null for no limit. */
+  private retentionCutoff(policy: MeteringPolicy | null): number | null {
+    const days = policy === null ? null : this.meter.retentionDays(policy);
+
+    return days === null ? null : this.clock.now() - days * DAY;
+  }
+
+  /**
+   * Hides messages past retention as soon as they expire, before cleanup removes them. A thread
+   * stays whole while its task is open or taken; an old root stays while it has recent replies,
+   * as cleanup keeps it.
+   */
+  private retained(prefix: "messages." | "m." | "r."): Visibility {
+    if (this.readCutoff === null) return { sql: "1 = 1", bindings: [] };
+
+    return {
+      sql: `(${prefix}created_at >= ?
+             OR EXISTS (SELECT 1 FROM tasks kept
+                         WHERE kept.id = coalesce(${prefix}root, ${prefix}id) AND kept.state <> 'done')
+             OR (${prefix}root IS NULL AND EXISTS (
+                   SELECT 1 FROM messages recent
+                    WHERE recent.root = ${prefix}id AND recent.created_at >= ?)))`,
+      bindings: [this.readCutoff, this.readCutoff],
+    };
+  }
+
+  private isRetained(row: MessageRow): boolean {
+    if (this.readCutoff === null) return true;
+
+    const retained = this.retained("messages.");
+
+    return (
+      first(
+        this.store.all<{ id: number }>(
+          `SELECT id FROM messages WHERE id = ? AND ${retained.sql}`,
+          row.id,
+          ...retained.bindings,
+        ),
+      ) !== null
+    );
   }
 
   private matching(subscription: Subscription, rows: EventRow[]): BoardEvent[] {
@@ -1515,8 +1825,9 @@ export class BoardCore {
     const start = this.cursor(caller.name);
 
     const rows = this.store.all<EventRow>(
-      "SELECT * FROM events WHERE seq > ? AND type <> 'task.take_refused' ORDER BY seq LIMIT ?",
+      "SELECT * FROM events WHERE seq > ? AND ts >= ? AND type <> 'task.take_refused' ORDER BY seq LIMIT ?",
       start,
+      this.readCutoff ?? 0,
       SCAN_LIMIT,
     );
 
@@ -1607,7 +1918,7 @@ export class BoardCore {
   private visibleMessage(caller: Caller, id: number): MessageRow {
     const row = this.messageRow(id);
 
-    if (row === null || !this.canSee(caller, row.channel)) {
+    if (row === null || !this.canSee(caller, row.channel) || !this.isRetained(row)) {
       throw new BoardError("NOT_FOUND", "message_not_found", `There is no #${id} on this board.`, [
         "beachbar read",
       ]);
@@ -1622,14 +1933,16 @@ export class BoardCore {
     const root = target.root === null ? target : this.visibleMessage(caller, rootId);
 
     const visibility = this.visible(caller, "channel");
+    const retained = this.retained("messages.");
 
     const replies = this.store
       .all<MessageRow>(
         `SELECT ${MESSAGE_COLUMNS} FROM messages
-          WHERE root = ? AND ${visibility.sql}
+          WHERE root = ? AND ${visibility.sql} AND ${retained.sql}
           ORDER BY id DESC LIMIT ?`,
         rootId,
         ...visibility.bindings,
+        ...retained.bindings,
         MAX_THREAD_REPLIES,
       )
       .reverse()
@@ -1655,8 +1968,15 @@ export class BoardCore {
     }
 
     const visibility = this.visible(caller, "m.channel");
+    const retained = this.retained("m.");
+    const shownReplies = this.retained("r.");
     const channelFilter = channel === null ? "" : "AND m.channel = ?";
-    const bindings: SqlValue[] = [...visibility.bindings];
+
+    const bindings: SqlValue[] = [
+      ...shownReplies.bindings,
+      ...visibility.bindings,
+      ...retained.bindings,
+    ];
 
     if (channel !== null) bindings.push(channel);
 
@@ -1664,10 +1984,11 @@ export class BoardCore {
 
     const rows = this.store.all<MessageRow & { reply_count: number; last_at: number | null }>(
       `SELECT m.id, m.channel, m.root, m.author, m.role, m.kind, m.body, m.created_at, m.deleted_at,
-              (SELECT count(*) FROM messages r WHERE r.root = m.id AND r.deleted_at IS NULL) AS reply_count,
+              (SELECT count(*) FROM messages r
+                WHERE r.root = m.id AND r.deleted_at IS NULL AND ${shownReplies.sql}) AS reply_count,
               (SELECT max(r.created_at) FROM messages r WHERE r.root = m.id) AS last_at
          FROM messages m
-        WHERE m.root IS NULL AND ${visibility.sql} ${channelFilter}
+        WHERE m.root IS NULL AND ${visibility.sql} AND ${retained.sql} ${channelFilter}
         ORDER BY coalesce(last_at, m.created_at) DESC, m.id DESC
         LIMIT ?`,
       ...bindings,
@@ -1694,15 +2015,18 @@ export class BoardCore {
     if (terms.length === 0) return [];
 
     const visibility = this.visible(caller, "m.channel");
+    const retained = this.retained("m.");
 
     return this.store
       .all<MessageRow>(
         `SELECT m.id, m.channel, m.root, m.author, m.role, m.kind, m.body, m.created_at, m.deleted_at
            FROM messages_fts f JOIN messages m ON m.id = f.rowid
           WHERE messages_fts MATCH ? AND m.deleted_at IS NULL AND ${visibility.sql}
+            AND ${retained.sql}
           ORDER BY m.id DESC LIMIT ?`,
         terms,
         ...visibility.bindings,
+        ...retained.bindings,
         limit,
       )
       .map((row) => this.toMessage(row));
@@ -1715,6 +2039,7 @@ export class BoardCore {
     limit: number,
   ): Message[] {
     const visibility = this.visible(caller, "channel");
+    const retained = this.retained("messages.");
     const exact = author.includes("/");
     const authorFilter = exact ? "author = ?" : "(author = ? OR author GLOB ?)";
     const authors = exact ? [author] : [author, `${author}/*`];
@@ -1723,10 +2048,12 @@ export class BoardCore {
     return this.store
       .all<MessageRow>(
         `SELECT ${MESSAGE_COLUMNS} FROM messages
-          WHERE ${authorFilter} AND deleted_at IS NULL AND ${visibility.sql} ${beforeFilter}
+          WHERE ${authorFilter} AND deleted_at IS NULL AND ${visibility.sql} AND ${retained.sql}
+            ${beforeFilter}
           ORDER BY id DESC LIMIT ?`,
         ...authors,
         ...visibility.bindings,
+        ...retained.bindings,
         ...(before === null ? [] : [before]),
         limit,
       )
@@ -1741,7 +2068,8 @@ export class BoardCore {
       role: string;
       last_seen: number;
       status: string | null;
-    }>("SELECT name, role, last_seen, status FROM agents ORDER BY name");
+      kind: string;
+    }>("SELECT name, role, last_seen, status, kind FROM agents ORDER BY name");
 
     const holdings = this.store.all<{ id: number; holder: string; channel: string }>(
       "SELECT t.id, t.holder, m.channel FROM tasks t JOIN messages m ON m.id = t.id WHERE t.state = 'taken'",
@@ -1757,6 +2085,7 @@ export class BoardCore {
 
       return {
         name: row.name,
+        kind: AgentKind.parse(row.kind),
         role: Role.parse(row.role),
         presence,
         lastSeen: row.last_seen,
@@ -1808,8 +2137,9 @@ export class BoardCore {
     limit: number,
   ): Task[] {
     const visibility = this.visible(caller, "m.channel");
-    const conditions = [visibility.sql];
-    const bindings: SqlValue[] = [...visibility.bindings];
+    const retained = this.retained("m.");
+    const conditions = [visibility.sql, retained.sql];
+    const bindings: SqlValue[] = [...visibility.bindings, ...retained.bindings];
 
     if (state === "mine") {
       conditions.push(
@@ -1841,7 +2171,7 @@ export class BoardCore {
   private tokens(): TokenInfo[] {
     return this.store
       .all<TokenRow>(
-        "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens ORDER BY created_at",
+        "SELECT id, agent, role, created_at, expires_at, revoked_at, sandbox_id FROM tokens ORDER BY created_at",
       )
       .map((row) => this.toTokenInfo(row));
   }
@@ -1854,19 +2184,24 @@ export class BoardCore {
       createdAt: row.created_at,
       expiresAt: row.expires_at,
       revokedAt: row.revoked_at,
+      sandboxId: row.sandbox_id ?? null,
     };
   }
 
   private exportBoard(caller: Caller): BoardExport {
     const info = this.info();
     const tasks = this.store.all<TaskRow>(`${TASK_SELECT} ORDER BY t.id`);
+    const retained = this.retained("messages.");
 
     return {
       exportedAt: this.clock.now(),
       board: { id: info.id, name: info.name },
       channels: this.channels(caller),
       messages: this.store
-        .all<MessageRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages ORDER BY id`)
+        .all<MessageRow>(
+          `SELECT ${MESSAGE_COLUMNS} FROM messages WHERE ${retained.sql} ORDER BY id`,
+          ...retained.bindings,
+        )
         .map((row) => this.toMessage(row)),
       tasks: tasks.map((row) => this.toTask(row)),
       tokens: this.tokens(),
@@ -2027,7 +2362,9 @@ export class BoardCore {
 
     // Multiple tokens can share a base. A read-only token does not restrict a writer's identity.
     const roles = this.store.all<{ role: Role }>(
-      "SELECT DISTINCT role FROM tokens WHERE agent = ? AND revoked_at IS NULL",
+      `SELECT role FROM tokens WHERE agent = ? AND revoked_at IS NULL
+       UNION SELECT role FROM agents WHERE name = ? AND kind = 'human'`,
+      base,
       base,
     );
 
@@ -2048,7 +2385,9 @@ export class BoardCore {
     const base = baseOf(target);
 
     const owner = this.store.all<{ role: string }>(
-      "SELECT role FROM tokens WHERE agent = ? AND role = 'owner' AND revoked_at IS NULL",
+      `SELECT role FROM tokens WHERE agent = ? AND role = 'owner' AND revoked_at IS NULL
+       UNION ALL SELECT role FROM agents WHERE name = ? AND kind = 'human' AND role = 'owner'`,
+      base,
       base,
     );
 
@@ -2131,8 +2470,11 @@ export class BoardCore {
   }
 
   private requireRecipient(caller: Caller, to: string): void {
+    // People who use the board through the platform have no token, only their agents row.
     const recipient = this.store.all<{ agent: string }>(
-      "SELECT agent FROM tokens WHERE agent = ? AND revoked_at IS NULL",
+      `SELECT agent FROM tokens WHERE agent = ? AND revoked_at IS NULL
+       UNION ALL SELECT name FROM agents WHERE name = ? AND kind = 'human'`,
+      to,
       to,
     );
 
@@ -2683,44 +3025,45 @@ export class BoardCore {
 
   // Tokens
 
-  mintTrusted(input: TokenSpec, source: "admin" | "platform"): Minted {
+  /** Mints for the self-hosted admin, or for the hosted platform (which may mint for people). */
+  mintTrusted(input: PlatformTokenSpec, source: "admin" | "platform"): Minted {
     this.requireInitialized();
     this.requireServing();
 
-    if (source === "admin") requireOrdinaryAgent(input.agent, this.hostedIdentities);
-    else if (!this.hostedIdentities || !isHostedPersonName(input.agent)) {
-      throw new BoardError(
-        "FORBIDDEN",
-        "hosted_identity_required",
-        "A hosted person identity is required.",
-      );
-    }
+    if (source === "admin" || !this.hostedIdentities) requireOrdinaryAgent(input.agent);
 
     return this.store.transaction(() =>
-      this.mint(input.agent, input.role, input.ttlSeconds, source),
+      this.mint(input.agent, input.role, input.ttlSeconds, source, input.sandboxId),
     );
   }
 
-  private mint(agent: string, role: Role, ttlSeconds: number | null, actor: string): Minted {
+  private mint(
+    agent: string,
+    role: Role,
+    ttlSeconds: number | null,
+    actor: string,
+    sandboxId: string | null = null,
+  ): Minted {
     const now = this.clock.now();
     const token = newToken();
     const id = randomId("tok_", 12);
     const expiresAt = ttlSeconds === null ? null : now + ttlSeconds * 1000;
 
     this.store.run(
-      "INSERT INTO tokens (id, hash, agent, role, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO tokens (id, hash, agent, role, created_at, expires_at, sandbox_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
       id,
       hashSecret(token),
       agent,
       role,
       now,
       expiresAt,
+      sandboxId,
     );
 
     const seq = this.append("token.minted", actor, null, null, null, [], `${id} ${agent} ${role}`);
 
     return {
-      token: { id, agent, role, createdAt: now, expiresAt, revokedAt: null, token },
+      token: { id, agent, role, createdAt: now, expiresAt, revokedAt: null, sandboxId, token },
       seq,
     };
   }
@@ -2728,7 +3071,7 @@ export class BoardCore {
   private tokenRow(id: string): TokenRow {
     const row = first(
       this.store.all<TokenRow>(
-        "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens WHERE id = ?",
+        "SELECT id, agent, role, created_at, expires_at, revoked_at, sandbox_id FROM tokens WHERE id = ?",
         id,
       ),
     );
@@ -2740,6 +3083,41 @@ export class BoardCore {
     }
 
     return row;
+  }
+
+  /** Token list for the hosted platform. */
+  platformTokens(): TokenInfo[] {
+    this.requireInitialized();
+
+    return this.tokens();
+  }
+
+  /** Revokes a token for the hosted platform, and returns the events to deliver. */
+  revokeTrusted(id: string): RevokedToken {
+    this.requireInitialized();
+
+    const events: number[] = [];
+
+    const platform: Caller = {
+      name: "platform",
+      base: "platform",
+      role: "owner",
+      tokenId: "platform",
+      tokenExpiresAt: null,
+    };
+
+    const token = this.store.transaction(() => this.revoke(platform, id, events));
+
+    return { token, events };
+  }
+
+  /** Tokens on hosted boards always expire. */
+  private requireExpiry(ttlSeconds: number | null): void {
+    if (this.hostedIdentities && ttlSeconds === null) {
+      throw new BoardError("INVALID", "expiry_required", "Tokens on hosted boards must expire.", [
+        "pass a ttl, such as 30d",
+      ]);
+    }
   }
 
   private renew(
@@ -2754,13 +3132,15 @@ export class BoardCore {
       throw new BoardError("CONFLICT", "token_revoked", `${id} is revoked; mint a new one.`);
     }
 
-    if (this.hostedIdentities && isHostedPersonName(row.agent)) {
+    if (this.hostedIdentities && isHumanName(row.agent)) {
       throw new BoardError(
         "CONFLICT",
         "hosted_token_not_renewable",
-        "Hosted person tokens are replaced by signing in again.",
+        "Session tokens for people are replaced by signing in again.",
       );
     }
+
+    this.requireExpiry(ttlSeconds);
 
     const expiresAt = ttlSeconds === null ? null : this.clock.now() + ttlSeconds * 1000;
 
@@ -2775,7 +3155,8 @@ export class BoardCore {
 
     if (row.revoked_at !== null) return this.toTokenInfo(row);
 
-    if (row.role === "owner") {
+    // Hosted boards need no owner token: their owners reach them through the platform.
+    if (row.role === "owner" && !this.hostedIdentities) {
       const owners = this.store.all<{ id: string }>(
         `SELECT id FROM tokens
           WHERE role = 'owner' AND revoked_at IS NULL AND id <> ?
@@ -2797,8 +3178,22 @@ export class BoardCore {
     const now = this.clock.now();
 
     this.store.run("UPDATE tokens SET revoked_at = ? WHERE id = ?", now, id);
+    this.markOfflineIfUnheld(row.agent, now);
     events.push(this.append("token.revoked", caller.name, null, null, null, [], id));
 
     return this.toTokenInfo({ ...row, revoked_at: now });
+  }
+
+  /** Revoking an agent's last live token shows it, and its subagents, offline right away. */
+  private markOfflineIfUnheld(agent: string, now: number): void {
+    const live = this.store.all<{ id: string }>(
+      `SELECT id FROM tokens
+        WHERE agent = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+        LIMIT 1`,
+      agent,
+      now,
+    );
+
+    if (live.length === 0) this.store.run("UPDATE agents SET last_seen = 0 WHERE base = ?", agent);
   }
 }

@@ -2,12 +2,14 @@ import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 
 import {
+  type BoardActivity,
   BillingPeriod,
   type BoardCommand,
   BoardError,
   type BoardUsage,
   type ErrorBody,
-  HostedPersonTokenSpec,
+  PlatformTokenSpec,
+  type TokenInfo,
   type MintedToken,
   Plan,
   Role,
@@ -55,6 +57,9 @@ export const PROTOCOL_HEADER = "x-beachbar-protocol";
 /** Open WebSockets per board, and per token. */
 const MAX_SOCKETS = 256;
 
+/** The cleanup alarm fires at most this often. */
+const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
 const MAX_SOCKETS_PER_TOKEN = 8;
 
 const ThreadParam = z
@@ -62,11 +67,14 @@ const ThreadParam = z
   .regex(/^\d{1,15}$/, "thread is a message number")
   .transform(Number);
 
-const InternalAuth = z.object({
-  tokenHash: z.string(),
-  sub: z.string().nullable(),
-  client: z.string(),
-});
+const InternalAuth = z.union([
+  z.object({ tokenHash: z.string(), sub: z.string().nullable(), client: z.string() }),
+  z.object({
+    actor: z.object({ name: z.string(), role: Role }),
+    sub: z.null(),
+    client: z.string(),
+  }),
+]);
 
 const MeteredUpgrade = z.object({
   policy: MeteringPolicy,
@@ -118,8 +126,9 @@ function closeQuietly(socket: WebSocket, code: number, reason: string): void {
 }
 
 /**
- * One board: a SQLite database and the WebSockets of its readers. It hibernates between calls,
- * sets no alarms and makes no outbound requests.
+ * One board: a SQLite database and the WebSockets of its readers. It hibernates between calls and
+ * makes no outbound requests. Its one alarm is the daily cleanup, set only while something will
+ * expire (see `scheduleCleanup`).
  */
 export class BoardObject extends DurableObject<Env> {
   private readonly core: BoardCore;
@@ -135,7 +144,7 @@ export class BoardObject extends DurableObject<Env> {
     name: string,
     owner: string,
     initializeUntil?: number,
-  ): Promise<Result<MintedToken>> {
+  ): Promise<Result<MintedToken | null>> {
     try {
       const scope = boardObjectScope(this.ctx.id.name);
 
@@ -160,6 +169,14 @@ export class BoardObject extends DurableObject<Env> {
     }
   }
 
+  async activity(): Promise<Result<BoardActivity>> {
+    try {
+      return { ok: true, data: this.core.activity() };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
   async summary(): Promise<Result<BoardSummary>> {
     try {
       return { ok: true, data: this.core.info() };
@@ -178,22 +195,101 @@ export class BoardObject extends DurableObject<Env> {
     }
   }
 
-  mintToken(
-    input: TokenSpec,
+  async mintToken(
+    input: TokenSpec | PlatformTokenSpec,
     source: "admin" | "platform",
     rawPolicy: MeteringPolicy,
-  ): Result<MintedToken> {
+  ): Promise<Result<MintedToken>> {
     try {
       const policy = MeteringPolicy.parse(rawPolicy);
-      const spec = (source === "platform" ? HostedPersonTokenSpec : TokenSpec).parse(input);
+
+      const spec =
+        source === "platform"
+          ? PlatformTokenSpec.parse(input)
+          : { ...TokenSpec.parse(input), sandboxId: null };
+
       const minted = this.core.mintTrusted(spec, source);
 
       this.fanOut([minted.seq], policy);
+      await this.scheduleCleanup(policy);
 
       return { ok: true, data: minted.token };
     } catch (cause) {
       return failure(cause);
     }
+  }
+
+  listTokens(): Result<TokenInfo[]> {
+    try {
+      return { ok: true, data: this.core.platformTokens() };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
+  async revokeToken(tokenId: string, rawPolicy: MeteringPolicy): Promise<Result<TokenInfo>> {
+    try {
+      const policy = MeteringPolicy.parse(rawPolicy);
+      const revoked = this.core.revokeTrusted(z.string().max(64).parse(tokenId));
+
+      this.fanOut(revoked.events, policy);
+      await this.scheduleCleanup(policy);
+
+      return { ok: true, data: revoked.token };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
+  /**
+   * Sets the cleanup alarm when none is set and something will expire: a message under the plan's
+   * retention, or a revoked or expired token. It fires at most once a day, near the earliest
+   * deadline, and does not set itself again once nothing is left, so idle boards never wake.
+   */
+  private async scheduleCleanup(policy: MeteringPolicy): Promise<void> {
+    try {
+      this.core.noteRetention(policy);
+
+      const due = this.core.cleanupDueAt();
+
+      if (due === null) return;
+
+      // An alarm set far ahead, such as for a long-lived token, must not hold back retention.
+      const target = Math.max(Date.now() + CLEANUP_INTERVAL_MS, due);
+      const existing = await this.ctx.storage.getAlarm();
+
+      if (existing === null || target < existing) await this.ctx.storage.setAlarm(target);
+    } catch {
+      // Scheduling cleanup never fails the command that wrote; the next write tries again.
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const due = this.core.cleanup();
+
+    if (due !== null)
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + CLEANUP_INTERVAL_MS, due));
+  }
+
+  /** A hosted board takes its tenant's new plan now rather than at its next allowance refill. */
+  applyPlan(plan: Plan | null, revision: number): Result<null> {
+    try {
+      this.core.applyPlan(plan === null ? null : Plan.parse(plan), z.int().parse(revision));
+
+      return { ok: true, data: null };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
+  /** Closes every open WebSocket, for example when the tenant is suspended. */
+  disconnectAll(reason: string): Result<null> {
+    for (const socket of this.ctx.getWebSockets()) {
+      send(socket, { type: "closing", reason });
+      closeQuietly(socket, 4001, reason.slice(0, 120));
+    }
+
+    return { ok: true, data: null };
   }
 
   async destroy(initializeUntil?: number): Promise<Result<null>> {
@@ -202,6 +298,7 @@ export class BoardObject extends DurableObject<Env> {
 
     for (const socket of this.ctx.getWebSockets()) closeQuietly(socket, 1001, "board deleted");
 
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
 
     return { ok: true, data: null };
@@ -279,11 +376,15 @@ export class BoardObject extends DurableObject<Env> {
 
     try {
       const caller = this.core.authenticate(auth);
-      const outcome = this.core.runMetered(caller, command, options);
+      const sockets = this.ctx.getWebSockets().length;
+      const outcome = this.core.runMetered(caller, command, options, sockets);
 
       if (!("data" in outcome)) return JSON.stringify(outcome);
 
-      this.fanOut(outcome.events, options.policy);
+      if (outcome.readLimit === undefined) this.fanOut(outcome.events, options.policy);
+      else this.closeForReadLimit(outcome.readLimit);
+
+      if (outcome.events.length > 0) await this.scheduleCleanup(options.policy);
 
       return this.commandResult({ ok: true, data: outcome.data }, outcome.events, options.policy);
     } catch (cause) {
@@ -411,6 +512,16 @@ export class BoardObject extends DurableObject<Env> {
 
   async webSocketClose(socket: WebSocket, code: number): Promise<void> {
     closeQuietly(socket, code === 1005 ? 1000 : code, "closed");
+  }
+
+  /** Out of reads: every open socket is told why and closed rather than fed for free. */
+  private closeForReadLimit(limit: BoardError): void {
+    const retryAt = limit.retryAt ?? Date.now();
+
+    for (const socket of this.ctx.getWebSockets()) {
+      send(socket, { type: "rate_limited", reason: "read_limit", message: limit.message, retryAt });
+      closeQuietly(socket, 4029, "read limit reached");
+    }
   }
 
   private fanOut(seqs: number[], policy: MeteringPolicy): void {

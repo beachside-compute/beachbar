@@ -10,7 +10,6 @@ import {
 import { type Result, failure } from "./board-object";
 import { type AllowanceGrant, AllowanceRequest } from "./core/allowance";
 import { CALENDAR_MONTH_ANCHOR } from "./core/billing-period";
-import { secretsEqual } from "./core/crypto";
 import { first } from "./core/store";
 import { DurableStore } from "./durable-store";
 import type { Env } from "./env";
@@ -26,7 +25,6 @@ import {
   INITIALIZATION_LEASE_MS,
   initializationExpired,
   initializing,
-  tenantExists,
   tenantNotFound,
 } from "./tenants/lifecycle";
 
@@ -44,7 +42,7 @@ interface HostedBoardRow extends BoardRow {
 
 interface TenantRow {
   id: string;
-  admin_hash: string | null;
+  ready: number;
   plan: string | null;
   cycle_anchor: number | null;
   plan_revision: number;
@@ -70,7 +68,7 @@ const BOARDS = `
 const HOSTED = `
   CREATE TABLE tenant (
     id TEXT PRIMARY KEY,
-    admin_hash TEXT,
+    ready INTEGER NOT NULL DEFAULT 0,
     plan TEXT,
     cycle_anchor INTEGER,
     plan_revision INTEGER NOT NULL DEFAULT 1,
@@ -167,37 +165,15 @@ export class RegistryObject extends DurableObject<Env> {
     });
   }
 
-  claimInitialAdmin(hash: string, plan: Plan | null): Result<null> {
+  /** Marks provisioning complete. Repeating it with the same initial plan is a no-op. */
+  completeProvision(plan: Plan | null): Result<null> {
     const row = this.tenantRow();
 
     if (row === null || row.sealed !== 0) return failure(tenantNotFound());
 
-    if (row.admin_hash !== null) return failure(tenantExists());
+    if (row.plan !== planJson(plan) && row.ready === 0) return failure(initialPlanConflict());
 
-    if (row.plan !== planJson(plan)) return failure(initialPlanConflict());
-
-    this.store.run("UPDATE tenant SET admin_hash = ?, updated_at = ?", hash, Date.now());
-
-    return { ok: true, data: null };
-  }
-
-  verifyAdmin(hash: string): boolean {
-    const row = this.tenantRow();
-
-    return (
-      row !== null &&
-      row.sealed === 0 &&
-      row.admin_hash !== null &&
-      secretsEqual(hash, row.admin_hash)
-    );
-  }
-
-  rotateAdminKey(hash: string): Result<null> {
-    const row = this.tenantRow();
-
-    if (row === null || row.sealed !== 0) return failure(tenantNotFound());
-
-    this.store.run("UPDATE tenant SET admin_hash = ?, updated_at = ?", hash, Date.now());
+    if (row.ready === 0) this.store.run("UPDATE tenant SET ready = 1, updated_at = ?", Date.now());
 
     return { ok: true, data: null };
   }
@@ -232,6 +208,15 @@ export class RegistryObject extends DurableObject<Env> {
     return { ok: true, data: parsePlan(row) };
   }
 
+  /** The plan with its revision, for pushing a change to the tenant's boards. */
+  planRevision(): Result<{ plan: Plan | null; revision: number }> {
+    const row = this.tenantRow();
+
+    if (row === null || row.sealed !== 0) return failure(tenantNotFound());
+
+    return { ok: true, data: { plan: parsePlan(row), revision: row.plan_revision } };
+  }
+
   cycleAnchor(): Result<number | null> {
     const row = this.tenantRow();
 
@@ -245,7 +230,7 @@ export class RegistryObject extends DurableObject<Env> {
 
     if (row === null || row.sealed !== 0) return failure(tenantNotFound());
 
-    if (row.admin_hash === null) return failure(initializing());
+    if (row.ready === 0) return failure(initializing());
 
     if (
       (row.plan !== null && plan === null) ||

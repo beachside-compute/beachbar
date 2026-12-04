@@ -10,10 +10,8 @@ export interface Env {
   BEACHBAR_ADMIN_KEY?: string;
   /** Base64url-encoded 32-byte secret used to seal hosted tenant guard keys. */
   BEACHBAR_GUARD_ROOT_KEY?: string;
-  /** Base hostname and wildcard suffix for tenant routing. */
-  BEACHBAR_TENANT_DOMAIN?: string;
-  /** Comma-separated hostnames that route to the default tenant. */
-  BEACHBAR_HOST_ALIASES?: string;
+  /** `"true"` serves hosted tenants at `/v1/t/<tenant>/b/<boardId>`, managed over RPC only. */
+  BEACHBAR_HOSTED?: string;
   /** Set to off to disable counting for the default tenant. */
   BEACHBAR_USAGE?: string;
   /** Optional JSON limits for the default tenant. */

@@ -14,6 +14,8 @@ function v1Board(): SqliteStore {
     CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     INSERT INTO meta VALUES ('schema_version', '1'), ('board_id', 'b_existing');
     CREATE TABLE channel_members (member TEXT NOT NULL);
+    CREATE TABLE agents (name TEXT PRIMARY KEY);
+    CREATE TABLE tokens (id TEXT PRIMARY KEY);
     CREATE TABLE messages (id INTEGER PRIMARY KEY, author TEXT NOT NULL, body TEXT NOT NULL);
     INSERT INTO messages VALUES (1, 'owner', 'existing message');
   `);

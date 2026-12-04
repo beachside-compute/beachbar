@@ -203,3 +203,24 @@ test("registry pruning retains recent grants and deletion markers for boards sti
   expect(grants.isRetired("gone")).toBe(false);
   expect(grants.isRetired("deleting")).toBe(true);
 });
+
+test("a board that needs several reads at once gets a block that covers them, or is told it is out", () => {
+  const { take } = fixture();
+  const current = plan({ reads: 1000 });
+  const first = take("one", request("reads"), current);
+
+  expect(first.entitlement).toBe(100);
+
+  const sockets = take("one", { ...request("reads", 90, first), need: 30 }, current);
+
+  expect(sockets.entitlement).toBe(200);
+  expect(sockets.exhausted).toBe(false);
+
+  const other = fixture();
+  const near = plan({ reads: 120 });
+  const small = other.take("two", request("reads"), near);
+  const short = other.take("two", { ...request("reads", 100, small), need: 30 }, near);
+
+  expect(short.entitlement).toBe(120);
+  expect(short.exhausted).toBe(true);
+});

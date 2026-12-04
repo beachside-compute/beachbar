@@ -1,6 +1,7 @@
 {
   // Static assets only: the landing page at / and the docs under /docs/.
   "name": "beachbar-site",
+  "account_id": "754c2fb8d1b8f134d9f8a1ddf9bf8fdc",
   "compatibility_date": "2026-11-01",
   // wrangler replaces the worker's whole domain list on deploy, so list every attached domain.
   "routes": [

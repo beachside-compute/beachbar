@@ -6,7 +6,6 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { z } from "zod";
 
 import {
-  CreatedBoard,
   Envelope,
   IDEMPOTENCY_HEADER,
   type SocketFrame,
@@ -15,9 +14,7 @@ import {
   parseFrame,
 } from "@beachside-internal/beachbar-protocol";
 
-import { TENANT_DOMAIN, hostedPath, startLocalWorker } from "./local-worker";
-
-const Provisioned = z.object({ data: z.object({ adminKey: z.string() }) });
+import { hostedBoard, hostedToken, hostedUrl, startLocalWorker } from "./local-worker";
 
 const McpReply = z.object({
   content: z.array(z.object({ text: z.string() })),
@@ -54,40 +51,22 @@ test("metering works through HTTP, MCP and an open WebSocket without charging th
   const worker = await startLocalWorker({ tenants: true });
   const client = new Client({ name: "beachbar-metering-test", version: "1.0.0" });
   const tenant = "metering01";
-  const origin = worker.origin + hostedPath(`${tenant}.${TENANT_DOMAIN}`, "");
   let socket: WebSocket | undefined;
   let completed = false;
 
   try {
-    const provision = await fetch(worker.origin + "/__rpc/provision", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: tenant,
-        plan: {
-          cycleAnchor: Date.now() - 1000,
-          messages: 1,
-          reads: 2,
-          guardChecks: 0,
-          retentionDays: null,
-          boards: null,
-        },
-      }),
+    const board = await hostedBoard(worker, tenant, "metering", {
+      cycleAnchor: Date.now() - 1000,
+      messages: 1,
+      reads: 2,
+      guardChecks: 0,
+      retentionDays: null,
+      boards: null,
     });
 
-    const { adminKey } = Provisioned.parse(await provision.json()).data;
-
-    const create = await fetch(origin + "/v1/boards", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "metering" }),
-    });
-
-    expect(create.status).toBe(201);
-
-    const board = z.object({ data: CreatedBoard }).parse(await create.json()).data;
-    const boardUrl = `${origin}/v1/b/${board.id}`;
-    const authorization = `Bearer ${board.owner.token}`;
+    const owner = await hostedToken(worker, tenant, board.id, "lead");
+    const boardUrl = hostedUrl(worker, tenant, `/b/${board.id}`);
+    const authorization = `Bearer ${owner.token}`;
     const headers = { Authorization: authorization };
     const wait = await fetch(boardUrl + "/inbox?wait=1", { headers });
 
@@ -97,7 +76,7 @@ test("metering works through HTTP, MCP and an open WebSocket without charging th
     const wsUrl = new URL(boardUrl + "/ws?mode=all&peek=1");
 
     wsUrl.protocol = "ws:";
-    socket = new WebSocket(wsUrl, [WS_PROTOCOL, WS_TOKEN_PREFIX + board.owner.token]);
+    socket = new WebSocket(wsUrl, [WS_PROTOCOL, WS_TOKEN_PREFIX + owner.token]);
 
     const marker = "charged event";
 

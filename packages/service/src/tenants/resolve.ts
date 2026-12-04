@@ -4,12 +4,12 @@ import type { BoardObject, Result } from "../board-object";
 import { type ContentGuard, PatternGuard, guardFromEnv } from "../content-guard";
 import type { MeteringPolicy } from "../core/allowance";
 import { CALENDAR_MONTH_ANCHOR } from "../core/billing-period";
-import { hashSecret, secretsEqual } from "../core/crypto";
+import { secretsEqual } from "../core/crypto";
 import { type Env, boardObjectName, registryObjectName } from "../env";
 import type { RegistryObject } from "../registry-object";
 import { type GuardKey, guardFromTenantKey, openGuardKey, sealGuardKey } from "./guard-key";
-import { requestTenant } from "./hosts";
-import { defaultTenant } from "./identity";
+import { hostedMode } from "./hosts";
+import { defaultTenant, tenantId } from "./identity";
 
 const active = new WeakMap<Env["DIRECTORY"], Map<string, number>>();
 const inactive = new WeakMap<Env["DIRECTORY"], Map<string, number>>();
@@ -136,15 +136,10 @@ export function tenantFor(env: Env, id: string): Tenant {
     },
     board: (boardId) => env.BOARD.get(env.BOARD.idFromName(boardObjectName(id, boardId))),
     requireAdmin: async (request) => {
+      // Hosted tenants have no admin key: the platform manages them over RPC.
       if (isDefault) return requireDefaultAdmin(request, env);
 
-      const offered = bearer(request);
-
-      if (offered === null || !(await registry().verifyAdmin(hashSecret(offered)))) {
-        throw new BoardError("UNAUTHORIZED", "admin_unauthorized", "The admin key is not valid.", [
-          "beachbar login",
-        ]);
-      }
+      throw new BoardError("UNAUTHORIZED", "admin_unauthorized", "The admin key is not valid.");
     },
     guard: () => guardFromEnv(env),
     tenantGuard: async () => {
@@ -169,10 +164,11 @@ export function tenantFor(env: Env, id: string): Tenant {
   };
 }
 
-export async function resolveTenant(env: Env, url: URL): Promise<Tenant | undefined> {
-  const id = requestTenant(env, url);
+/** The tenant a request names, when it exists and is active. Hosted ids must pass `tenantId`. */
+export async function resolveTenant(env: Env, id: string): Promise<Tenant | undefined> {
+  if (id !== defaultTenant && !(hostedMode(env) && tenantId.safeParse(id).success)) return;
 
-  if (id === undefined || (id !== defaultTenant && !(await isActive(env, id)))) return;
+  if (id !== defaultTenant && !(await isActive(env, id))) return;
 
   return tenantFor(env, id);
 }

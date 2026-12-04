@@ -7,7 +7,8 @@ import {
   BoardError,
   type BoardUsage,
   type ErrorBody,
-  HostedPersonTokenSpec,
+  PlatformTokenSpec,
+  type TokenInfo,
   type MintedToken,
   Plan,
   Role,
@@ -62,11 +63,14 @@ const ThreadParam = z
   .regex(/^\d{1,15}$/, "thread is a message number")
   .transform(Number);
 
-const InternalAuth = z.object({
-  tokenHash: z.string(),
-  sub: z.string().nullable(),
-  client: z.string(),
-});
+const InternalAuth = z.union([
+  z.object({ tokenHash: z.string(), sub: z.string().nullable(), client: z.string() }),
+  z.object({
+    actor: z.object({ name: z.string(), role: Role }),
+    sub: z.null(),
+    client: z.string(),
+  }),
+]);
 
 const MeteredUpgrade = z.object({
   policy: MeteringPolicy,
@@ -135,7 +139,7 @@ export class BoardObject extends DurableObject<Env> {
     name: string,
     owner: string,
     initializeUntil?: number,
-  ): Promise<Result<MintedToken>> {
+  ): Promise<Result<MintedToken | null>> {
     try {
       const scope = boardObjectScope(this.ctx.id.name);
 
@@ -179,13 +183,18 @@ export class BoardObject extends DurableObject<Env> {
   }
 
   mintToken(
-    input: TokenSpec,
+    input: TokenSpec | PlatformTokenSpec,
     source: "admin" | "platform",
     rawPolicy: MeteringPolicy,
   ): Result<MintedToken> {
     try {
       const policy = MeteringPolicy.parse(rawPolicy);
-      const spec = (source === "platform" ? HostedPersonTokenSpec : TokenSpec).parse(input);
+
+      const spec =
+        source === "platform"
+          ? PlatformTokenSpec.parse(input)
+          : { ...TokenSpec.parse(input), sandboxId: null };
+
       const minted = this.core.mintTrusted(spec, source);
 
       this.fanOut([minted.seq], policy);
@@ -194,6 +203,37 @@ export class BoardObject extends DurableObject<Env> {
     } catch (cause) {
       return failure(cause);
     }
+  }
+
+  listTokens(): Result<TokenInfo[]> {
+    try {
+      return { ok: true, data: this.core.platformTokens() };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
+  revokeToken(tokenId: string, rawPolicy: MeteringPolicy): Result<TokenInfo> {
+    try {
+      const policy = MeteringPolicy.parse(rawPolicy);
+      const revoked = this.core.revokeTrusted(z.string().max(64).parse(tokenId));
+
+      this.fanOut(revoked.events, policy);
+
+      return { ok: true, data: revoked.token };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
+  /** Closes every open WebSocket, for example when the tenant is suspended. */
+  disconnectAll(reason: string): Result<null> {
+    for (const socket of this.ctx.getWebSockets()) {
+      send(socket, { type: "closing", reason });
+      closeQuietly(socket, 4001, reason.slice(0, 120));
+    }
+
+    return { ok: true, data: null };
   }
 
   async destroy(initializeUntil?: number): Promise<Result<null>> {

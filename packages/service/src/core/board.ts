@@ -27,13 +27,15 @@ import {
   type Thread,
   type ThreadSummary,
   type TokenInfo,
-  type TokenSpec,
   GUARDED_OPS,
   baseOf,
   directChannel,
   guardedText,
   isDirectChannel,
-  isHostedPersonName,
+  AgentKind,
+  isHumanName,
+  kindOf,
+  type PlatformTokenSpec,
   joinIdentity,
 } from "@beachside-internal/beachbar-protocol";
 
@@ -72,12 +74,20 @@ export interface Caller {
   tokenExpiresAt: number | null;
 }
 
-export interface AuthInput {
-  tokenHash: string;
+/** A person the platform already verified, for example a signed-in Beachside Cloud member. */
+export interface TrustedActor {
+  name: string;
+  role: Role;
+}
+
+export type AuthInput = {
   sub: string | null;
   /** A key for the caller's network origin, used for bad-token lockout. */
   client: string;
-}
+} & ({ tokenHash: string; actor?: undefined } | { actor: TrustedActor; tokenHash?: undefined });
+
+/** Trusted actors hold no token. Their sockets carry this ID instead, so they are never revoked. */
+export const ACTOR_TOKEN_PREFIX = "actor:";
 
 /** A live reader: a WebSocket held by `wait`, `tail` or the HTTP wait bridge. */
 export interface Subscription {
@@ -208,6 +218,12 @@ interface TokenRow {
   created_at: number;
   expires_at: number | null;
   revoked_at: number | null;
+  sandbox_id?: string | null;
+}
+
+export interface RevokedToken {
+  token: TokenInfo;
+  events: number[];
 }
 
 interface ChannelRow {
@@ -404,11 +420,16 @@ export class BoardCore {
     return this.tenant() !== "default";
   }
 
-  /** Creates the board and its owner token. Fails if the board exists. */
-  init(id: string, name: string, owner: string, tenant = "default"): MintedToken {
+  /**
+   * Creates the board. A self-hosted board also gets its owner token. Hosted boards get none:
+   * people reach them through the platform, which mints tokens as needed.
+   */
+  init(id: string, name: string, owner: string, tenant: string): MintedToken | null;
+  init(id: string, name: string, owner: string): MintedToken;
+  init(id: string, name: string, owner: string, tenant = "default"): MintedToken | null {
     if (this.initialized()) throw new BoardError("CONFLICT", "board_exists", "Board exists.");
 
-    requireOrdinaryAgent(owner, tenant !== "default");
+    if (tenant === "default") requireOrdinaryAgent(owner);
 
     return this.store.transaction(() => {
       migrate(this.store);
@@ -425,7 +446,7 @@ export class BoardCore {
         now,
       );
 
-      return this.mint(owner, "owner", null, owner).token;
+      return tenant === "default" ? this.mint(owner, "owner", null, owner).token : null;
     });
   }
 
@@ -454,6 +475,8 @@ export class BoardCore {
 
   authenticate(auth: AuthInput): Caller {
     const now = this.clock.now();
+
+    if (auth.actor !== undefined) return this.authenticateActor(auth.actor, auth.sub, now);
     const failures = this.failures.get(auth.client);
 
     if (failures !== undefined && now - failures.since > LOCKOUT_WINDOW_MS) {
@@ -492,7 +515,28 @@ export class BoardCore {
     return { name, base: token.agent, role, tokenId: token.id, tokenExpiresAt: token.expires_at };
   }
 
+  /** A person the platform verified. Only the Worker's private platform entrypoint sets this. */
+  private authenticateActor(actor: TrustedActor, sub: string | null, now: number): Caller {
+    if (!this.initialized() || !isHumanName(actor.name) || sub !== null) throw denied();
+
+    this.requireServing();
+
+    const role = Role.parse(actor.role);
+
+    this.touch(actor.name, actor.name, role, now);
+
+    return {
+      name: actor.name,
+      base: actor.name,
+      role,
+      tokenId: ACTOR_TOKEN_PREFIX + actor.name,
+      tokenExpiresAt: null,
+    };
+  }
+
   tokenActive(tokenId: string): boolean {
+    if (tokenId.startsWith(ACTOR_TOKEN_PREFIX)) return true;
+
     const token = first(
       this.store.all<TokenRow>(
         "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens WHERE id = ?",
@@ -1015,7 +1059,7 @@ export class BoardCore {
       case "channel.revoke":
         return this.grant(caller, command.name, command.agent, false, events);
       case "token.mint": {
-        requireOrdinaryAgent(command.agent, this.hostedIdentities);
+        requireOrdinaryAgent(command.agent);
 
         const minted = this.mint(command.agent, command.role, command.ttlSeconds, caller.name);
 
@@ -1124,12 +1168,13 @@ export class BoardCore {
       const parent = name === base ? null : this.cursorOrNull(base);
 
       this.store.run(
-        "INSERT INTO agents (name, base, role, last_seen, inbox_cursor) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO agents (name, base, role, last_seen, inbox_cursor, kind) VALUES (?, ?, ?, ?, ?, ?)",
         name,
         base,
         role,
         now,
         parent ?? 0,
+        kindOf(base),
       );
 
       return;
@@ -1741,7 +1786,8 @@ export class BoardCore {
       role: string;
       last_seen: number;
       status: string | null;
-    }>("SELECT name, role, last_seen, status FROM agents ORDER BY name");
+      kind: string;
+    }>("SELECT name, role, last_seen, status, kind FROM agents ORDER BY name");
 
     const holdings = this.store.all<{ id: number; holder: string; channel: string }>(
       "SELECT t.id, t.holder, m.channel FROM tasks t JOIN messages m ON m.id = t.id WHERE t.state = 'taken'",
@@ -1757,6 +1803,7 @@ export class BoardCore {
 
       return {
         name: row.name,
+        kind: AgentKind.parse(row.kind),
         role: Role.parse(row.role),
         presence,
         lastSeen: row.last_seen,
@@ -1841,7 +1888,7 @@ export class BoardCore {
   private tokens(): TokenInfo[] {
     return this.store
       .all<TokenRow>(
-        "SELECT id, agent, role, created_at, expires_at, revoked_at FROM tokens ORDER BY created_at",
+        "SELECT id, agent, role, created_at, expires_at, revoked_at, sandbox_id FROM tokens ORDER BY created_at",
       )
       .map((row) => this.toTokenInfo(row));
   }
@@ -1854,6 +1901,7 @@ export class BoardCore {
       createdAt: row.created_at,
       expiresAt: row.expires_at,
       revokedAt: row.revoked_at,
+      sandboxId: row.sandbox_id ?? null,
     };
   }
 
@@ -2683,44 +2731,45 @@ export class BoardCore {
 
   // Tokens
 
-  mintTrusted(input: TokenSpec, source: "admin" | "platform"): Minted {
+  /** Mints for the self-hosted admin, or for the hosted platform (which may mint for people). */
+  mintTrusted(input: PlatformTokenSpec, source: "admin" | "platform"): Minted {
     this.requireInitialized();
     this.requireServing();
 
-    if (source === "admin") requireOrdinaryAgent(input.agent, this.hostedIdentities);
-    else if (!this.hostedIdentities || !isHostedPersonName(input.agent)) {
-      throw new BoardError(
-        "FORBIDDEN",
-        "hosted_identity_required",
-        "A hosted person identity is required.",
-      );
-    }
+    if (source === "admin" || !this.hostedIdentities) requireOrdinaryAgent(input.agent);
 
     return this.store.transaction(() =>
-      this.mint(input.agent, input.role, input.ttlSeconds, source),
+      this.mint(input.agent, input.role, input.ttlSeconds, source, input.sandboxId),
     );
   }
 
-  private mint(agent: string, role: Role, ttlSeconds: number | null, actor: string): Minted {
+  private mint(
+    agent: string,
+    role: Role,
+    ttlSeconds: number | null,
+    actor: string,
+    sandboxId: string | null = null,
+  ): Minted {
     const now = this.clock.now();
     const token = newToken();
     const id = randomId("tok_", 12);
     const expiresAt = ttlSeconds === null ? null : now + ttlSeconds * 1000;
 
     this.store.run(
-      "INSERT INTO tokens (id, hash, agent, role, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO tokens (id, hash, agent, role, created_at, expires_at, sandbox_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
       id,
       hashSecret(token),
       agent,
       role,
       now,
       expiresAt,
+      sandboxId,
     );
 
     const seq = this.append("token.minted", actor, null, null, null, [], `${id} ${agent} ${role}`);
 
     return {
-      token: { id, agent, role, createdAt: now, expiresAt, revokedAt: null, token },
+      token: { id, agent, role, createdAt: now, expiresAt, revokedAt: null, sandboxId, token },
       seq,
     };
   }
@@ -2742,6 +2791,32 @@ export class BoardCore {
     return row;
   }
 
+  /** Token list for the hosted platform. */
+  platformTokens(): TokenInfo[] {
+    this.requireInitialized();
+
+    return this.tokens();
+  }
+
+  /** Revokes a token for the hosted platform, and returns the events to deliver. */
+  revokeTrusted(id: string): RevokedToken {
+    this.requireInitialized();
+
+    const events: number[] = [];
+
+    const platform: Caller = {
+      name: "platform",
+      base: "platform",
+      role: "owner",
+      tokenId: "platform",
+      tokenExpiresAt: null,
+    };
+
+    const token = this.store.transaction(() => this.revoke(platform, id, events));
+
+    return { token, events };
+  }
+
   private renew(
     caller: Caller,
     id: string,
@@ -2754,11 +2829,11 @@ export class BoardCore {
       throw new BoardError("CONFLICT", "token_revoked", `${id} is revoked; mint a new one.`);
     }
 
-    if (this.hostedIdentities && isHostedPersonName(row.agent)) {
+    if (this.hostedIdentities && isHumanName(row.agent)) {
       throw new BoardError(
         "CONFLICT",
         "hosted_token_not_renewable",
-        "Hosted person tokens are replaced by signing in again.",
+        "Session tokens for people are replaced by signing in again.",
       );
     }
 
@@ -2775,7 +2850,8 @@ export class BoardCore {
 
     if (row.revoked_at !== null) return this.toTokenInfo(row);
 
-    if (row.role === "owner") {
+    // Hosted boards need no owner token: their owners reach them through the platform.
+    if (row.role === "owner" && !this.hostedIdentities) {
       const owners = this.store.all<{ id: string }>(
         `SELECT id FROM tokens
           WHERE role = 'owner' AND revoked_at IS NULL AND id <> ?
@@ -2797,8 +2873,22 @@ export class BoardCore {
     const now = this.clock.now();
 
     this.store.run("UPDATE tokens SET revoked_at = ? WHERE id = ?", now, id);
+    this.markOfflineIfUnheld(row.agent, now);
     events.push(this.append("token.revoked", caller.name, null, null, null, [], id));
 
     return this.toTokenInfo({ ...row, revoked_at: now });
+  }
+
+  /** Revoking an agent's last live token shows it, and its subagents, offline right away. */
+  private markOfflineIfUnheld(agent: string, now: number): void {
+    const live = this.store.all<{ id: string }>(
+      `SELECT id FROM tokens
+        WHERE agent = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+        LIMIT 1`,
+      agent,
+      now,
+    );
+
+    if (live.length === 0) this.store.run("UPDATE agents SET last_seen = 0 WHERE base = ?", agent);
   }
 }

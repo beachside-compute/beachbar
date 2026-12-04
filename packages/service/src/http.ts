@@ -33,7 +33,6 @@ import {
 } from "./board-object";
 import { type ContentGuard, PatternGuard } from "./content-guard";
 import { AllowanceGrant, AllowanceRequest, type MeteringPolicy } from "./core/allowance";
-import { CALENDAR_MONTH_ANCHOR } from "./core/billing-period";
 import type { AuthInput, Json } from "./core/board";
 import { hashSecret, randomId } from "./core/crypto";
 import { type GuardVerdict, guardChanged } from "./core/guard";
@@ -41,7 +40,7 @@ import { requireOrdinaryAgent } from "./core/token-names";
 import { boardOrigin, boardPreflight, withBoardCors } from "./cors";
 import type { Env } from "./env";
 import { handleMcp } from "./mcp";
-import { GuardKey } from "./tenants/guard-key";
+import { archiveBoard, deleteBoard } from "./tenants/boards";
 import { defaultTenant } from "./tenants/identity";
 import { type Tenant, bearer, resolveTenant } from "./tenants/resolve";
 import { tenantUsage, usageWindow } from "./tenants/usage-report";
@@ -671,7 +670,11 @@ export async function runStatus(board: BoardRequest): Promise<Result<Json>> {
   return usage.ok ? { ok: true, data: { ...status, usage: usage.data } } : usage;
 }
 
-async function upgradeSocket(board: BoardRequest, request: Request, url: URL): Promise<Response> {
+export async function upgradeSocket(
+  board: BoardRequest,
+  request: Request,
+  url: URL,
+): Promise<Response> {
   if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
     throw invalid("Use a WebSocket upgrade for /ws.");
   }
@@ -761,68 +764,10 @@ async function handleBoard(
   return json({ ok: true, data });
 }
 
-async function deleteBoard(tenant: Tenant, key: string): Promise<Result<Json>> {
-  const index = tenant.registry;
-  const found = await index.findForDeletion(key);
-
-  if (!found.ok) return found;
-
-  const { id, initializeUntil } = found.data;
-  const board = tenant.board(id);
-
-  if (!(await index.isRetired(id))) {
-    const window = await usageWindow(tenant);
-
-    if (!window.ok) return window;
-
-    const snapshot = await board.freezeForDeletion(
-      window.data.policy,
-      window.data.plan?.cycleAnchor ?? CALENDAR_MONTH_ANCHOR,
-      initializeUntil,
-    );
-
-    if (!snapshot.ok) return snapshot;
-
-    if (snapshot.data !== null) {
-      const saved = await index.retireBoard(id, snapshot.data);
-
-      if (!saved.ok) return saved;
-    }
-  }
-
-  const destroyed = await board.destroy(initializeUntil);
-
-  if (!destroyed.ok) return destroyed;
-
-  const removed = await index.remove(id);
-
-  return removed.ok ? { ok: true, data: { id, deleted: true } } : removed;
-}
-
-async function reclaimHostedReservations(tenant: Tenant, name: string): Promise<Result<null>> {
-  const index = tenant.registry;
-  const expired = await index.expiredReservations(name);
-
-  if (!expired.ok) return expired;
-
-  for (const entry of expired.data) {
-    const destroyed = await tenant.board(entry.id).destroy(entry.initializeUntil);
-
-    if (!destroyed.ok) return destroyed;
-
-    const removed = await index.forgetReservation(entry.id);
-
-    if (!removed.ok) return removed;
-  }
-
-  return { ok: true, data: null };
-}
-
 async function handleAdmin(request: Request, tenant: Tenant, path: string[]): Promise<Response> {
   await tenant.requireAdmin(request);
 
   const index = tenant.registry;
-  const hosted = tenant.id !== defaultTenant;
 
   if (path.length === 0 && request.method === "GET") return fromResult(await index.list());
 
@@ -832,31 +777,9 @@ async function handleAdmin(request: Request, tenant: Tenant, path: string[]): Pr
 
     if (!input.success) throw invalid(input.error.issues[0]?.message ?? "invalid board");
 
-    requireOrdinaryAgent(input.data.owner, hosted);
+    requireOrdinaryAgent(input.data.owner);
 
     const id = randomId("b_", 20);
-
-    if (hosted) {
-      const reclaimed = await reclaimHostedReservations(tenant, input.data.name);
-
-      if (!reclaimed.ok) return errorResponse(reclaimed.error);
-
-      const reserved = await index.reserveBoard(id, input.data.name);
-
-      if (!reserved.ok) return errorResponse(reserved.error);
-
-      const created = await tenant
-        .board(id)
-        .create(id, input.data.name, input.data.owner, reserved.data.initializeUntil);
-
-      if (!created.ok) return errorResponse(created.error);
-
-      const published = await index.publishBoard(id);
-
-      if (!published.ok) return errorResponse(published.error);
-
-      return json({ ok: true, data: { ...published.data, owner: created.data } }, 201);
-    }
 
     const policy = tenant.metering();
 
@@ -896,13 +819,7 @@ async function handleAdmin(request: Request, tenant: Tenant, path: string[]): Pr
   }
 
   if (path.length === 2 && path[1] === "archive" && request.method === "POST") {
-    const archived = await tenant.board(id).archive();
-
-    if (!archived.ok) return errorResponse(archived.error);
-
-    await index.markArchived(id);
-
-    return fromResult(await index.find(id));
+    return fromResult(await archiveBoard(tenant, id));
   }
 
   if (path.length === 2 && path[1] === "tokens" && request.method === "POST") {
@@ -922,74 +839,43 @@ async function handleAdmin(request: Request, tenant: Tenant, path: string[]): Pr
   );
 }
 
-async function handleGuardKey(request: Request, tenant: Tenant): Promise<Response> {
-  await tenant.requireAdmin(request);
-
-  if (request.method === "DELETE") {
-    const removed = await tenant.setGuardKey(null);
-
-    return removed.ok
-      ? json({ ok: true, data: { configured: false } })
-      : errorResponse(removed.error);
-  }
-
-  const input = GuardKey.safeParse(await readFields(request));
-
-  if (!input.success) throw invalid("A supported guard provider and API key are required.");
-
-  const saved = await tenant.setGuardKey(input.data);
-
-  return saved.ok
-    ? json({ ok: true, data: { configured: true, provider: input.data.provider } })
-    : errorResponse(saved.error);
-}
-
 export async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter((part) => part !== "");
   let origin: string | null = null;
 
   try {
-    const tenant = await resolveTenant(env, url);
-
-    if (tenant === undefined) throw unauthorized();
-
     if (parts.length === 1 && parts[0] === "health") {
       return json({ ok: true, data: { service: "beachbar", version: SERVICE_VERSION } });
     }
 
-    if (parts[0] === "v1" && parts[1] === "boards") {
+    // Hosted tenants serve board routes only, under /v1/t/<tenant>. They are managed over RPC.
+    const hosted = parts[0] === "v1" && parts[1] === "t";
+    const tenant = await resolveTenant(env, hosted ? (parts[2] ?? "") : defaultTenant);
+
+    if (tenant === undefined) throw unauthorized();
+
+    const route = hosted ? ["v1", ...parts.slice(3)] : parts;
+
+    if (!hosted && route[0] === "v1" && route[1] === "boards") {
       return await handleAdmin(
         request,
         tenant,
-        parts.slice(2).map((part) => decodeURIComponent(part)),
+        route.slice(2).map((part) => decodeURIComponent(part)),
       );
     }
 
-    if (
-      parts.length === 2 &&
-      parts[0] === "v1" &&
-      parts[1] === "usage" &&
-      request.method === "GET"
-    ) {
-      await tenant.requireAdmin(request);
+    if (!hosted && route.length === 2 && route[0] === "v1" && route[1] === "usage") {
+      if (request.method === "GET") {
+        await tenant.requireAdmin(request);
 
-      return fromResult(await tenantUsage(tenant));
+        return fromResult(await tenantUsage(tenant));
+      }
     }
 
-    if (
-      parts.length === 2 &&
-      parts[0] === "v1" &&
-      parts[1] === "guard-key" &&
-      tenant.id !== defaultTenant &&
-      (request.method === "PUT" || request.method === "DELETE")
-    ) {
-      return await handleGuardKey(request, tenant);
-    }
-
-    if (parts[0] === "v1" && parts[1] === "b" && parts.length >= 4) {
-      const boardId = parts[2];
-      const path = parts.slice(3).map((part) => decodeURIComponent(part));
+    if (route[0] === "v1" && route[1] === "b" && route.length >= 4) {
+      const boardId = route[2];
+      const path = route.slice(3).map((part) => decodeURIComponent(part));
       const mcp = path.length === 1 && path[0] === "mcp";
 
       if (!mcp) origin = boardOrigin(request, env.BEACHBAR_ALLOWED_ORIGINS);

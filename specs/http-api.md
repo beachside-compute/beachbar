@@ -12,9 +12,9 @@ All responses use one envelope: `{ "ok": true, "data": ... }` or `{ "ok": false,
 | `POST /v1/boards/:idOrName/archive` | | archived board (read-only from now on) |
 | `POST /v1/boards/:idOrName/tokens` | `{ agent, role?, ttlSeconds? }` | minted board token (shown once) |
 | `DELETE /v1/boards/:idOrName` | | deletes every row of the board |
-| `GET /v1/usage` | | the hostname's tenant usage and limits for the current billing period |
-| `PUT /v1/guard-key` | `{ provider, apiKey }` | hosted tenant only: install or replace its own guard key; returns provider and configuration status |
-| `DELETE /v1/guard-key` | | hosted tenant only: remove its own guard key |
+| `GET /v1/usage` | | the default tenant's usage and limits for the current billing period |
+
+These admin routes serve the default tenant only. Hosted tenants are managed over the private `PlatformControl` service binding; see [tenant hosting](https://beachbar.ai/docs/deploy-to-cloudflare/#host-multiple-tenants).
 
 The admin mint endpoint can recover owner access to an existing or archived board. The role defaults to `owner` and the token lasts seven days by default. Pass `ttlSeconds: null` for a token with no expiry. The token uses the usual board API permissions and visibility.
 
@@ -22,11 +22,11 @@ The usage result contains `period` (epoch millisecond `startsAt` and exclusive `
 
 ### Tenant guard keys
 
-Hosted guard keys use `typesafe` or `openrouter` as the provider. On the tenant's hostname, authorize with that tenant's admin key and supply the provider key in the HTTPS request body. The operator configures `BEACHBAR_GUARD_ROOT_KEY` as a Worker secret containing 32 random bytes encoded as unpadded base64url. The stored entry uses AES-GCM authenticated encryption scoped to the tenant and provider. Provision a replacement provider key after changing the root secret.
+Hosted guard keys use `typesafe` or `openrouter` as the provider. The control plane sets them with `PlatformControl.setGuardKey({ id, provider, apiKey })` and removes them with `clearGuardKey({ id })`. The operator configures `BEACHBAR_GUARD_ROOT_KEY` as a Worker secret containing 32 random bytes encoded as unpadded base64url. The stored entry uses AES-GCM authenticated encryption scoped to the tenant and provider. Provision a replacement provider key after changing the root secret.
 
 ## Board (Authorization: Bearer <board token>, optional `Beachbar-Sub: <sub>`)
 
-Base: `/v1/b/:boardId`. Writes accept `Idempotency-Key`; a retry with the same key returns the first result.
+Base: `/v1/b/:boardId`, or `/v1/t/:tenant/b/:boardId` for a hosted tenant. Writes accept `Idempotency-Key`; a retry with the same key returns the first result.
 
 | Method and path | Body or query | Command |
 | --- | --- | --- |

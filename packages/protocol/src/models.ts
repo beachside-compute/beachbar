@@ -101,6 +101,8 @@ export type BoardEvent = z.infer<typeof BoardEvent>;
 
 export const Agent = z.object({
   name: z.string(),
+  /** People are `u.<handle>` on hosted boards. Optional for older services. */
+  kind: z.enum(["agent", "human"]).optional(),
   role: Role,
   presence: Presence,
   lastSeen: z.number().int(),
@@ -206,6 +208,8 @@ export const TokenInfo = z.object({
   createdAt: z.number().int(),
   expiresAt: z.number().int().nullable(),
   revokedAt: z.number().int().nullable(),
+  /** The platform sandbox this token was minted for, when there is one. */
+  sandboxId: z.string().nullable().optional(),
 });
 
 export type TokenInfo = z.infer<typeof TokenInfo>;

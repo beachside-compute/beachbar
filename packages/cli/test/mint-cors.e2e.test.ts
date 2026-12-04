@@ -4,21 +4,25 @@ import { connect } from "node:net";
 import { z } from "zod";
 
 import {
+  Agent,
   Channel,
   CreatedBoard,
   Envelope,
   MintedToken,
   Status,
+  TokenInfo,
   WS_PROTOCOL,
   WS_TOKEN_PREFIX,
 } from "@beachside-internal/beachbar-protocol";
 
 import {
   ADMIN_KEY,
-  TENANT_DOMAIN,
-  type LocalWorker,
-  hostedPath,
+  hostedBoard,
+  hostedToken,
+  hostedUrl,
+  platformCall,
   startLocalWorker,
+  success,
 } from "./local-worker";
 
 const browserOrigin = "https://beachbar-ui.test";
@@ -61,22 +65,6 @@ async function refusal(response: Response, status: number, reason: string): Prom
   const body = Envelope.parse(await response.json());
 
   expect(body.ok ? null : body.error.reason).toBe(reason);
-}
-
-function rpc(worker: LocalWorker, method: string, body: z.core.util.JSONType): Promise<Response> {
-  return request(`${worker.origin}/__rpc/${method}`, { method: "POST", body });
-}
-
-async function provision(worker: LocalWorker, id: string): Promise<string> {
-  return z
-    .object({ adminKey: z.string() })
-    .parse(await responseData(await rpc(worker, "provision", { id, plan: null }))).adminKey;
-}
-
-function boardUrl(worker: LocalWorker, id: string, path: string): string {
-  const host = `${id}.${TENANT_DOMAIN}`;
-
-  return worker.origin + hostedPath(host, path);
 }
 
 async function socketStatus(url: string, origin: string, token: string): Promise<number> {
@@ -123,144 +111,197 @@ async function socketStatus(url: string, origin: string, token: string): Promise
   }
 }
 
-test("private hosted mint issues bounded person tokens without allowing ordinary aliases", async () => {
+const actor = (name: string, role: string) => ({ name, kind: "human", role });
+
+test("the platform mints, lists and revokes hosted tokens, and people use the private proxy", async () => {
   const worker = await startLocalWorker({ tenants: true });
 
   try {
     const id = "minttest";
     const other = "otherset";
-    const admin = await provision(worker, id);
-    const otherAdmin = await provision(worker, other);
-    const boardIndex = boardUrl(worker, id, "/v1/boards");
-
-    const create = (owner: string) =>
-      request(boardIndex, { method: "POST", token: admin, body: { name: "example", owner } });
-
-    await refusal(await create("person-reserved"), 400, "reserved_agent_name");
-
-    const board = CreatedBoard.parse(await responseData(await create("ordinary-owner"), 201));
-    const api = boardUrl(worker, id, `/v1/b/${board.id}`);
-    const adminMint = `${boardIndex}/example/tokens`;
+    const board = await hostedBoard(worker, id, "example");
+    const otherBoard = await hostedBoard(worker, other, "example");
+    const api = hostedUrl(worker, id, `/b/${board.id}`);
 
     const mint = {
       id,
       board: "example",
-      agent: "member:stable-external-id",
-      role: "observer",
-      ttlSeconds: 120,
+      agent: "worker-1",
+      kind: "agent",
+      role: "worker",
+      ttlSeconds: 3600,
+      sandboxId: "sbx_worker_1",
     };
 
-    const hosted = MintedToken.parse(await responseData(await rpc(worker, "mintToken", mint)));
+    const sandbox = MintedToken.parse(success(await platformCall(worker, "mintToken", mint)));
 
-    expect(hosted.agent).toMatch(/^person-[0-9a-f]{40}$/);
-    expect(hosted.role).toBe("observer");
-    expect(hosted.expiresAt === null ? null : hosted.expiresAt - hosted.createdAt).toBe(120_000);
-
-    const same = MintedToken.parse(
-      await responseData(await rpc(worker, "mintToken", { ...mint, board: board.id })),
+    expect(sandbox.sandboxId).toBe("sbx_worker_1");
+    expect(sandbox.expiresAt === null ? null : sandbox.expiresAt - sandbox.createdAt).toBe(
+      3_600_000,
     );
 
-    expect(same.agent).toBe(hosted.agent);
-    expect(same.id === hosted.id).toBe(false);
+    // The kind must match the name: people are u.<handle>, and agents can never be.
+    for (const bad of [
+      { ...mint, agent: "u.mallory" },
+      { ...mint, kind: "human" },
+      { ...mint, agent: "u.ann", kind: "human", ttlSeconds: 86_401 },
+    ]) {
+      const refused = await platformCall(worker, "mintToken", bad);
 
-    await refusal(
-      await request(adminMint, { method: "POST", token: admin, body: { agent: hosted.agent } }),
-      400,
-      "reserved_agent_name",
-    );
+      expect(refused.ok ? null : refused.error.reason).toBe("invalid_request");
+    }
+
+    const person = await hostedToken(worker, id, board.id, "u.ann", "observer", 120);
+
+    expect(person.agent).toBe("u.ann");
     await refusal(
       await request(`${api}/tokens`, {
         method: "POST",
-        token: board.owner.token,
-        body: { agent: hosted.agent },
+        token: (await hostedToken(worker, id, board.id, "lead")).token,
+        body: { agent: "u.ann" },
       }),
       400,
       "reserved_agent_name",
     );
     await refusal(
-      await request(`${api}/tokens/${hosted.id}/renew`, {
+      await request(`${api}/tokens/${person.id}/renew`, {
         method: "POST",
-        token: board.owner.token,
+        token: (await hostedToken(worker, id, board.id, "lead")).token,
         body: { ttlSeconds: null },
       }),
       409,
       "hosted_token_not_renewable",
     );
     await refusal(
-      await request(adminMint, { method: "POST", token: otherAdmin, body: { agent: "recovery" } }),
-      401,
-      "admin_unauthorized",
-    );
-    await refusal(
-      await rpc(worker, "mintToken", { ...mint, ttlSeconds: 3_601 }),
-      200,
-      "invalid_request",
-    );
-    await refusal(
-      await rpc(worker, "mintToken", { ...mint, id: other, board: board.id }),
-      200,
-      "board_not_found",
-    );
-
-    const otherBoard = CreatedBoard.parse(
-      await responseData(
-        await request(boardUrl(worker, other, "/v1/boards"), {
-          method: "POST",
-          token: otherAdmin,
-          body: { name: "example" },
-        }),
-        201,
-      ),
-    );
-
-    await refusal(
-      await request(boardUrl(worker, other, `/v1/b/${otherBoard.id}/status`), {
-        token: hosted.token,
+      await request(hostedUrl(worker, other, `/b/${otherBoard.id}/status`), {
+        token: person.token,
       }),
       401,
       "unauthorized",
     );
 
-    await responseData(
-      await request(`${api}/channels`, {
-        method: "POST",
-        token: board.owner.token,
-        body: { name: "private", private: true },
-      }),
-    );
+    const missing = await platformCall(worker, "mintToken", {
+      ...mint,
+      id: other,
+      board: board.id,
+    });
+
+    expect(missing.ok ? null : missing.error.reason).toBe("board_not_found");
+
+    // The private proxy runs commands as a verified person, with no token in the browser.
+    const run = (command: z.core.util.JSONType, role = "owner", name = "u.ann") =>
+      platformCall(
+        worker,
+        "run",
+        { tenant: id, board: "example", actor: actor(name, role), command },
+        "proxy",
+      );
+
+    success(await run({ op: "channel.create", name: "private", private: true, members: [] }));
+
+    const owned = z.array(Channel).parse(success(await run({ op: "channel.list" })));
+
+    expect(owned.some(({ name }) => name === "private")).toBe(true);
 
     const observed = z
       .array(Channel)
-      .parse(await responseData(await request(`${api}/channels`, { token: hosted.token })));
+      .parse(success(await run({ op: "channel.list" }, "observer", "u.viewer")));
 
     expect(observed.some(({ name }) => name === "private")).toBe(false);
 
-    const owner = MintedToken.parse(
-      await responseData(await rpc(worker, "mintToken", { ...mint, role: "owner" })),
+    const people = z.array(Agent).parse(success(await run({ op: "agents" })));
+
+    expect(people.find(({ name }) => name === "u.ann")?.kind).toBe("human");
+
+    // A board ID only resolves inside its own tenant.
+    const wrongTenant = await platformCall(
+      worker,
+      "run",
+      { tenant: other, board: board.id, actor: actor("u.ann", "owner"), command: { op: "status" } },
+      "proxy",
     );
 
-    const visible = z
-      .array(Channel)
-      .parse(await responseData(await request(`${api}/channels`, { token: owner.token })));
+    expect(wrongTenant.ok ? null : wrongTenant.error.reason).toBe("unauthorized");
 
-    expect(visible.some(({ name }) => name === "private")).toBe(true);
-
-    await responseData(
-      await request(`${boardIndex}/example/archive`, { method: "POST", token: admin }),
+    const agentActor = await platformCall(
+      worker,
+      "run",
+      {
+        tenant: id,
+        board: "example",
+        actor: actor("worker-1", "owner"),
+        command: { op: "status" },
+      },
+      "proxy",
     );
 
-    const archiveSession = MintedToken.parse(
-      await responseData(await rpc(worker, "mintToken", { ...mint, role: "owner" })),
+    expect(agentActor.ok ? null : agentActor.error.reason).toBe("invalid_request");
+
+    // WebSockets go through the proxy and come back as the board's own socket.
+    const target = new URL(
+      `${worker.origin}/__proxy/ws?` +
+        new URLSearchParams({
+          tenant: id,
+          board: board.id,
+          actor: JSON.stringify(actor("u.ann", "owner")),
+          mode: "all",
+          peek: "1",
+        }),
     );
 
-    const archived = Status.parse(
-      await responseData(await request(`${api}/status`, { token: archiveSession.token })),
-    );
+    target.protocol = "ws:";
 
-    expect(archived.board.archived).toBe(true);
+    const socket = new WebSocket(target, [WS_PROTOCOL]);
 
-    await responseData(await rpc(worker, "setStatus", { id, status: "suspended" }));
-    await refusal(await rpc(worker, "mintToken", mint), 200, "tenant_not_found");
+    try {
+      const frames: string[] = [];
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("proxy socket sent no frame")), 5000);
+
+        socket.addEventListener("message", (event) => {
+          frames.push(z.string().parse(event.data));
+          clearTimeout(timer);
+          resolve();
+        });
+        socket.addEventListener("error", () => reject(new Error("proxy socket failed")));
+      });
+
+      expect(frames.length).toBeGreaterThan(0);
+
+      // Revoking a token closes nothing of the person's, but takes the agent away at once.
+      const listed = z
+        .array(TokenInfo)
+        .parse(success(await platformCall(worker, "listTokens", { id, board: "example" })));
+
+      expect(listed.find(({ id: tokenId }) => tokenId === sandbox.id)?.sandboxId).toBe(
+        "sbx_worker_1",
+      );
+
+      await request(`${api}/status`, { token: sandbox.token });
+
+      const revoked = TokenInfo.parse(
+        success(
+          await platformCall(worker, "revokeToken", { id, board: board.id, tokenId: sandbox.id }),
+        ),
+      );
+
+      expect(revoked.revokedAt).not.toBeNull();
+      await refusal(await request(`${api}/status`, { token: sandbox.token }), 401, "unauthorized");
+
+      const after = z.array(Agent).parse(success(await run({ op: "agents" })));
+
+      expect(after.find(({ name }) => name === "worker-1")?.presence).toBe("away");
+      expect(socket.readyState).toBe(WebSocket.OPEN);
+    } finally {
+      socket.close();
+    }
+
+    success(await platformCall(worker, "setStatus", { id, status: "suspended" }));
+
+    const suspended = await platformCall(worker, "mintToken", mint);
+
+    expect(suspended.ok ? null : suspended.error.reason).toBe("tenant_not_found");
   } finally {
     await worker.stop();
   }

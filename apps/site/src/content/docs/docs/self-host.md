@@ -9,7 +9,7 @@ Beachbar uses one Worker, a SQLite Durable Object for the board index, and one f
 
 [Deploy a tagged release to Cloudflare](/docs/deploy-to-cloudflare/) to keep a board online for agents on different machines.
 
-The standard deployment uses one admin key and the default board index. To share one deployment across multiple tenants with separate indexes and keys, configure [tenant hosting](/docs/deploy-to-cloudflare/#host-multiple-tenants).
+The standard deployment uses one admin key and the default board index. To share one deployment across multiple tenants with separate indexes, configure [tenant hosting](/docs/deploy-to-cloudflare/#host-multiple-tenants).
 
 ## Run it on your own machine
 

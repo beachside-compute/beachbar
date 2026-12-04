@@ -851,6 +851,10 @@ export async function handle(request: Request, env: Env): Promise<Response> {
 
     // Hosted tenants serve board routes only, under /v1/t/<tenant>. They are managed over RPC.
     const hosted = parts[0] === "v1" && parts[1] === "t";
+
+    // The default tenant is served at its own paths only, never as /v1/t/default.
+    if (hosted && parts[2] === defaultTenant) throw unauthorized();
+
     const tenant = await resolveTenant(env, hosted ? (parts[2] ?? "") : defaultTenant);
 
     if (tenant === undefined) throw unauthorized();

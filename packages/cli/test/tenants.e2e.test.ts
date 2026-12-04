@@ -299,6 +299,8 @@ test("hosted Worker isolates tenants by path and manages them over RPC only", as
       [urlA, defaultBoard.owner.token],
       [hostedUrl(worker, tenantB, `/b/${boardA.id}`), tokenA.token],
       [`${worker.origin}/v1/b/${boardA.id}`, tokenA.token],
+      // The default tenant is not reachable under the hosted path.
+      [`${worker.origin}/v1/t/default/b/${defaultBoard.id}`, defaultBoard.owner.token],
     ] as const) {
       const denied = await get(`${url}/status`, token);
       expect(denied.status).toBe(401);

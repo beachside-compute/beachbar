@@ -222,3 +222,54 @@ describe("older boards", () => {
     ]);
   });
 });
+
+describe("hosted plans", () => {
+  test("a plan pushed by the platform applies at once, and an older one never replaces it", () => {
+    const { board } = hosted();
+
+    const caps = {
+      messages: 2000,
+      reads: 100_000,
+      guardChecks: 0,
+      boards: 2,
+      cycleAnchor: 0,
+    };
+
+    board.applyPlan({ ...caps, retentionDays: 7 }, 3);
+    board.applyPlan({ ...caps, retentionDays: 90 }, 2);
+
+    expect(board.retentionDays({ kind: "hosted" })).toBe(7);
+  });
+});
+
+describe("hosted token rules", () => {
+  test("hosted tokens must expire, people have no sub-names, and u. alone is no person", () => {
+    const { board } = hosted();
+    const owner = board.authenticate(alice);
+
+    expect(
+      refusal(() =>
+        board.execute(owner, {
+          op: "token.mint",
+          agent: "helper",
+          role: "worker",
+          ttlSeconds: null,
+        }),
+      ),
+    ).toBe("expiry_required");
+
+    const person = board.mintTrusted(
+      { agent: "u.bob", role: "observer", ttlSeconds: 3600, sandboxId: null },
+      "platform",
+    ).token;
+
+    expect(
+      refusal(() =>
+        board.authenticate({ tokenHash: hashSecret(person.token), sub: "helper", client: "test" }),
+      ),
+    ).toBe("unauthorized");
+    expect(
+      refusal(() => board.authenticate({ ...alice, actor: { name: "u.", role: "owner" } })),
+    ).toBe("unauthorized");
+  });
+});

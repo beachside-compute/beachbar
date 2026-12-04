@@ -208,6 +208,15 @@ export class RegistryObject extends DurableObject<Env> {
     return { ok: true, data: parsePlan(row) };
   }
 
+  /** The plan with its revision, for pushing a change to the tenant's boards. */
+  planRevision(): Result<{ plan: Plan | null; revision: number }> {
+    const row = this.tenantRow();
+
+    if (row === null || row.sealed !== 0) return failure(tenantNotFound());
+
+    return { ok: true, data: { plan: parsePlan(row), revision: row.plan_revision } };
+  }
+
   cycleAnchor(): Result<number | null> {
     const row = this.tenantRow();
 

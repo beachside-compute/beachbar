@@ -6,7 +6,7 @@ import {
   BoardError,
   BoardName,
   Role,
-  isHumanName,
+  isPersonName,
 } from "@beachside-internal/beachbar-protocol";
 
 import { type Result, failure } from "../board-object";
@@ -21,7 +21,7 @@ import {
   upgradeSocket,
 } from "../http";
 import { hostedMode } from "./hosts";
-import { tenantId } from "./identity";
+import { defaultTenant, tenantId } from "./identity";
 import { type Tenant, resolveTenant } from "./resolve";
 
 /** Headers the platform sets on a WebSocket upgrade it already authenticated. */
@@ -33,7 +33,7 @@ const BOARD_ID = /^b_[a-z2-7]{20}$/;
 
 /** A person the platform verified: always `u.<handle>`, always a human. */
 const Actor = z.strictObject({
-  name: AgentName.refine(isHumanName, "people are u.<handle>"),
+  name: AgentName.refine(isPersonName, "people are u.<handle>"),
   kind: z.literal("human"),
   role: Role,
 });
@@ -52,8 +52,23 @@ function unauthorized(): BoardError {
   return new BoardError("UNAUTHORIZED", "unauthorized", "This board is not available.");
 }
 
+/** The actor from its header, or null when missing or malformed, which is then refused. */
+function parseActor(header: string | null): z.infer<typeof Actor> | null {
+  if (header === null) return null;
+
+  try {
+    const parsed = Actor.safeParse(JSON.parse(header));
+
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 async function boardFor(env: Env, target: Target): Promise<BoardRequest> {
   if (!hostedMode(env)) throw new BoardError("NOT_FOUND", "no_route", "Tenant hosting is off.");
+
+  if (target.tenant === defaultTenant) throw unauthorized();
 
   const tenant: Tenant | undefined = await resolveTenant(env, target.tenant);
 
@@ -113,7 +128,7 @@ export class BoardProxy extends WorkerEntrypoint<Env> {
    */
   async fetch(request: Request): Promise<Response> {
     try {
-      const actor = z.json().parse(JSON.parse(request.headers.get(PROXY_ACTOR_HEADER) ?? "null"));
+      const actor = parseActor(request.headers.get(PROXY_ACTOR_HEADER));
 
       const target = Target.safeParse({
         tenant: request.headers.get(PROXY_TENANT_HEADER),

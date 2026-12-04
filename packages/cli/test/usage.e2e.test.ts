@@ -101,7 +101,7 @@ test("usage stays tenant-scoped and keeps exact daily totals through concurrent 
           await request(
             boardUrl + "/tokens",
             ownerToken,
-            jsonPost({ agent: "agent", role: "worker", ttlSeconds: null }),
+            jsonPost({ agent: "agent", role: "worker", ttlSeconds: 3600 }),
           )
         ).result,
       ),

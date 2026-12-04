@@ -271,6 +271,17 @@ export class BoardObject extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(Math.max(Date.now() + CLEANUP_INTERVAL_MS, due));
   }
 
+  /** A hosted board takes its tenant's new plan now rather than at its next allowance refill. */
+  applyPlan(plan: Plan | null, revision: number): Result<null> {
+    try {
+      this.core.applyPlan(plan === null ? null : Plan.parse(plan), z.int().parse(revision));
+
+      return { ok: true, data: null };
+    } catch (cause) {
+      return failure(cause);
+    }
+  }
+
   /** Closes every open WebSocket, for example when the tenant is suspended. */
   disconnectAll(reason: string): Result<null> {
     for (const socket of this.ctx.getWebSockets()) {

@@ -35,7 +35,9 @@ import {
   isDirectChannel,
   AgentKind,
   isHumanName,
+  isPersonName,
   kindOf,
+  type Plan,
   type PlatformTokenSpec,
   joinIdentity,
 } from "@beachside-internal/beachbar-protocol";
@@ -562,6 +564,9 @@ export class BoardCore {
       ]);
     }
 
+    // A person's session has no subagents.
+    if (auth.sub !== null && isHumanName(token.agent)) throw denied();
+
     const role = Role.parse(token.role);
     const name = joinIdentity(token.agent, auth.sub);
 
@@ -572,7 +577,7 @@ export class BoardCore {
 
   /** A person the platform verified. Only the Worker's private platform entrypoint sets this. */
   private authenticateActor(actor: TrustedActor, sub: string | null, now: number): Caller {
-    if (!this.initialized() || !isHumanName(actor.name) || sub !== null) throw denied();
+    if (!this.initialized() || !isPersonName(actor.name) || sub !== null) throw denied();
 
     this.requireServing();
 
@@ -651,6 +656,23 @@ export class BoardCore {
     sockets = 0,
   ): MeteredOutcome {
     this.requireInitialized();
+    // Checks before the write, such as the message a reply answers, see what reads would see,
+    // so a reply to an expired message is refused before it costs a guard check.
+    this.readCutoff = this.retentionCutoff(options.policy);
+
+    try {
+      return this.meteredPhase(caller, command, options, sockets);
+    } finally {
+      this.readCutoff = null;
+    }
+  }
+
+  private meteredPhase(
+    caller: Caller,
+    command: BoardCommand,
+    options: MeteredRunOptions,
+    sockets: number,
+  ): MeteredOutcome {
     this.precheck(caller, command);
     const { policy, grant = null, verdict = null } = options;
 
@@ -780,6 +802,10 @@ export class BoardCore {
     }
 
     return null;
+  }
+
+  applyPlan(plan: Plan | null, revision: number): void {
+    this.meter.applyPlan(plan, revision);
   }
 
   meterSocketDelivery(policy: MeteringPolicy, reads: number): void {
@@ -1161,6 +1187,7 @@ export class BoardCore {
         return this.grant(caller, command.name, command.agent, false, events);
       case "token.mint": {
         requireOrdinaryAgent(command.agent);
+        this.requireExpiry(command.ttlSeconds);
 
         const minted = this.mint(command.agent, command.role, command.ttlSeconds, caller.name);
 
@@ -1502,6 +1529,8 @@ export class BoardCore {
     const days = this.cleanupRetention();
     const now = this.clock.now();
 
+    this.meter.tidy();
+
     for (let batch = 0; batch < CLEANUP_BATCHES; batch++) {
       const removed = this.store.transaction(() => this.trimHistory(days));
 
@@ -1592,7 +1621,7 @@ export class BoardCore {
    * stays whole while its task is open or taken; an old root stays while it has recent replies,
    * as cleanup keeps it.
    */
-  private retained(prefix: "messages." | "m."): Visibility {
+  private retained(prefix: "messages." | "m." | "r."): Visibility {
     if (this.readCutoff === null) return { sql: "1 = 1", bindings: [] };
 
     return {
@@ -1940,8 +1969,14 @@ export class BoardCore {
 
     const visibility = this.visible(caller, "m.channel");
     const retained = this.retained("m.");
+    const shownReplies = this.retained("r.");
     const channelFilter = channel === null ? "" : "AND m.channel = ?";
-    const bindings: SqlValue[] = [...visibility.bindings, ...retained.bindings];
+
+    const bindings: SqlValue[] = [
+      ...shownReplies.bindings,
+      ...visibility.bindings,
+      ...retained.bindings,
+    ];
 
     if (channel !== null) bindings.push(channel);
 
@@ -1949,7 +1984,8 @@ export class BoardCore {
 
     const rows = this.store.all<MessageRow & { reply_count: number; last_at: number | null }>(
       `SELECT m.id, m.channel, m.root, m.author, m.role, m.kind, m.body, m.created_at, m.deleted_at,
-              (SELECT count(*) FROM messages r WHERE r.root = m.id AND r.deleted_at IS NULL) AS reply_count,
+              (SELECT count(*) FROM messages r
+                WHERE r.root = m.id AND r.deleted_at IS NULL AND ${shownReplies.sql}) AS reply_count,
               (SELECT max(r.created_at) FROM messages r WHERE r.root = m.id) AS last_at
          FROM messages m
         WHERE m.root IS NULL AND ${visibility.sql} AND ${retained.sql} ${channelFilter}
@@ -2155,13 +2191,17 @@ export class BoardCore {
   private exportBoard(caller: Caller): BoardExport {
     const info = this.info();
     const tasks = this.store.all<TaskRow>(`${TASK_SELECT} ORDER BY t.id`);
+    const retained = this.retained("messages.");
 
     return {
       exportedAt: this.clock.now(),
       board: { id: info.id, name: info.name },
       channels: this.channels(caller),
       messages: this.store
-        .all<MessageRow>(`SELECT ${MESSAGE_COLUMNS} FROM messages ORDER BY id`)
+        .all<MessageRow>(
+          `SELECT ${MESSAGE_COLUMNS} FROM messages WHERE ${retained.sql} ORDER BY id`,
+          ...retained.bindings,
+        )
         .map((row) => this.toMessage(row)),
       tasks: tasks.map((row) => this.toTask(row)),
       tokens: this.tokens(),
@@ -3071,6 +3111,15 @@ export class BoardCore {
     return { token, events };
   }
 
+  /** Tokens on hosted boards always expire. */
+  private requireExpiry(ttlSeconds: number | null): void {
+    if (this.hostedIdentities && ttlSeconds === null) {
+      throw new BoardError("INVALID", "expiry_required", "Tokens on hosted boards must expire.", [
+        "pass a ttl, such as 30d",
+      ]);
+    }
+  }
+
   private renew(
     caller: Caller,
     id: string,
@@ -3090,6 +3139,8 @@ export class BoardCore {
         "Session tokens for people are replaced by signing in again.",
       );
     }
+
+    this.requireExpiry(ttlSeconds);
 
     const expiresAt = ttlSeconds === null ? null : this.clock.now() + ttlSeconds * 1000;
 

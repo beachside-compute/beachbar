@@ -13,7 +13,7 @@ import {
   type TokenInfo,
   type UsageReport,
   checkHostedMint,
-  isHumanName,
+  isPersonName,
 } from "@beachside-internal/beachbar-protocol";
 
 import { type Result, failure } from "../board-object";
@@ -41,7 +41,7 @@ const StatusInput = IdInput.extend({ status: z.enum(["active", "suspended"]) });
 
 const CreateBoardInput = IdInput.extend({
   name: BoardName,
-  owner: AgentName.refine(isHumanName, "the owner is a person: u.<handle>"),
+  owner: AgentName.refine(isPersonName, "the owner is a person: u.<handle>"),
 });
 
 const BoardInput = IdInput.extend({ board: BoardKey });
@@ -117,19 +117,40 @@ async function hostedBoard(tenant: Tenant, key: string) {
   return found.ok ? { ok: true as const, data: tenant.board(found.data.id) } : found;
 }
 
+const BOARD_BATCH = 8;
+
+/** Calls boards a few at a time, so a tenant with many boards does not open them all at once. */
+async function inBatches<T, R>(items: T[], each: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+
+  for (let offset = 0; offset < items.length; offset += BOARD_BATCH) {
+    results.push(...(await Promise.all(items.slice(offset, offset + BOARD_BATCH).map(each))));
+  }
+
+  return results;
+}
+
+/** Hands a new plan to every board, so a shorter retention applies before the next refill. */
+async function pushPlan(tenant: Tenant): Promise<void> {
+  const [boards, current] = await Promise.all([
+    tenant.registry.list(),
+    tenant.registry.planRevision(),
+  ]);
+
+  if (!boards.ok || !current.ok) return;
+
+  const { plan, revision } = current.data;
+
+  await inBatches(boards.data, async ({ id }) => await tenant.board(id).applyPlan(plan, revision));
+}
+
 /** Closes open sockets on every board, so a suspension takes effect at once. */
 async function disconnectBoards(tenant: Tenant, reason: string): Promise<void> {
   const boards = await tenant.registry.list();
 
   if (!boards.ok) return;
 
-  for (let offset = 0; offset < boards.data.length; offset += 8) {
-    await Promise.all(
-      boards.data
-        .slice(offset, offset + 8)
-        .map(async ({ id }) => await tenant.board(id).disconnectAll(reason)),
-    );
-  }
+  await inBatches(boards.data, async ({ id }) => await tenant.board(id).disconnectAll(reason));
 }
 
 /**
@@ -250,9 +271,14 @@ export class PlatformControl extends WorkerEntrypoint<Env> {
 
       if (!operable(tenant)) return failure(tenantNotFound());
 
-      const result = await tenantFor(this.env, id).registry.setPlan(plan);
+      const target = tenantFor(this.env, id);
+      const result = await target.registry.setPlan(plan);
 
-      return result.ok ? { ok: true, data: { id, plan } } : result;
+      if (!result.ok) return result;
+
+      await pushPlan(target);
+
+      return { ok: true, data: { id, plan } };
     });
   }
 
@@ -286,15 +312,13 @@ export class PlatformControl extends WorkerEntrypoint<Env> {
 
       if (!boards.ok) return boards;
 
-      const listed = await Promise.all(
-        boards.data.map(async (board): Promise<ListedBoard> => {
-          if (board.archivedAt !== null) return { ...board, activity: null };
+      const listed = await inBatches(boards.data, async (board): Promise<ListedBoard> => {
+        if (board.archivedAt !== null) return { ...board, activity: null };
 
-          const activity = await tenant.data.board(board.id).activity();
+        const activity = await tenant.data.board(board.id).activity();
 
-          return { ...board, activity: activity.ok ? activity.data : null };
-        }),
-      );
+        return { ...board, activity: activity.ok ? activity.data : null };
+      });
 
       return { ok: true, data: listed };
     });

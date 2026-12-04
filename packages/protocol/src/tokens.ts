@@ -35,6 +35,11 @@ export function isHumanName(agent: string): boolean {
   return agent.startsWith(HUMAN_PREFIX);
 }
 
+/** A complete person name: the prefix and a handle, such as `u.riley`. */
+export function isPersonName(agent: string): boolean {
+  return /^u\.[a-z0-9]/.test(agent);
+}
+
 export function kindOf(agent: string): AgentKind {
   return isHumanName(agent) ? "human" : "agent";
 }
@@ -59,7 +64,9 @@ type MintFields = Pick<z.infer<typeof HostedMintFields>, "agent" | "kind" | "ttl
 
 /** The rules that tie a hosted token's kind to its name and lifetime. */
 export function checkHostedMint(input: MintFields, context: z.core.$RefinementCtx): void {
-  if ((input.kind === "human") !== isHumanName(input.agent)) {
+  const named = input.kind === "human" ? isPersonName(input.agent) : !isHumanName(input.agent);
+
+  if (!named) {
     context.addIssue({
       code: "custom",
       path: ["agent"],

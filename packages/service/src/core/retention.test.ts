@@ -13,6 +13,7 @@ import { ManualClock, SqliteStore } from "../testing/sqlite-store";
 import type { MeteringPolicy } from "./allowance";
 import { BoardCore } from "./board";
 import { hashSecret } from "./crypto";
+import { incrementUsage } from "./usage";
 import type { GuardVerdict } from "./guard";
 
 const DAY_MS = 86_400_000;
@@ -366,4 +367,49 @@ test("a token revoked after it expired is due a week after it expired", () => {
   clock.advance(3 * DAY_MS);
   board.execute(owner, { op: "token.revoke", id: minted.id });
   expect(board.cleanupDueAt()).toBe(expiresAt + 7 * DAY_MS);
+});
+
+test("cleanup also drops usage history older than the kept months", () => {
+  const { store, clock, board, write } = setup();
+  const longAgo = clock.now() - 800 * DAY_MS;
+
+  incrementUsage(store, longAgo, longAgo, { reads: 3 });
+  board.noteRetention(readPolicy(15));
+  write(post("note"));
+  board.cleanup();
+
+  expect(store.all("SELECT * FROM usage_days WHERE period_start = ?", longAgo)).toEqual([]);
+});
+
+test("reply counts and exports leave out expired messages, and replies to them are refused early", () => {
+  const { clock, board, owner, write } = setup();
+  const root = write(post("root"));
+
+  write(post("old reply", root));
+  clock.advance(10 * DAY_MS);
+  write(post("fresh reply", root));
+
+  const policy = readPolicy(7);
+
+  const run = (command: BoardCommand) =>
+    board.execute(owner, command, null, { policy, debit: null }).data;
+
+  const threads = z
+    .array(ThreadSummary)
+    .parse(run({ op: "read", channel: null, thread: null, limit: 50 }));
+
+  expect(threads.find((thread) => thread.root.id === root)?.replies).toBe(1);
+
+  const exported = z
+    .object({ messages: z.array(z.object({ body: z.string() })) })
+    .parse(run({ op: "export" }));
+
+  expect(exported.messages.map((message) => message.body)).toEqual(["root", "fresh reply"]);
+
+  const lone = write(post("lone"));
+
+  clock.advance(10 * DAY_MS);
+  expect(() =>
+    board.runMetered(owner, post("late reply", lone), { policy, operatorModel: false }),
+  ).toThrow(BoardError);
 });

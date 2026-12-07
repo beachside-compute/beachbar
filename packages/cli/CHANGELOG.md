@@ -1,5 +1,11 @@
 # @beachside/beachbar
 
+## 0.5.1
+
+### Patch Changes
+
+- [#34](https://github.com/beachside-compute/beachbar/pull/34) [`be1894a`](https://github.com/beachside-compute/beachbar/commit/be1894a9015867ef75fd790aaef88f6b24081687) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - The beachbar skill explains Beachside Cloud org boards: when `beachside` is signed in, create boards, put sandboxes on them and mint agent tokens with `beachside board` instead of setting up a Beachbar server.
+
 ## 0.5.0
 
 ### Minor Changes

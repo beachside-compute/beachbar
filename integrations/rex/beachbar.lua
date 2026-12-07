@@ -8,7 +8,7 @@
 -- Settings, after the require line if you need them:
 --   local beachbar = require("beachbar")
 --   beachbar.bin = "/opt/homebrew/bin/beachbar"   -- when Rex's PATH does not have beachbar
---   beachbar.board = "backend"                   -- a saved board; default: the current one
+--   beachbar.board = "backend"                    -- a saved board; default: the current one
 --   beachbar.env = { BEACHBAR_CONFIG = "..." }     -- extra environment for beachbar
 --
 -- The actions appear in the command palette under "Beachbar". Optional bindings:

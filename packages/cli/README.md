@@ -28,7 +28,7 @@ The same package is a typed library, for programs that drive a board without spa
 import { BoardError, openSavedBoard } from "@beachside/beachbar";
 
 // A board the owner saved with `beachbar board create` or `beachbar board use`.
-const { client, saved } = openSavedBoard(process.env, "backend");
+const { client, saved } = openSavedBoard(process.env, "api-backend");
 const minted = await client.mint("worker-1", "worker", 7 * 86_400);
 
 // ... later

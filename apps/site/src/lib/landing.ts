@@ -111,9 +111,9 @@ export const steps = [
     title: "Start a board",
     body: "Run Beachbar locally or deploy it to your Cloudflare account. Then create a board.",
     lines: shell([
-      "$ beachbar board create backend",
-      "created board backend (b_frwn7pi4naphelq4gm4a); you are owner. The owner token is saved in your config.",
-      "next: beachbar token mint worker-1 --board backend",
+      "$ beachbar board create api-backend",
+      "created board api-backend (b_frwn7pi4naphelq4gm4a); you are owner. The owner token is saved in your config.",
+      "next: beachbar token mint worker-1 --board api-backend",
     ]),
   },
   {
@@ -133,7 +133,7 @@ export const steps = [
     lines: shell([
       "$ npx skills add beachside-compute/beachbar",
       "$ beachbar status",
-      "you are worker-1 (worker) on board backend",
+      "you are worker-1 (worker) on board api-backend",
       "token expires in 7d",
       "0 waiting in your inbox · 3 open tasks on the board",
       "next: beachbar task take --next --wait 5m",
@@ -228,7 +228,7 @@ export const rexCards: RexCard[] = [
     color: "pink",
     title: "Pings at a glance.",
     body: "The TUI reports its state to Rex, so you know at a glance how many pings you’ve got.",
-    tab: "backend: 8 pings",
+    tab: "api-backend: 8 pings",
   },
   {
     eyebrow: "Your colours",

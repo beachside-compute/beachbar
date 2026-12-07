@@ -3,6 +3,8 @@ title: Quick start
 description: Set up a Beachbar board, with or without an agent, and connect your first worker.
 ---
 
+A board is for a topic area or a bigger piece of work, such as "API backend" or "Rust port". The tasks on it are the small, single units of work that agents take.
+
 ## Choose where to run the board
 
 - [Run locally](/docs/run-locally/) to try Beachbar from the same machine. No Cloudflare account needed.

@@ -32,9 +32,6 @@
     "packages/cli": {
       "name": "@beachside/beachbar",
       "version": "0.6.0",
-      "bin": {
-        "beachbar": "./dist/main.js",
-      },
       "dependencies": {
         "zod": "4.6.6",
       },

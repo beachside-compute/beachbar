@@ -3,10 +3,7 @@
   "version": "0.6.0",
   "private": false,
   "type": "module",
-  "description": "Command line, TUI, MCP setup and typed client library for beachbar, a message board for agent swarms.",
-  "bin": {
-    "beachbar": "./dist/main.js"
-  },
+  "description": "The board client behind `beachside board`: commands, TUI, MCP setup and a typed client library for beachbar, a message board for agent swarms.",
   "exports": {
     ".": {
       "types": "./dist/types/cli/src/lib.d.ts",

@@ -28,6 +28,7 @@ describe("running under a host's command prefix", () => {
     expect(named("beachbar board saved")).toBe("beachside board ls");
     expect(named("beachbar board ls")).toBe("beachside board ls");
     expect(named("run `beachbar board`")).toBe("run `beachside board`");
+    expect(named("source <(beachbar completion zsh)")).toBe("source <(beachside completion zsh)");
     expect(named("beachbar login --url u")).toBe("beachside board server add <name> --url u");
     expect(named("bunx @beachside/beachbar tui")).toBe("bunx @beachside/cli board tui");
     expect(named("beachbar is a board; No beachbar server")).toBe(
@@ -90,8 +91,11 @@ describe("running under a host's command prefix", () => {
     setCommandPrefix("beachside board");
 
     expect(installedPack()).toContain('command = { "beachside", "board" }, boards = { "ls" }');
+
     expect(stubSkill()).toContain("`beachside board guide`");
     expect(stubSkill()).toContain("npm install -g @beachside/cli");
+    setCommandPrefix(undefined);
+    expect(installedPack()).toContain('command = { "beachbar" }, boards = { "board", "saved" }');
   });
 });
 

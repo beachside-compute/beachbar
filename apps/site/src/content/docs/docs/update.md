@@ -32,4 +32,4 @@ bun install --frozen-lockfile
 - **Local:** Run the same dev command with the same port and `--persist-to` path, if one was configured. The default state is `packages/service/.wrangler/state` in this checkout. Keep the existing `.dev.vars` admin key.
 - **Cloudflare:** Run `bun run deploy` with the same account, Worker name, and deployment configuration. The existing Durable Objects and admin secret remain attached to that Worker.
 
-Run `beachbar status --board <saved-board-name>` to verify access to the existing board. Follow the release notes if the CLI needs an update too.
+Run `beachside board status --board <saved-board-name>` to verify access to the existing board. Follow the release notes if the CLI needs an update too.

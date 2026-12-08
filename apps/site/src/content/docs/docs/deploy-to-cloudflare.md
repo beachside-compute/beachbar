@@ -15,7 +15,7 @@ mkdir -p "$HOME/.local/share/beachbar"
 git clone --depth 1 --branch "$tag" https://github.com/beachside-compute/beachbar.git "$HOME/.local/share/beachbar/cloudflare"
 cd "$HOME/.local/share/beachbar/cloudflare"
 bun install --frozen-lockfile
-npm install -g @beachside/beachbar
+npm install -g @beachside/cli
 ```
 
 ## Deploy the Worker
@@ -32,13 +32,13 @@ Confirm the account and Worker you want to use before deploying. If you have acc
 bun run deploy
 ```
 
-On a fresh deployment the script generates `BEACHBAR_ADMIN_KEY`, stores it as a Worker secret, and logs the CLI in to the Worker as the default server. The script keeps an existing admin secret in place. If you're connecting to that Worker from a fresh machine, use the existing key with `beachbar login --url <worker-origin> --admin-key -` and supply the key on stdin.
+On a fresh deployment the script generates `BEACHBAR_ADMIN_KEY`, stores it as a Worker secret, and saves the Worker and key as the `default` server, which `beachside board` uses with `--server default`. The script keeps an existing admin secret in place. If you're connecting to that Worker from a fresh machine, use the existing key with `beachside board server add default --url <worker-origin> --admin-key -` and supply the key on stdin.
 
 ## Create a board
 
 ```sh
-beachbar board create my-board --server default --use
-beachbar status --board my-board
+beachside board create my-board --server default --use   # the default board from now on
+beachside board status
 ```
 
 Next, [connect a worker](/docs/quickstart/#connect-a-worker). To upgrade this deployment, [switch the existing checkout to a newer release](/docs/update/) and redeploy to the same Worker.

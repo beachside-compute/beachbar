@@ -113,23 +113,25 @@ const requireLine = 'require("beachbar")';
 
 const requireBlock = `${requireMarker}\n${requireLine}\n`;
 
-const defaultCommand = 'command = { "beachbar" }, boards = { "board", "saved" }';
+const defaultCommand = 'command = { "beachside", "board" }, boards = { "ls" }';
 
 if (!rexPack.includes(defaultCommand))
   throw new Error("beachbar.lua no longer sets the default command");
 
 /**
- * The pack as installed: it runs the CLI under the current command prefix (`beachside board` runs
- * `beachside board ...` and lists boards with `ls`).
+ * The pack as installed: it runs the CLI under the current command prefix. The pack runs
+ * `beachside board` by default; a checkout's own `beachbar` lists boards with `board saved`.
  */
 export function installedPack(): string {
   const prefix = commandPrefix();
-
-  if (prefix === "beachbar") return `${packMarker}\n${rexPack}`;
-
   const words = prefix.split(" ").map((word) => JSON.stringify(word));
 
-  return `${packMarker}\n${rexPack.replace(defaultCommand, `command = { ${words.join(", ")} }, boards = { "ls" }`)}`;
+  const command =
+    prefix === "beachbar"
+      ? 'command = { "beachbar" }, boards = { "board", "saved" }'
+      : `command = { ${words.join(", ")} }, boards = { "ls" }`;
+
+  return `${packMarker}\n${rexPack.replace(defaultCommand, command)}`;
 }
 
 type FileState = "current" | "outdated" | "missing" | "foreign";

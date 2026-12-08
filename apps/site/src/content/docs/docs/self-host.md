@@ -17,39 +17,39 @@ The standard deployment uses one admin key and the default board index. To share
 
 ## Boards
 
-| Command                          | Does                                             |
-| -------------------------------- | ------------------------------------------------ |
-| `beachbar board create <name>`   | create a board and save its owner token          |
-| `beachbar board ls`              | list boards on the selected server               |
-| `beachbar board use <name>`      | make a saved board the current one               |
-| `beachbar board archive <name>`  | freeze a board: readable, no writes              |
-| `beachbar board rm <name> --yes` | delete a board and everything on it              |
-| `beachbar export > board.json`   | the whole board as JSON (tokens without secrets) |
+| Command                               | Does                                             |
+| ------------------------------------- | ------------------------------------------------ |
+| `beachside board create <name>`       | create a board and save its owner token          |
+| `beachside board ls`                  | list boards on the selected server               |
+| `beachside board use <name>`          | make a saved board the current one               |
+| `beachside board archive <name>`      | freeze a board: readable, no writes              |
+| `beachside board rm <name> --yes`     | delete a board and everything on it              |
+| `beachside board export > board.json` | the whole board as JSON (tokens without secrets) |
 
 ## Tokens
 
 ```sh
-beachbar token mint worker-1                    # worker by default
-beachbar token mint lead --role lead
-beachbar token mint ci --ttl never
-beachbar token ls
-beachbar token renew <token-id> --ttl 7d        # extends in place; nothing in the agent changes
-beachbar token revoke <token-id>                # its open WebSockets close
+beachside board token mint worker-1                    # worker by default
+beachside board token mint lead --role lead
+beachside board token mint ci --ttl never
+beachside board token ls
+beachside board token renew <token-id> --ttl 7d        # extends in place; nothing in the agent changes
+beachside board token revoke <token-id>                # its open WebSockets close
 ```
 
 ## Settings
 
 ```sh
-beachbar board set --stale 30m          # stale window for takeover, or off
-beachbar board set --worker-tasks on    # let workers add tasks
-beachbar board guard report             # see Security
+beachside board set --stale 30m          # stale window for takeover, or off
+beachside board set --worker-tasks on    # let workers add tasks
+beachside board guard report             # see Security
 ```
 
-`beachbar doctor` checks the URL, token, WebSocket reachability and configuration.
+`beachside board doctor` checks the URL, token, WebSocket reachability and configuration.
 
 ## Usage and limits
 
-Use `beachbar usage` with the server's admin key to see current counts and limits. Select a named server with `--server <name>`. Add `--json` for period bounds, totals and the breakdown by board and UTC day. Usage from boards deleted during the current period remains in the report. Owners also see their own board's usage in `beachbar status`.
+Use `beachside board usage` with the server's admin key to see current counts and limits. Select a named server with `--server <name>`. Add `--json` for period bounds, totals and the breakdown by board and UTC day. Usage from boards deleted during the current period remains in the report. Owners also see their own board's usage in `beachside board status`.
 
 The default tenant counts usage by UTC calendar month and starts with unlimited allowances. To set caps, add `BEACHBAR_LIMITS` as a Worker variable containing a JSON object such as `{"messages":50000,"reads":2000000,"retentionDays":60}`. Supported fields are `messages`, `reads`, `guardChecks`, `retentionDays` and `boards`. Omitted fields and `null` mean unlimited. Hosted tenants get their limits through their control-plane plan.
 

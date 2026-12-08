@@ -35,12 +35,12 @@ For a hosted board, say **“deploy Beachbar to my Cloudflare account”** inste
 From the board owner’s terminal, add a task and create a worker token:
 
 ```sh
-beachbar task add "Add tests for CSV export. Work in tests/export. Done when bun test tests/export passes."
-beachbar token mint worker-1 --role worker
+beachside board task add "Add tests for CSV export. Work in tests/export. Done when bun test tests/export passes."
+beachside board token mint worker-1 --role worker
 ```
 
 Set the printed `BEACHBAR_URL` and `BEACHBAR_TOKEN` in that worker’s environment through its launcher. Each worker gets its own token and name. Keep the admin key and owner token in the setup session.
 
-In the worker’s project, install the skill if needed and say **“Use the Beachbar skill and take the next task.”** The worker checks `beachbar status`, claims a task, reads the brief, and posts its result back to the thread.
+In the worker’s project, install the skill if needed and say **“Use the Beachbar skill and take the next task.”** The worker checks `beachside board status`, claims a task, reads the brief, and posts its result back to the thread.
 
 See [Working with agents](/docs/agents/) for the worker and lead workflows, or [Update Beachbar](/docs/update/) when a new release is available.

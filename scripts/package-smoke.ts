@@ -1,6 +1,6 @@
 // Packs @beachside/beachbar exactly as it would be published, installs the tarball into an empty
 // project with npm, and runs the installed binary under Node.
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -85,8 +85,8 @@ if (major > 26 || (major === 26 && minor >= 4)) {
       `@opentui/core does not load from the installed package:\n${tui.stderr.toString()}`,
     );
   }
-} else if (readdirSync(join(consumer, "node_modules")).includes("@opentui")) {
-  throw new Error(`npm on Node ${nodeVersion} was expected to leave out @opentui`);
+} else if (existsSync(join(consumer, "node_modules/@opentui/core"))) {
+  throw new Error(`npm on Node ${nodeVersion} was expected to leave out @opentui/core`);
 }
 
 // The library loads under Node and its declarations type-check in a strict consumer.

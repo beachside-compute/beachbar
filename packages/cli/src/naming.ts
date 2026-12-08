@@ -39,7 +39,7 @@ const WORDS = [
 ];
 
 const MENTION = new RegExp(
-  `\\bbeachbar (board saved\\b|board |login\\b|(?=(?:${WORDS.join("|")})\\b))`,
+  `\\bbeachbar (board saved\\b|board |board\\b|login\\b|(?=(?:${WORDS.join("|")})\\b))`,
   "g",
 );
 
@@ -78,6 +78,8 @@ export function named(text: string): string {
       if (tail.startsWith("board saved")) return `${prefix} ls`;
 
       if (tail === "board ") return `${prefix} `;
+
+      if (tail === "board") return prefix;
 
       if (tail === "login") return `${prefix} server add <name>`;
 

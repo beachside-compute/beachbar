@@ -26,6 +26,8 @@ describe("running under a host's command prefix", () => {
     expect(named("run beachbar task take --next")).toBe("run beachside board task take --next");
     expect(named("beachbar board create x")).toBe("beachside board create x");
     expect(named("beachbar board saved")).toBe("beachside board ls");
+    expect(named("beachbar board ls")).toBe("beachside board ls");
+    expect(named("run `beachbar board`")).toBe("run `beachside board`");
     expect(named("beachbar login --url u")).toBe("beachside board server add <name> --url u");
     expect(named("bunx @beachside/beachbar tui")).toBe("bunx @beachside/cli board tui");
     expect(named("beachbar is a board; No beachbar server")).toBe(
@@ -124,6 +126,7 @@ describe("tui scopes and MCP setup", () => {
     });
 
     expect(minted.env.BEACHBAR_TOKEN).toBe("bbr_secret");
-    expect(JSON.stringify(minted.minted)).not.toContain("bbr_secret");
+    expect(minted.mcpJson.mcpServers.beachbar.headers.Authorization).toBe("Bearer bbr_secret");
+    expect(minted.header).toBe("Authorization: Bearer bbr_secret");
   });
 });

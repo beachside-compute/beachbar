@@ -68,17 +68,25 @@ if (missing.exitCode !== 5 || !missing.stderr.toString().includes("BEACHBAR_URL"
   throw new Error(`status without a board should exit 5 with a hint, got ${missing.exitCode}`);
 }
 
-// The watch's OpenTUI native library must resolve from the installed package under Bun.
-const tui = Bun.spawnSync(["bun", "-e", 'await import("@opentui/core"); console.log("ok")'], {
-  cwd: consumer,
-  stdout: "pipe",
-  stderr: "pipe",
-});
+// OpenTUI is optional and needs Node 26.4+, so npm leaves it out on older Node; `tui` asks for
+// Node 26.4+ or Bun there before it loads anything.
+const nodeVersion = run(["node", "-p", "process.versions.node"], consumer).trim();
+const [major = 0, minor = 0] = nodeVersion.split(".").map(Number);
 
-if (tui.stdout.toString().trim() !== "ok") {
-  throw new Error(
-    `@opentui/core does not load from the installed package:\n${tui.stderr.toString()}`,
-  );
+if (major > 26 || (major === 26 && minor >= 4)) {
+  const tui = Bun.spawnSync(["bun", "-e", 'await import("@opentui/core"); console.log("ok")'], {
+    cwd: consumer,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+  if (tui.stdout.toString().trim() !== "ok") {
+    throw new Error(
+      `@opentui/core does not load from the installed package:\n${tui.stderr.toString()}`,
+    );
+  }
+} else if (readdirSync(join(consumer, "node_modules")).includes("@opentui")) {
+  throw new Error(`npm on Node ${nodeVersion} was expected to leave out @opentui`);
 }
 
 // The library loads under Node and its declarations type-check in a strict consumer.

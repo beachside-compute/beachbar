@@ -115,6 +115,9 @@ const requireBlock = `${requireMarker}\n${requireLine}\n`;
 
 const defaultCommand = 'command = { "beachbar" }, boards = { "board", "saved" }';
 
+if (!rexPack.includes(defaultCommand))
+  throw new Error("beachbar.lua no longer sets the default command");
+
 /**
  * The pack as installed: it runs the CLI under the current command prefix (`beachside board` runs
  * `beachside board ...` and lists boards with `ls`).

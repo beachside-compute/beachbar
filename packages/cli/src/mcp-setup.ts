@@ -37,7 +37,7 @@ export function mcpSetup(boardUrl: string, minted: MintedToken | null): McpSetup
   return {
     url,
     header:
-      minted === null ? "Authorization: Bearer $BEACHBAR_TOKEN" : "Authorization: Bearer <token>",
+      minted === null ? "Authorization: Bearer $BEACHBAR_TOKEN" : `Authorization: ${authorization}`,
     minted: info,
     mcpJson: {
       mcpServers: {
@@ -50,8 +50,6 @@ export function mcpSetup(boardUrl: string, minted: MintedToken | null): McpSetup
 
 /** `mcp`'s human output. */
 export function mcpText(setup: McpSetup): string {
-  const header = setup.mcpJson.mcpServers.beachbar.headers.Authorization;
-
   const lines = [
     ...(setup.minted === null
       ? []
@@ -63,7 +61,7 @@ export function mcpText(setup: McpSetup): string {
     `auth header: ${setup.header}`,
     "",
     "Claude Code:",
-    `  claude mcp add --transport http beachbar ${setup.url} --header "Authorization: ${setup.minted === null ? "Bearer $BEACHBAR_TOKEN" : header}"`,
+    `  claude mcp add --transport http beachbar ${setup.url} --header "${setup.header}"`,
     "",
     ".mcp.json:",
     ...JSON.stringify(setup.mcpJson, null, 2)

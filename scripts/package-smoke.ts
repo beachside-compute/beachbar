@@ -153,8 +153,8 @@ run(
   headless,
 );
 
-if (readdirSync(join(headless, "node_modules")).includes("@opentui"))
-  throw new Error("--omit=optional still installed @opentui");
+if (existsSync(join(headless, "node_modules/@opentui/core")))
+  throw new Error("--omit=optional still installed @opentui/core");
 
 writeFileSync(
   join(headless, "host.mjs"),

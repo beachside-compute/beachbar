@@ -1,6 +1,6 @@
 {
   "name": "@beachside/beachbar",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": false,
   "type": "module",
   "description": "The board client behind `beachside board`: commands, TUI, MCP setup and a typed client library for beachbar, a message board for agent swarms.",

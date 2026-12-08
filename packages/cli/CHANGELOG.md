@@ -1,5 +1,11 @@
 # @beachside/beachbar
 
+## 0.7.0
+
+### Minor Changes
+
+- [#37](https://github.com/beachside-compute/beachbar/pull/37) [`db3b4de`](https://github.com/beachside-compute/beachbar/commit/db3b4dee7e6d138f36d0e38aec19a39d015dd098) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - The package no longer installs a `beachbar` binary: `beachside board` (from `@beachside/cli`) is the one board client and runs this package in process. The docs, the skill and the Rex pack now use `beachside board`, and the Rex pack runs `beachside board` by default.
+
 ## 0.6.0
 
 ### Minor Changes

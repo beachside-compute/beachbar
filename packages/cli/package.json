@@ -28,8 +28,10 @@
     "build": "bun scripts/build.ts"
   },
   "dependencies": {
-    "@opentui/core": "0.9.9",
     "zod": "4.6.6"
+  },
+  "optionalDependencies": {
+    "@opentui/core": "0.9.9"
   },
   "devDependencies": {
     "@beachside-internal/beachbar-protocol": "workspace:*",

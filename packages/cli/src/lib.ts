@@ -20,6 +20,13 @@ export type { Io } from "./context";
 
 export { run } from "./run";
 
+export type { RunOptions } from "./run";
+
+export { type McpSetup, mcpSetup, mcpText } from "./mcp-setup";
+
+/** Under Node, starts the CLI again with `--experimental-ffi` for the interactive tui. */
+export { relaunchForFfi } from "./watch/run";
+
 export { VERSION } from "./version";
 
 export {

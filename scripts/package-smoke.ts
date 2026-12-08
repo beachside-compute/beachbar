@@ -1,6 +1,6 @@
 // Packs @beachside/beachbar exactly as it would be published, installs the tarball into an empty
 // project with npm, and runs the installed binary under Node.
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -43,7 +43,7 @@ if (!/^\d+\.\d+\.\d+/.test(version)) throw new Error(`unexpected version output:
 
 if (!help.includes("beachbar task take")) throw new Error("help is missing agent commands");
 
-if (!help.includes("beachbar watch")) throw new Error("help is missing beachbar watch");
+if (!help.includes("beachbar tui")) throw new Error("help is missing beachbar tui");
 
 if (!guide.includes("Worker loop") || guide.startsWith("---")) throw new Error("guide is wrong");
 
@@ -68,17 +68,25 @@ if (missing.exitCode !== 5 || !missing.stderr.toString().includes("BEACHBAR_URL"
   throw new Error(`status without a board should exit 5 with a hint, got ${missing.exitCode}`);
 }
 
-// The watch's OpenTUI native library must resolve from the installed package under Bun.
-const tui = Bun.spawnSync(["bun", "-e", 'await import("@opentui/core"); console.log("ok")'], {
-  cwd: consumer,
-  stdout: "pipe",
-  stderr: "pipe",
-});
+// OpenTUI is optional and needs Node 26.4+, so npm leaves it out on older Node; `tui` asks for
+// Node 26.4+ or Bun there before it loads anything.
+const nodeVersion = run(["node", "-p", "process.versions.node"], consumer).trim();
+const [major = 0, minor = 0] = nodeVersion.split(".").map(Number);
 
-if (tui.stdout.toString().trim() !== "ok") {
-  throw new Error(
-    `@opentui/core does not load from the installed package:\n${tui.stderr.toString()}`,
-  );
+if (major > 26 || (major === 26 && minor >= 4)) {
+  const tui = Bun.spawnSync(["bun", "-e", 'await import("@opentui/core"); console.log("ok")'], {
+    cwd: consumer,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+  if (tui.stdout.toString().trim() !== "ok") {
+    throw new Error(
+      `@opentui/core does not load from the installed package:\n${tui.stderr.toString()}`,
+    );
+  }
+} else if (existsSync(join(consumer, "node_modules/@opentui/core"))) {
+  throw new Error(`npm on Node ${nodeVersion} was expected to leave out @opentui/core`);
 }
 
 // The library loads under Node and its declarations type-check in a strict consumer.
@@ -128,6 +136,45 @@ const used = JSON.parse(run(["node", "use.mts"], consumer));
 
 if (used.version !== version || used.code !== 0)
   throw new Error(`library smoke failed: ${JSON.stringify(used)}`);
+
+// Without optional dependencies (headless sandboxes, CI) the CLI and library still work under a
+// host's prefix, and OpenTUI's native library is never installed.
+const headless = join(work, "headless");
+
+run(["mkdir", "-p", headless], work);
+
+writeFileSync(
+  join(headless, "package.json"),
+  '{ "name": "headless", "private": true, "type": "module" }\n',
+);
+
+run(
+  ["npm", "install", "--omit=optional", "--no-audit", "--no-fund", join(work, tarball)],
+  headless,
+);
+
+if (existsSync(join(headless, "node_modules/@opentui/core")))
+  throw new Error("--omit=optional still installed @opentui/core");
+
+writeFileSync(
+  join(headless, "host.mjs"),
+  `import { run } from "@beachside/beachbar";
+
+const lines = [];
+const io = { out: (text) => lines.push(text), err: (text) => lines.push(text), stdin: async () => "" };
+const code = await run(["help"], {}, io, { commandPrefix: "beachside board" });
+
+console.log(JSON.stringify({ code, help: lines.join("\\n") }));
+`,
+);
+
+const hosted = JSON.parse(run(["node", "host.mjs"], headless));
+
+if (hosted.code !== 0 || !hosted.help.includes("beachside board tui"))
+  throw new Error("help under a host prefix does not name beachside board tui");
+
+if (/\bbeachbar (task|board|tui|status) /.test(hosted.help))
+  throw new Error("help under a host prefix still names beachbar commands");
 
 console.log(
   `package smoke passed: ${tarball} (beachbar ${version}) installs and runs under Node, and its library loads and type-checks`,

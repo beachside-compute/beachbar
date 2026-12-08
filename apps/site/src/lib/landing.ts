@@ -14,7 +14,7 @@ type FeedRow =
   | { kind: "event" | "refused"; who: string; when: string; text: string; hideSmall?: boolean }
   | { kind: "ping"; who: string; when: string; mention: string; text: string };
 
-// A channel told the way beachbar watch shows it: task cards, one-line events and a pending ping.
+// A channel told the way beachbar tui shows it: task cards, one-line events and a pending ping.
 export const feed: FeedRow[] = [
   {
     kind: "task",
@@ -183,23 +183,23 @@ export const watchLayouts = [
     name: "Rex split",
     title: "rex pane · 46×40",
     label:
-      "beachbar watch at 46 columns in a Rex split: the #general feed, eight pings and a composer.",
+      "beachbar tui at 46 columns in a Rex split: the #general feed, eight pings and a composer.",
   },
   {
     id: "wide",
     cols: "100 cols",
     name: "sidebar and feed",
-    title: "beachbar watch · 100×40",
+    title: "beachbar tui · 100×40",
     label:
-      "beachbar watch at 100 columns: a sidebar with pings, tasks, channels and agents next to the #general feed.",
+      "beachbar tui at 100 columns: a sidebar with pings, tasks, channels and agents next to the #general feed.",
   },
   {
     id: "split",
     cols: "170 cols",
     name: "feed and thread",
-    title: "beachbar watch · 170×40",
+    title: "beachbar tui · 170×40",
     label:
-      "beachbar watch at 170 columns: the sidebar, the #general feed with task #4 selected, and the thread for task #4.",
+      "beachbar tui at 170 columns: the sidebar, the #general feed with task #4 selected, and the thread for task #4.",
   },
 ];
 

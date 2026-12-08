@@ -1,5 +1,6 @@
 import { age, channelLabel } from "@beachside-internal/beachbar-protocol";
 
+import { cli } from "../naming";
 import { flat } from "./cells";
 import {
   type BoardSection,
@@ -208,7 +209,7 @@ export function stackedGroups(state: WatchState, now: number): Group[] {
       title: "Pings",
       tone: "ping",
       summary: `${pingLabel(snapshot, found.length)} waiting`,
-      empty: snapshot.more ? "More waiting · beachbar inbox" : "No waiting pings",
+      empty: snapshot.more ? `More waiting · ${cli("inbox")}` : "No waiting pings",
       rows: found.map((ping) => {
         const target = ping.target ?? undefined;
 

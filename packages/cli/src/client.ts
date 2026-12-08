@@ -262,14 +262,22 @@ export class BoardClient {
     readonly url: string,
     private readonly token: string,
     readonly sub: string | null,
+    /** Who is watching, when the token changes from run to run; see `RunOptions.watchScopeKey`. */
+    private readonly scopeKey: string | null = null,
   ) {
     this.http = new HttpClient(url.replace(/\/+$/, ""), token, sub);
   }
 
-  /** A local watch can be reused only with the same board and credentials. */
+  /** A local tui can be reused only with the same board and credentials (or watcher). */
   watchScope(): string {
     return createHash("sha256")
-      .update(JSON.stringify([this.url.replace(/\/+$/, ""), this.token, this.sub]))
+      .update(
+        JSON.stringify([
+          this.url.replace(/\/+$/, ""),
+          this.scopeKey === null ? this.token : `key:${this.scopeKey}`,
+          this.sub,
+        ]),
+      )
       .digest("hex");
   }
 

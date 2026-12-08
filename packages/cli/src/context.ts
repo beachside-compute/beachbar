@@ -1,5 +1,7 @@
 import { BoardError } from "@beachside-internal/beachbar-protocol";
 
+import type { RunOptions } from "./run";
+
 import { AdminClient, BoardClient, originOf } from "./client";
 import {
   type Config,
@@ -29,6 +31,7 @@ export class Context {
     readonly env: Environment,
     readonly io: Io,
     readonly options: GlobalOptions,
+    readonly host: RunOptions = {},
   ) {}
 
   now(): number {
@@ -36,11 +39,20 @@ export class Context {
   }
 
   config(): Config {
-    return loadConfig(this.env);
+    return this.host.config?.load() ?? loadConfig(this.env);
   }
 
   save(config: Config): string {
-    return saveConfig(this.env, config);
+    if (this.host.config === undefined) return saveConfig(this.env, config);
+
+    if (this.host.config.save === undefined)
+      throw new BoardError(
+        "INVALID",
+        "config_read_only",
+        "This command cannot change the config here.",
+      );
+
+    return this.host.config.save(config);
   }
 
   /** The board in use: environment first (inside a sandbox), then `--board`, then the config. */
@@ -52,12 +64,17 @@ export class Context {
     if (this.options.board === null && url !== null && token !== null) {
       originOf(url);
 
-      return new BoardClient(url, token, sub);
+      return new BoardClient(url, token, sub, this.host.watchScopeKey);
     }
 
     const saved = this.savedBoard();
 
-    return new BoardClient(saved.url, resolveSecret(saved.token, this.env), sub);
+    return new BoardClient(
+      saved.url,
+      resolveSecret(saved.token, this.env),
+      sub,
+      this.host.watchScopeKey,
+    );
   }
 
   savedBoard(): SavedBoard {

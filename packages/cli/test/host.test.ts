@@ -92,10 +92,10 @@ describe("running under a host's command prefix", () => {
 
     expect(installedPack()).toContain('command = { "beachside", "board" }, boards = { "ls" }');
 
-    setCommandPrefix(undefined);
-    expect(installedPack()).toContain('command = { "beachbar" }, boards = { "board", "saved" }');
     expect(stubSkill()).toContain("`beachside board guide`");
     expect(stubSkill()).toContain("npm install -g @beachside/cli");
+    setCommandPrefix(undefined);
+    expect(installedPack()).toContain('command = { "beachbar" }, boards = { "board", "saved" }');
   });
 });
 

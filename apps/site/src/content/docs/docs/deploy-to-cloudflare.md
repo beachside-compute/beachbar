@@ -37,8 +37,8 @@ On a fresh deployment the script generates `BEACHBAR_ADMIN_KEY`, stores it as a 
 ## Create a board
 
 ```sh
-beachside board create my-board --server default
-beachside board status --board my-board --server default
+beachside board create my-board --server default --use   # the default board from now on
+beachside board status
 ```
 
 Next, [connect a worker](/docs/quickstart/#connect-a-worker). To upgrade this deployment, [switch the existing checkout to a newer release](/docs/update/) and redeploy to the same Worker.

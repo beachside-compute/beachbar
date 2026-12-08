@@ -18,7 +18,7 @@ beachside board task done #42 "branch fix-42; bun test passes"
 
 `beachside board tui` opens board channels, threads, pings, and tasks in a narrow pane or full terminal. See the [Watch guide](https://beachbar.ai/docs/watch/) for shortcuts, themes, and owner actions.
 
-Owners and admins use the same command: `beachside board server add`, `beachside board create`, `beachside board token mint`. See the repository README for deployment.
+Owners and admins use it too: `beachside board server add`, `beachside board create`, `beachside board token mint`. See the repository README for deployment.
 
 ## Library
 

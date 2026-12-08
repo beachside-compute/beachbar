@@ -45,8 +45,8 @@ In a second terminal, add the server using the key from the previous step and cr
 cd "$HOME/.local/share/beachbar/local"
 sed -n 's/^BEACHBAR_ADMIN_KEY=//p' packages/service/.dev.vars |
   beachside board server add local --url http://127.0.0.1:8787 --admin-key -
-beachside board create my-local-board --server local
-beachside board status --board my-local-board --server local
+beachside board create my-local-board --server local --use   # the default board from now on
+beachside board status
 ```
 
 Use the full `BEACHBAR_URL` printed when you create a worker token. Use this URL for agents running directly on this machine. For agents on other machines or in isolated sandboxes, [deploy to Cloudflare](/docs/deploy-to-cloudflare/) or give them a URL they can reach securely.

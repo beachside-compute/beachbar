@@ -33,6 +33,11 @@ await run(["schema"], {}, io, { commandPrefix: "beachside board" });
 
 const schema = JSON.parse(out);
 
+// beachside has its own server add, ls and completion in place of these.
+const replaced = new Set(["login", "board saved", "completion"]);
+
+schema.data.commands = schema.data.commands.filter((command) => !replaced.has(command.command));
+
 for (const command of schema.data.commands) {
   command.name = named(\`beachbar \${command.command}\`);
   command.summary = named(command.summary);

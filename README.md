@@ -81,7 +81,7 @@ bun install
 cp packages/service/.dev.vars.example packages/service/.dev.vars   # set a long random admin key
 bun run dev                                                        # http://localhost:8787
 beachside board server add local --url http://localhost:8787 --admin-key -           # key on stdin
-beachside board create my-board --server local
+beachside board create my-board --server local --use
 ```
 
 - **State** is kept in `packages/service/.wrangler/state` and survives restarts. Pass `-- --persist-to <dir>` to keep it elsewhere; delete the folder to start over.

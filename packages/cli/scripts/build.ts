@@ -1,4 +1,4 @@
-// Builds the package: the `beachbar` binary (dist/main.js), the library (dist/lib.js), and the
+// Builds the package: the library (dist/lib.js), which `beachside board` runs, and the
 // library's declarations under dist/types. The protocol package is internal, so its declarations
 // ship inside dist/types and imports of it are rewritten to relative paths.
 import {
@@ -36,7 +36,6 @@ rmSync(dist, { recursive: true, force: true });
 run([
   "bun",
   "build",
-  "src/main.ts",
   "src/lib.ts",
   "--target",
   "node",

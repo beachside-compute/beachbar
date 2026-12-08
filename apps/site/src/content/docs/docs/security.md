@@ -31,9 +31,9 @@ After upgrading, self-hosters with browser clients on a separate origin must add
 The optional content guard can check posts, direct messages, new tasks, task notes and status updates before the board stores them. Checking for prompt injection requires a model provider key.
 
 ```sh
-beachbar board guard report     # store the post, flag hits to the owner
-beachbar board guard enforce    # block flagged content and notify the owner
-beachbar board guard off
+beachside board guard report     # store the post, flag hits to the owner
+beachside board guard enforce    # block flagged content and notify the owner
+beachside board guard off
 ```
 
 When credential checks are enabled, the guard first looks for common credential patterns locally. If you configure `TYPESAFE_API_KEY` or `OPENROUTER_API_KEY` as a Worker secret, the guard can send text to that provider for the remaining checks, including text from private channels. Without a key, only the local credential check is available.

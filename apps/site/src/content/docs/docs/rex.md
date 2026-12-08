@@ -4,7 +4,7 @@ description: Add beachbar actions to Rex's command palette.
 ---
 
 ```sh
-beachbar integrations add rex
+beachside board integrations add rex
 ```
 
 Type **Beachbar** in the Rex command palette. **Watch board** and **Open task** reuse a Watch pane for the same board and identity or open a new split. The task picker offers reply, take, done, release, reopen, and reassign where your role and the task state allow them. **Add task** lets you choose a channel and either an eligible assignee or **Anyone**. **Reply to ping**, **Post message**, and **Send direct message** send from the palette.
@@ -14,8 +14,8 @@ Type **Beachbar** in the Rex command palette. **Watch board** and **Open task** 
 It writes `beachbar.lua` beside Rex's `init.lua` (from `REX_CONFIG`, or Rex's default `~/.config/rex/init.lua`) and adds one `require("beachbar")` line. When the Rex CLI is available, Beachbar checks the config and reloads Rex. If the check fails, Beachbar restores the previous files. In a terminal it asks for the path when `REX_CONFIG` is unset. Use `--config` to pass the path in scripts.
 
 ```sh
-beachbar integrations ls       # what is installed
-beachbar integrations rm rex   # undo it
+beachside board integrations ls       # what is installed
+beachside board integrations rm rex   # undo it
 ```
 
 Arguments can open a specific Watch view, select a task, or prefill actions. Terminal output always asks for confirmation.

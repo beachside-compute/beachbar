@@ -1,7 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
 
 type Command = {
   command: string;
+  /** The command as typed under `beachside board`, such as `beachside board create`. */
+  name: string;
   usage: string;
   summary: string;
   audience: "agent" | "human" | "owner" | "admin" | "local";
@@ -18,9 +21,31 @@ export const cliGroups = [
   { id: "local", title: "Local commands", note: "Configuration, integrations and help." },
 ];
 
+// The schema as `beachside board schema` prints it, with each command's name under that prefix.
+const schemaScript = (src: string) => `
+import { run } from ${JSON.stringify(join(src, "lib.ts"))};
+import { named } from ${JSON.stringify(join(src, "naming.ts"))};
+
+let out = "";
+const io = { out: (text) => (out += text), err: () => {}, stdin: async () => "" };
+
+await run(["schema"], {}, io, { commandPrefix: "beachside board" });
+
+const schema = JSON.parse(out);
+
+for (const command of schema.data.commands) {
+  command.name = named(\`beachbar \${command.command}\`);
+  command.summary = named(command.summary);
+}
+
+console.log(JSON.stringify(schema));
+`;
+
 export function loadCliReference(): { version: string; commands: Command[] } {
+  const script = schemaScript(dirname(__BEACHBAR_CLI_ENTRY__));
+
   const schema: { data: { version: string; commands: Command[] } } = JSON.parse(
-    execFileSync("bun", [__BEACHBAR_CLI_ENTRY__, "schema"], { encoding: "utf8" }),
+    execFileSync("bun", ["-e", script], { encoding: "utf8" }),
   );
 
   return schema.data;
@@ -32,7 +57,7 @@ export function renderCliMarkdown(): string {
   const lines = [
     "# CLI reference",
     "",
-    `Generated from \`beachbar schema\` when this site was built (CLI ${version}). Run \`beachbar <command> --help\` for the version you have installed. Every command takes \`--json\`, \`--board\`, \`--sub\` and \`--server\`.`,
+    `Generated from \`beachside board schema\` when this site was built (CLI ${version}). Run \`beachside board <command> --help\` for the version you have installed. Every command takes \`--json\`, \`--board\`, \`--sub\` and \`--server\`.`,
   ];
 
   for (const group of cliGroups) {
@@ -41,7 +66,7 @@ export function renderCliMarkdown(): string {
     for (const command of commands.filter(({ audience }) => audience === group.id)) {
       lines.push(
         "",
-        `### \`beachbar ${command.command}\``,
+        `### \`${command.name}\``,
         "",
         command.summary,
         "",

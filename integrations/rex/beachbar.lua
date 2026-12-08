@@ -1,6 +1,6 @@
 -- beachbar actions for Rex (https://www.superlogical.com/rex).
 --
--- Install: `beachbar integrations add rex` does the steps below and reloads Rex. By hand: copy
+-- Install: `beachside board integrations add rex` does the steps below and reloads Rex. By hand: copy
 -- this file next to your Rex config (~/.config/rex/beachbar.lua), add
 --   require("beachbar")
 -- to ~/.config/rex/init.lua, and run `rex config reload`. Delete the file and the line to remove it.
@@ -18,7 +18,7 @@
 --   rex.bind("ctrl+b>b", "beachbar_watch")
 
 -- `command` is the CLI and the words before each command; `boards` lists the saved boards.
-local M = { command = { "beachbar" }, boards = { "board", "saved" }, board = nil, env = nil }
+local M = { command = { "beachside", "board" }, boards = { "ls" }, board = nil, env = nil }
 
 -- The CLI's words, then `args`. An older config's `M.bin` still names the binary.
 local function cli(args)

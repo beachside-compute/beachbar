@@ -33,31 +33,48 @@ writeFileSync(join(consumer, "package.json"), '{ "name": "consumer", "private": 
 
 run(["npm", "install", "--no-audit", "--no-fund", join(work, tarball)], consumer);
 
-const bin = join(consumer, "node_modules/.bin/beachbar");
+// The package ships no binary: `beachside board` runs its CLI through `run()`, as this host does.
+if (existsSync(join(consumer, "node_modules/.bin/beachbar")))
+  throw new Error("the package still installs a beachbar binary");
+
+writeFileSync(
+  join(consumer, "board.mjs"),
+  `import { run } from "@beachside/beachbar";
+
+const io = {
+  out: (text) => console.log(text),
+  err: (text) => console.error(text),
+  stdin: async () => "",
+};
+
+process.exitCode = await run(process.argv.slice(2), process.env, io, {
+  commandPrefix: "beachside board",
+});
+`,
+);
+
+const bin = join(consumer, "board.mjs");
 const version = run(["node", bin, "version"], consumer).trim();
-const help = run([bin, "help"], consumer);
-const guide = run([bin, "guide"], consumer);
-const schema = JSON.parse(run([bin, "schema"], consumer));
+const help = run(["node", bin, "help"], consumer);
+const guide = run(["node", bin, "guide"], consumer);
+const schema = JSON.parse(run(["node", bin, "schema"], consumer));
 
 if (!/^\d+\.\d+\.\d+/.test(version)) throw new Error(`unexpected version output: ${version}`);
 
-if (!help.includes("beachbar task take")) throw new Error("help is missing agent commands");
+if (!help.includes("beachside board task take")) throw new Error("help is missing agent commands");
 
-if (!help.includes("beachbar tui")) throw new Error("help is missing beachbar tui");
+if (!help.includes("beachside board tui")) throw new Error("help is missing beachside board tui");
 
 if (!guide.includes("Worker loop") || guide.startsWith("---")) throw new Error("guide is wrong");
 
-if (!run([bin, "completion", "zsh"], consumer).startsWith("#compdef beachbar"))
-  throw new Error("completion zsh printed no script");
-
-if (!run([bin, "integrations", "ls"], consumer).includes("rex"))
+if (!run(["node", bin, "integrations", "ls"], consumer).includes("rex"))
   throw new Error("integrations ls does not list rex");
 
 if (!Array.isArray(schema.data.commands) || schema.data.commands.length < 20) {
   throw new Error("schema lists too few commands");
 }
 
-const missing = Bun.spawnSync([bin, "status"], {
+const missing = Bun.spawnSync(["node", bin, "status"], {
   cwd: consumer,
   env: { PATH: process.env.PATH ?? "", HOME: work },
   stdout: "pipe",

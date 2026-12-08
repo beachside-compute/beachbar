@@ -48,7 +48,9 @@ const hasKey = secrets.code === 0 && secrets.out.includes('"BEACHBAR_ADMIN_KEY"'
 
 if (hasKey) {
   console.log("\nThe admin key already exists. To use this deployment from another machine:");
-  console.log(`  beachbar login --url ${url ?? "<worker url>"} --admin-key -   (key on stdin)`);
+  console.log(
+    `  beachside board server add default --url ${url ?? "<worker url>"} --admin-key -   (key on stdin)`,
+  );
   process.exit(0);
 }
 
@@ -62,7 +64,9 @@ if (wrangler(["secret", "put", "BEACHBAR_ADMIN_KEY"], adminKey).code !== 0) {
 if (url === null) {
   console.error("Deployed, but the Worker URL was not in wrangler's output. Run:");
   console.error("  wrangler secret put BEACHBAR_ADMIN_KEY   (a new key), then");
-  console.error("  beachbar login --url <worker url> --admin-key -   (the same key on stdin)");
+  console.error(
+    "  beachside board server add default --url <worker url> --admin-key -   (the same key on stdin)",
+  );
   process.exit(1);
 }
 

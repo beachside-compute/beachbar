@@ -39,7 +39,7 @@ const WORDS = [
 ];
 
 const MENTION = new RegExp(
-  `\\bbeachbar (board saved\\b|board |board\\b|login\\b|(?=(?:${WORDS.join("|")})\\b))`,
+  `\\bbeachbar (board saved\\b|board |board\\b|login\\b|completion\\b|(?=(?:${WORDS.join("|")})\\b))`,
   "g",
 );
 
@@ -63,7 +63,7 @@ export function cli(words: string): string {
 /**
  * Rewrites `beachbar <command>` mentions for the current prefix. Under a host prefix, board
  * management (`beachbar board create`) loses its `board` word, `board saved` is the host's `ls`,
- * and `login` is the host's `server add`.
+ * `login` is the host's `server add`, and `completion` is the host's own.
  */
 export function named(text: string): string {
   if (prefix === DEFAULT_PREFIX) return text;
@@ -82,6 +82,9 @@ export function named(text: string): string {
       if (tail === "board") return prefix;
 
       if (tail === "login") return `${prefix} server add <name>`;
+
+      // Completion belongs to the host's own command, not to its board subcommand.
+      if (tail === "completion") return `${prefix.split(" ")[0]} completion`;
 
       return `${prefix} `;
     });

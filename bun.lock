@@ -36,7 +36,6 @@
         "beachbar": "./dist/main.js",
       },
       "dependencies": {
-        "@opentui/core": "0.9.9",
         "zod": "4.6.6",
       },
       "devDependencies": {
@@ -45,6 +44,9 @@
         "@modelcontextprotocol/sdk": "1.32.2",
         "@types/node": "22.20.5",
         "string-width": "7.2.0",
+      },
+      "optionalDependencies": {
+        "@opentui/core": "0.9.9",
       },
     },
     "packages/protocol": {

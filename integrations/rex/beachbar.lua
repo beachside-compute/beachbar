@@ -7,9 +7,9 @@
 --
 -- Settings, after the require line if you need them:
 --   local beachbar = require("beachbar")
---   beachbar.bin = "/opt/homebrew/bin/beachbar"   -- when Rex's PATH does not have beachbar
+--   beachbar.command = { "/opt/homebrew/bin/beachside", "board" }   -- when Rex's PATH lacks it
 --   beachbar.board = "api-backend"                -- a saved board; default: the current one
---   beachbar.env = { BEACHBAR_CONFIG = "..." }     -- extra environment for beachbar
+--   beachbar.env = { BEACHSIDE_CONFIG = "..." }    -- extra environment for the CLI
 --
 -- The actions appear in the command palette under "Beachbar". Optional bindings:
 --   rex.bind("alt+cmd+b", "beachbar_watch")
@@ -17,14 +17,30 @@
 --   rex.bind("alt+cmd+p", "beachbar_watch", { view = "pings" })
 --   rex.bind("ctrl+b>b", "beachbar_watch")
 
-local M = { bin = "beachbar", board = nil, env = nil }
+-- `command` is the CLI and the words before each command; `boards` lists the saved boards.
+local M = { command = { "beachbar" }, boards = { "board", "saved" }, board = nil, env = nil }
+
+-- The CLI's words, then `args`. An older config's `M.bin` still names the binary.
+local function cli(args)
+  local words = {}
+
+  if M.bin ~= nil then
+    table.insert(words, M.bin)
+  else
+    for _, word in ipairs(M.command) do table.insert(words, word) end
+  end
+
+  for _, arg in ipairs(args) do table.insert(words, arg) end
+
+  return words
+end
 
 local CATEGORY = "Beachbar"
 local TERMINAL = "com.superlogical.terminal"
 
--- Runs beachbar with --json and returns its `data`, or raises its error message.
+-- Runs the CLI with --json and returns its `data`, or raises its error message.
 local function call(args, stdin)
-  local argv = { M.bin, "--json" }
+  local argv = cli({ "--json" })
 
   if M.board ~= nil then
     table.insert(argv, "--board")
@@ -36,7 +52,7 @@ local function call(args, stdin)
   -- A Rex action has 30 seconds, and the task picker can run three commands.
   local result, err = rex.exec(argv, { env = M.env, stdin = stdin, timeout = 8 })
 
-  if result == nil then error("cannot run " .. M.bin .. ": " .. tostring(err), 0) end
+  if result == nil then error("cannot run " .. argv[1] .. ": " .. tostring(err), 0) end
   if result.timed_out then error("beachbar " .. args[1] .. " timed out", 0) end
 
   local answer = rex.json.decode(result.stdout)
@@ -52,9 +68,9 @@ local function call(args, stdin)
   return answer.data
 end
 
--- The shell command that runs beachbar with the configured board.
+-- The shell command that runs the CLI with the configured board.
 local function command(args)
-  local words = { M.bin }
+  local words = cli({})
 
   if M.board ~= nil then
     table.insert(words, "--board")
@@ -108,10 +124,10 @@ local function watch_blocks(ctx)
   return nearby
 end
 
--- Navigate a running watch for this board or open it beside the invoking pane.
+-- Navigate a running tui for this board or open it beside the invoking pane.
 local function watch(ctx, target)
-  local args = { "watch" }
-  local navigation = { "watch", "navigate" }
+  local args = { "tui" }
+  local navigation = { "tui", "navigate" }
   local flag
   local value
 
@@ -741,10 +757,10 @@ rex.action{
   run = function()
     local items = {}
 
-    for _, saved in ipairs(call({ "board", "saved" }).boards) do
+    for _, saved in ipairs(call(M.boards).boards) do
       local current = M.board == saved.name or (M.board == nil and saved.current)
 
-      table.insert(items, { id = saved.name, title = saved.name, subtitle = saved.agent, detail = current and "Current" or nil })
+      table.insert(items, { id = saved.name, title = saved.name, subtitle = saved.agent or saved.source, detail = current and "Current" or nil })
     end
 
     if #items == 0 then

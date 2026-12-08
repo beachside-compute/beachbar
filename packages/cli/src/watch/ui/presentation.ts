@@ -9,7 +9,7 @@ import {
 
 import { cells, clip, flat, take } from "../cells";
 import type { OverlayAction, WatchCommand } from "../commands";
-import { SIGNED_OUT } from "../compact";
+import { fitSignedOut } from "../compact";
 import { layoutFor, windowStart } from "../layout";
 import { taskDetails, type PaneContent } from "../content";
 import { author, clock, messageBody, plainSummary } from "../content-format";
@@ -226,7 +226,7 @@ export function statusBar(
   const connection = CONNECTION[state.connection];
 
   if (state.connection === "signed-out") {
-    return line(span(cells(SIGNED_OUT[0]) <= width ? SIGNED_OUT[0] : SIGNED_OUT[1], "error"));
+    return line(span(fitSignedOut(width), "error"));
   }
 
   const readOnly = status !== undefined && !writable(status);

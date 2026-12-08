@@ -9,7 +9,7 @@ import { constrainPaneSelections } from "./ui/pointer";
 import { themeColor } from "./ui/styled";
 import { WatchWorkspace } from "./ui/workspace";
 
-/** OpenTUI, loaded only when `beachbar watch` runs. */
+/** OpenTUI, loaded only when `beachbar tui` runs. */
 export type OpenTui = typeof import("@opentui/core");
 
 export interface Mounted {

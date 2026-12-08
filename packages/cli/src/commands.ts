@@ -79,6 +79,7 @@ import {
   WatchView,
   navigateWatch,
 } from "./watch/control";
+import { mcpNext, mcpSetup, mcpText } from "./mcp-setup";
 import { ONCE_WIDTH, relaunchForFfi, watch, watchOnce } from "./watch/run";
 import { BUILT_IN_THEMES, loadTheme } from "./watch/theme";
 
@@ -1041,8 +1042,8 @@ function watchTarget(input: Input): WatchTarget {
 }
 
 const watchCommand: CommandSpec = {
-  path: ["watch"],
-  usage: `beachbar watch ${WATCH_TARGET_USAGE} [--theme <name|path>] [--no-mouse] [--once]`,
+  path: ["tui"],
+  usage: `beachbar tui ${WATCH_TARGET_USAGE} [--theme <name|path>] [--no-mouse] [--once]`,
   summary:
     "Watch a board in an interactive terminal. Owners can post and manage tasks. Other tokens open it read-only.",
   audience: "human",
@@ -1068,27 +1069,27 @@ const watchCommand: CommandSpec = {
     // A dumb terminal cannot draw the full-screen view; it gets the plain frame instead.
     if (flag(input, "once") || context.env.TERM === "dumb") {
       if (thread !== null)
-        throw usage("--thread needs an interactive watch", ["beachbar read #<id>"]);
+        throw usage("--thread needs the interactive tui", ["beachbar read #<id>"]);
 
-      if (place !== undefined) throw usage("--view and --channel need an interactive watch");
+      if (place !== undefined) throw usage("--view and --channel need the interactive tui");
 
       const frame = await watchOnce(board);
 
       return ok({ frame, width: ONCE_WIDTH }, frame, [
-        "beachbar watch   (live, in a terminal)",
+        "beachbar tui   (live, in a terminal)",
         "beachbar inbox --peek",
       ]);
     }
 
     if (!process.stdout.isTTY || !process.stdin.isTTY) {
-      throw usage("beachbar watch needs a terminal", ["beachbar watch --once", "beachbar tail"]);
+      throw usage("beachbar tui needs a terminal", ["beachbar tui --once", "beachbar tail"]);
     }
 
     // NO_COLOR (https://no-color.org) asks for no colour; a theme named on the command line wins.
     const noColor = (context.env.NO_COLOR ?? "") !== "";
     const configured = noColor ? "mono" : context.config().watch.theme;
     const theme = loadTheme(text(input, "theme") ?? configured, context.env);
-    const relaunched = await relaunchForFfi();
+    const relaunched = await relaunchForFfi(context.env);
 
     if (relaunched !== null) return { data: null, text: "", next: [], exitCode: relaunched };
 
@@ -1099,9 +1100,9 @@ const watchCommand: CommandSpec = {
 };
 
 const watchNavigateCommand: CommandSpec = {
-  path: ["watch", "navigate"],
-  usage: `beachbar watch navigate <rex-block-id>... ${WATCH_TARGET_USAGE}`,
-  summary: "Navigate the first running watch for this board in the specified Rex panes.",
+  path: ["tui", "navigate"],
+  usage: `beachbar tui navigate <rex-block-id>... ${WATCH_TARGET_USAGE}`,
+  summary: "Navigate the first running tui for this board in the specified Rex panes.",
   audience: "local",
   flags: watchTargetFlags,
   run: async (context, input) => {
@@ -1114,7 +1115,7 @@ const watchNavigateCommand: CommandSpec = {
 
     return ok(
       { blockId },
-      blockId === null ? "No matching Beachbar watch is running." : `Navigated ${blockId}`,
+      blockId === null ? "No matching Beachbar tui is running." : `Navigated ${blockId}`,
     );
   },
 };
@@ -1625,7 +1626,10 @@ const localCommands: CommandSpec[] = [
 
       if (channel === null) throw usage("--channel is required");
 
-      const { body } = previewRexOutput(await context.io.stdin(), context.env);
+      const { body } = previewRexOutput(await context.io.stdin(), context.env, () =>
+        context.config(),
+      );
+
       const board = context.board();
 
       await verifyRexTarget(board, input);
@@ -1648,7 +1652,9 @@ const localCommands: CommandSpec[] = [
       if (input.args.length !== 1 || input.args[0] !== "-")
         throw usage("pass the excerpt on stdin");
 
-      const output = previewRexOutput(await context.io.stdin(), context.env);
+      const output = previewRexOutput(await context.io.stdin(), context.env, () =>
+        context.config(),
+      );
 
       return ok(output, output.body);
     },
@@ -1745,29 +1751,42 @@ const localCommands: CommandSpec[] = [
   },
   {
     path: ["mcp"],
-    usage: "beachbar mcp",
+    usage: "beachbar mcp [agent] [--role worker|lead|observer] [--ttl 8h]",
     summary:
-      "Print how to add this board as a remote MCP server. The token stays in the environment.",
+      "Print how to add this board as a remote MCP server. With an agent name, the owner mints that agent a token and prints a ready .mcp.json.",
     audience: "local",
-    flags: {},
-    run: async (context) => {
+    flags: {
+      role: { type: "string", description: "With an agent: worker (default), lead or observer." },
+      ttl: { type: "string", description: "With an agent: lifetime such as 8h (default 7d)." },
+    },
+    run: async (context, input) => {
       const board = context.board();
-      const url = `${board.url}/mcp`;
+      const agent = input.args[0];
 
-      const lines = [
-        `MCP endpoint: ${url}`,
-        `auth header: Authorization: Bearer $BEACHBAR_TOKEN`,
-        "",
-        "Claude Code:",
-        `  claude mcp add --transport http beachbar ${url} --header "Authorization: Bearer $BEACHBAR_TOKEN"`,
-        "",
-        "Generic JSON config:",
-        `  { "type": "http", "url": "${url}", "headers": { "Authorization": "Bearer \${BEACHBAR_TOKEN}" } }`,
-        "",
-        "Subagents add their name as the sub argument on each tool, or a Beachbar-Sub header.",
-      ];
+      if (agent === undefined) {
+        if (text(input, "role") !== undefined || text(input, "ttl") !== undefined)
+          throw usage("--role and --ttl need an agent name", [
+            "beachbar mcp <agent> --role worker",
+          ]);
 
-      return ok({ url, header: "Authorization: Bearer $BEACHBAR_TOKEN" }, lines.join("\n"));
+        const setup = mcpSetup(board.url, null);
+
+        return ok(setup, mcpText(setup), mcpNext(setup));
+      }
+
+      const role = Role.safeParse(text(input, "role") ?? "worker");
+
+      if (!role.success || role.data === "owner") throw usage("--role is worker, lead or observer");
+
+      const minted = await board.mint(
+        agentArg(agent),
+        role.data,
+        parseTtl(text(input, "ttl"), 7 * DAY),
+      );
+
+      const setup = mcpSetup(board.url, minted);
+
+      return ok(setup, mcpText(setup), mcpNext(setup));
     },
   },
   {

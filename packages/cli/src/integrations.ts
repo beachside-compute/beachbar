@@ -5,8 +5,9 @@ import { delimiter, dirname, join } from "node:path";
 
 import { BoardError, MAX_BODY_BYTES, TOKEN_PREFIX } from "@beachside-internal/beachbar-protocol";
 
-import { type Environment, loadConfig, resolveSecret } from "./config";
+import { type Config, type Environment, loadConfig, resolveSecret } from "./config";
 import { nonEmpty } from "./context";
+import { commandPrefix } from "./naming";
 import { safeText, take } from "./watch/cells";
 import rexPack from "../../../integrations/rex/beachbar.lua" with { type: "text" };
 
@@ -23,11 +24,11 @@ export const REX_BINDINGS = [
   'rex.bind("ctrl+b>b", "beachbar_watch")',
 ];
 
-function rexOutputSecrets(env: Environment): string[] {
-  let config: ReturnType<typeof loadConfig>;
+function rexOutputSecrets(env: Environment, load: () => Config): string[] {
+  let config: Config;
 
   try {
-    config = loadConfig(env);
+    config = load();
   } catch {
     throw new BoardError(
       "INVALID",
@@ -57,7 +58,11 @@ function rexOutputSecrets(env: Environment): string[] {
 }
 
 /** Prepare exactly the text the Rex preview will send, without terminal controls or credentials. */
-export function previewRexOutput(raw: string, env: Environment) {
+export function previewRexOutput(
+  raw: string,
+  env: Environment,
+  load: () => Config = () => loadConfig(env),
+) {
   const body = safeText(raw).trim();
   const boardToken = new RegExp(`${TOKEN_PREFIX}[A-Za-z0-9_-]{43}`);
 
@@ -69,7 +74,7 @@ export function previewRexOutput(raw: string, env: Environment) {
 
   if (
     boardToken.test(body) ||
-    rexOutputSecrets(env).some(
+    rexOutputSecrets(env, load).some(
       (secret) => body.includes(secret) || body.includes(JSON.stringify(secret).slice(1, -1)),
     )
   )
@@ -108,7 +113,21 @@ const requireLine = 'require("beachbar")';
 
 const requireBlock = `${requireMarker}\n${requireLine}\n`;
 
-export const installedPack = `${packMarker}\n${rexPack}`;
+const defaultCommand = 'command = { "beachbar" }, boards = { "board", "saved" }';
+
+/**
+ * The pack as installed: it runs the CLI under the current command prefix (`beachside board` runs
+ * `beachside board ...` and lists boards with `ls`).
+ */
+export function installedPack(): string {
+  const prefix = commandPrefix();
+
+  if (prefix === "beachbar") return `${packMarker}\n${rexPack}`;
+
+  const words = prefix.split(" ").map((word) => JSON.stringify(word));
+
+  return `${packMarker}\n${rexPack.replace(defaultCommand, `command = { ${words.join(", ")} }, boards = { "ls" }`)}`;
+}
 
 type FileState = "current" | "outdated" | "missing" | "foreign";
 
@@ -156,7 +175,7 @@ async function readOrNull(path: string): Promise<string | null> {
 function packState(text: string | null): FileState {
   if (text === null) return "missing";
 
-  if (text === installedPack) return "current";
+  if (text === installedPack()) return "current";
 
   return text.startsWith(packMarker) ? "outdated" : "foreign";
 }
@@ -249,7 +268,7 @@ export async function addRex(
   try {
     if (writePack) {
       touchedPack = true;
-      await writeFile(paths.pack, installedPack);
+      await writeFile(paths.pack, installedPack());
     }
 
     if (writeInit) {

@@ -4,8 +4,9 @@ import { BoardError, type ErrorCode } from "@beachside-internal/beachbar-protoco
 
 import { complete, formatCompletion } from "./completion";
 import { COMMANDS, type CommandSpec, type FlagSpec, GLOBAL_FLAGS, type Input } from "./commands";
-import type { Environment } from "./config";
+import type { Config, Environment } from "./config";
 import { Context, type Io } from "./context";
+import { commandPrefix, named, setCommandPrefix } from "./naming";
 import { VERSION } from "./version";
 
 const EXIT: Readonly<Record<ErrorCode, number>> = {
@@ -64,7 +65,7 @@ function findCommand(argv: string[]): { spec: CommandSpec; rest: string[] } | nu
   return { spec: best, rest: argv.filter((_, index) => !consumed.has(index)) };
 }
 
-function options(
+function parseOptions(
   flags: Readonly<Record<string, FlagSpec>>,
 ): NonNullable<ParseArgsConfig["options"]> {
   const result: NonNullable<ParseArgsConfig["options"]> = { help: { type: "boolean", short: "h" } };
@@ -87,7 +88,14 @@ function help(): string {
     ["Local", "local"],
   ];
 
-  const lines = [`beachbar ${VERSION}: a message board for agent swarms.`, ""];
+  const prefix = commandPrefix();
+
+  const lines = [
+    prefix === "beachbar"
+      ? `beachbar ${VERSION}: a message board for agent swarms.`
+      : `${prefix} (beachbar ${VERSION}): a message board for agent swarms.`,
+    "",
+  ];
 
   for (const [title, audience] of groups) {
     lines.push(`${title}:`);
@@ -102,7 +110,7 @@ function help(): string {
   lines.push("Global flags: --json, --board <name>, --sub <name>, --server <name>, -h/--help");
   lines.push("Machine-readable command list: beachbar schema");
 
-  return lines.join("\n");
+  return named(lines.join("\n"));
 }
 
 function commandHelp(spec: CommandSpec): string {
@@ -117,7 +125,7 @@ function commandHelp(spec: CommandSpec): string {
     }
   }
 
-  return lines.join("\n");
+  return named(lines.join("\n"));
 }
 
 function schema(): string {
@@ -129,7 +137,7 @@ function schema(): string {
         globalFlags: GLOBAL_FLAGS,
         commands: COMMANDS.map((spec) => ({
           command: spec.path.join(" "),
-          usage: spec.usage,
+          usage: named(spec.usage),
           summary: spec.summary,
           audience: spec.audience,
           flags: spec.flags,
@@ -150,19 +158,54 @@ function schema(): string {
 }
 
 function writeError(io: Io, json: boolean, error: BoardError): void {
+  const body = error.toBody();
+  const message = named(error.message);
+  const nexts = error.next.map(named);
+
   if (json) {
-    io.out(JSON.stringify({ ok: false, error: error.toBody() }));
+    io.out(JSON.stringify({ ok: false, error: { ...body, message, next: nexts } }));
 
     return;
   }
 
-  io.err(`error: ${error.message}${error.reason === "usage" ? "" : ` (${error.reason})`}`);
+  io.err(`error: ${message}${error.reason === "usage" ? "" : ` (${error.reason})`}`);
 
-  for (const next of error.next) io.err(`next: ${next}`);
+  for (const next of nexts) io.err(`next: ${next}`);
+}
+
+/** What a host can change when it runs the CLI in its own process. */
+export interface RunOptions {
+  /**
+   * How commands are spelled in help, hints and errors, for example `beachside board`. Board
+   * management (`beachbar board create`) is spelled without its `board` word under a prefix.
+   */
+  commandPrefix?: string;
+  /**
+   * The owner's config, in place of `~/.config/beachbar/config.json`. Without `save`, commands
+   * that would change it fail instead of writing the file.
+   */
+  config?: { load(): Config; save?(config: Config): string };
+  /**
+   * Who is watching, in place of the token, when telling running tuis apart for navigation. A
+   * host that mints a fresh token per run passes a stable identity here.
+   */
+  watchScopeKey?: string;
+}
+
+/** Commands whose text shows board content, which is printed as the board has it. */
+function showsContent(spec: CommandSpec): boolean {
+  return spec.audience === "agent" || spec.audience === "human";
 }
 
 /** Runs one CLI invocation and returns the exit code. */
-export async function run(argv: string[], env: Environment, io: Io): Promise<number> {
+export async function run(
+  argv: string[],
+  env: Environment,
+  io: Io,
+  options: RunOptions = {},
+): Promise<number> {
+  setCommandPrefix(options.commandPrefix);
+
   // The shell completion scripts call this hidden command on every tab.
   if (argv[0] === "__complete") {
     const words = argv[1] === "--" ? argv.slice(2) : argv.slice(1);
@@ -208,7 +251,7 @@ export async function run(argv: string[], env: Environment, io: Io): Promise<num
   try {
     parsed = parseArgs({
       args: found.rest,
-      options: options(found.spec.flags),
+      options: parseOptions(found.spec.flags),
       allowPositionals: true,
       strict: true,
     });
@@ -240,7 +283,7 @@ export async function run(argv: string[], env: Environment, io: Io): Promise<num
             ok: true,
             data: {
               command: found.spec.path.join(" "),
-              usage: found.spec.usage,
+              usage: named(found.spec.usage),
               summary: found.spec.summary,
               flags: found.spec.flags,
             },
@@ -251,28 +294,34 @@ export async function run(argv: string[], env: Environment, io: Io): Promise<num
     return 0;
   }
 
-  const context = new Context(env, io, {
-    json,
-    board: strings.get("board") ?? null,
-    sub: strings.get("sub") ?? null,
-    server: strings.get("server") ?? null,
-  });
+  const context = new Context(
+    env,
+    io,
+    {
+      json,
+      board: strings.get("board") ?? null,
+      sub: strings.get("sub") ?? null,
+      server: strings.get("server") ?? null,
+    },
+    options,
+  );
 
   const input: Input = { args: parsed.positionals, strings, booleans, rest };
 
   try {
     const outcome = await found.spec.run(context, input);
+    const nexts = outcome.next.map(named);
 
     if (json) {
       if (found.spec.path[0] !== "tail") {
-        io.out(
-          JSON.stringify({ ok: outcome.exitCode === 0, data: outcome.data, next: outcome.next }),
-        );
+        io.out(JSON.stringify({ ok: outcome.exitCode === 0, data: outcome.data, next: nexts }));
       }
     } else {
-      if (outcome.text !== "") io.out(outcome.text);
+      const text = showsContent(found.spec) ? outcome.text : named(outcome.text);
 
-      for (const next of outcome.next) io.out(`next: ${next}`);
+      if (text !== "") io.out(text);
+
+      for (const next of nexts) io.out(`next: ${next}`);
     }
 
     return outcome.exitCode;

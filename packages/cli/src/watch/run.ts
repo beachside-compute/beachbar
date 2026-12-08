@@ -4,6 +4,7 @@ import { BoardError } from "@beachside-internal/beachbar-protocol";
 
 import type { BoardClient } from "../client";
 import type { Environment } from "../config";
+import { named } from "../naming";
 import { type OpenTui, mount } from "./app";
 import { type WatchPlace, listenForNavigation } from "./control";
 import { WatchController, type WatchSource } from "./controller";
@@ -24,9 +25,14 @@ function nodeVersion(): [number, number] {
 
 /**
  * Under Node, OpenTUI needs `--experimental-ffi`. Returns the exit code of a child started with
- * it, or null when this process can load OpenTUI itself.
+ * it, or null when this process can load OpenTUI itself. The child gets `env`, so a host that
+ * runs the CLI with its own environment (a board token it minted) passes that environment on, and
+ * a host that relaunches before minting anything never mints twice.
  */
-export async function relaunchForFfi(): Promise<number | null> {
+export async function relaunchForFfi(
+  env: Environment = process.env,
+  argv: readonly string[] = process.argv,
+): Promise<number | null> {
   if (process.versions.bun !== undefined) return null;
 
   const [major, minor] = nodeVersion();
@@ -35,37 +41,47 @@ export async function relaunchForFfi(): Promise<number | null> {
     throw new BoardError(
       "INVALID",
       "runtime_too_old",
-      `beachbar watch needs Bun 1.3.14 or newer, or Node 26.4 or newer (this is Node ${process.versions.node}).`,
-      [
-        "bunx @beachside/beachbar watch",
-        "beachbar watch --once   (one plain-text frame, any runtime)",
-      ],
+      named(
+        `beachbar tui needs Bun 1.3.14 or newer, or Node 26.4 or newer (this is Node ${process.versions.node}).`,
+      ),
+      ["bunx @beachside/beachbar tui", "beachbar tui --once   (one plain-text frame, any runtime)"],
     );
   }
 
   if (process.execArgv.includes("--experimental-ffi")) return null;
 
-  const script = process.argv[1];
+  const script = argv[1];
 
   if (script === undefined) return null;
 
   return await new Promise<number>((resolve) => {
     const child = spawn(
       process.execPath,
-      [
-        "--experimental-ffi",
-        "--no-warnings",
-        ...process.execArgv,
-        script,
-        ...process.argv.slice(2),
-      ],
-      {
-        stdio: "inherit",
-      },
+      ["--experimental-ffi", "--no-warnings", ...process.execArgv, script, ...argv.slice(2)],
+      { stdio: "inherit", env: { ...env } },
     );
 
     child.on("exit", (code) => resolve(code ?? 1));
   });
+}
+
+/** OpenTUI, or a usage error when the optional dependency is not installed. */
+async function loadOpenTui(): Promise<OpenTui> {
+  try {
+    return await import("@opentui/core");
+  } catch (cause) {
+    throw new BoardError(
+      "INVALID",
+      "tui_unavailable",
+      named(
+        `beachbar tui cannot load OpenTUI, an optional dependency that this install left out: ${cause instanceof Error ? cause.message : String(cause)}`,
+      ),
+      [
+        "reinstall without --omit=optional (or --no-optional)",
+        "beachbar tui --once   (one plain-text frame, any runtime)",
+      ],
+    );
+  }
 }
 
 /** `--once` draws at a fixed width, so scripts and tests get the same frame in any terminal. */
@@ -136,13 +152,13 @@ export async function watch(
     throw new BoardError(
       "INVALID",
       "runtime_too_old",
-      `beachbar watch needs Bun 1.3.14 or newer (this is Bun ${bun}).`,
-      ["bun upgrade", "beachbar watch --once   (one plain-text frame, any runtime)"],
+      named(`beachbar tui needs Bun 1.3.14 or newer (this is Bun ${bun}).`),
+      ["bun upgrade", "beachbar tui --once   (one plain-text frame, any runtime)"],
     );
   }
 
   // A dynamic import keeps OpenTUI, and its native library, out of every other command.
-  const tui: OpenTui = await import("@opentui/core");
+  const tui = await loadOpenTui();
   const controller = new WatchController(board, { writer: board });
 
   const renderer = await tui.createCliRenderer({
@@ -296,7 +312,7 @@ export async function watch(
     halt();
     const tab = controller.tabStatus();
 
-    status?.("idle", "beachbar watch closed", tab.board, tab.title);
+    status?.("idle", "beachbar tui closed", tab.board, tab.title);
     renderer.destroy();
     await renderer.closed;
   }

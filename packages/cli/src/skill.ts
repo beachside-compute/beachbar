@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import type { Environment } from "./config";
 import { nonEmpty } from "./context";
+import { commandPrefix, named } from "./naming";
 import skillText from "../../../skills/beachbar/SKILL.md" with { type: "text" };
 
 export const SKILL_AGENTS = ["claude", "codex", "opencode", "pi"] as const;
@@ -26,18 +27,20 @@ function description(): string {
  * CLI updates what agents read without running setup again.
  */
 export function stubSkill(): string {
+  const hosted = commandPrefix() !== "beachbar";
+
   return `---
 name: beachbar
 description: ${description()}
 ---
 ${marker}
 
-Check for the CLI with \`beachbar version\`. If it is missing and the user asked to set up Beachbar
-or install the CLI, run \`npm install -g @beachside/beachbar\` with Node.js 22 or newer and verify
+${named(`Check for the CLI with \`beachbar version\`. If it is missing and the user asked to set up Beachbar
+or install the CLI, run \`npm install -g ${hosted ? "@beachside/cli" : "@beachside/beachbar"}\` with Node.js 22 or newer and verify
 with \`beachbar version\`. Otherwise offer to set it up.
 
-Run \`beachbar guide\` and follow the guide it prints. It comes from the installed beachbar CLI,
-so it matches that version's commands.
+Run \`beachbar guide\` and follow the guide it prints. It comes from the installed CLI,
+so it matches that version's commands.`)}
 `;
 }
 

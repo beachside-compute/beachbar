@@ -37,7 +37,7 @@ describe("beachbar integrations add rex", () => {
     await addRex(paths, { force: false, dryRun: false });
     await addRex(paths, { force: false, dryRun: false });
 
-    expect(readFileSync(paths.pack, "utf8")).toBe(installedPack);
+    expect(readFileSync(paths.pack, "utf8")).toBe(installedPack());
     const installedInit = readFileSync(init, "utf8");
 
     expect(installedInit.match(/require\("beachbar"\)/g)).toHaveLength(1);
@@ -56,7 +56,7 @@ describe("beachbar integrations add rex", () => {
     const managed = '-- Added by `beachbar integrations add rex`.\nrequire("beachbar")\n';
 
     writeFileSync(paths.init, `${mine}\n\n${managed}`);
-    writeFileSync(paths.pack, installedPack);
+    writeFileSync(paths.pack, installedPack());
 
     const changes = await addRex(paths, { force: false, dryRun: false });
 
@@ -78,7 +78,7 @@ describe("beachbar integrations add rex", () => {
 
     await addRex(paths, { force: true, dryRun: false });
 
-    expect(readFileSync(paths.pack, "utf8")).toBe(installedPack);
+    expect(readFileSync(paths.pack, "utf8")).toBe(installedPack());
   });
 
   test("restores the init and pack when Rex rejects the install", async () => {
@@ -96,7 +96,7 @@ describe("beachbar integrations add rex", () => {
       dryRun: false,
       validate: async (path) => {
         expect(readFileSync(path, "utf8")).toContain('require("beachbar")');
-        expect(readFileSync(paths.pack, "utf8")).toBe(installedPack);
+        expect(readFileSync(paths.pack, "utf8")).toBe(installedPack());
         throw validationError;
       },
     });

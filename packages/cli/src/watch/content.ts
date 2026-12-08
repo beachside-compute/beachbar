@@ -10,6 +10,7 @@ import {
   isDirectChannel,
 } from "@beachside-internal/beachbar-protocol";
 
+import { cli } from "../naming";
 import type { WatchCommand } from "./commands";
 import { cells, clip, flat } from "./cells";
 import {
@@ -832,7 +833,7 @@ export function pingContent(
 
   if (snapshot.more) {
     separate(content);
-    content.lines.push(inset("more waiting: read them with beachbar inbox"));
+    content.lines.push(inset(`more waiting: read them with ${cli("inbox")}`));
   }
 
   if (narrow && width >= 59) {

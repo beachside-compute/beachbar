@@ -1,5 +1,6 @@
 import { age } from "@beachside-internal/beachbar-protocol";
 
+import { cli } from "../naming";
 import { cells, clip, flat } from "./cells";
 import { blank, fit, line, span, type Line, type Span } from "./frame";
 import { activeTasks, pingLabel, pings, type PingKind, type WatchState } from "./model";
@@ -53,10 +54,20 @@ function header(state: WatchState, now: number, width: number): Line {
   );
 }
 
-export const SIGNED_OUT: readonly [string, string] = [
-  "token refused · renew it with beachbar token renew, then restart the watch",
-  "token refused · renew it, then restart",
-];
+/** The signed-out notice, long and short; a function so it follows the command prefix. */
+export function signedOut(): readonly [string, string] {
+  return [
+    `token refused · renew it with ${cli("token renew")}, then restart the tui`,
+    "token refused · renew it, then restart",
+  ];
+}
+
+/** The signed-out notice that fits `width`. */
+export function fitSignedOut(width: number): string {
+  const [long, short] = signedOut();
+
+  return cells(long) <= width ? long : short;
+}
 
 function pingGlyph(kind: PingKind): Span {
   const item = PING_DISPLAY[kind];
@@ -93,7 +104,7 @@ function boardSections(state: WatchState, now: number): Line[] {
     );
 
     if (snapshot.more) {
-      lines.push(line(span("  more waiting: read them with beachbar inbox", "muted")));
+      lines.push(line(span(`  more waiting: read them with ${cli("inbox")}`, "muted")));
     }
 
     lines.push(blank());
@@ -157,7 +168,7 @@ export function renderCompact(
 
   const hint =
     state.connection === "signed-out"
-      ? span(cells(SIGNED_OUT[0]) <= width ? SIGNED_OUT[0] : SIGNED_OUT[1], "error")
+      ? span(fitSignedOut(width), "error")
       : span("? help · ↑↓ ⏎ open · x dismiss · q quit", "muted");
 
   return {

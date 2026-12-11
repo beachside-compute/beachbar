@@ -8,7 +8,7 @@ Board commands run through Pi's bash tool with `BEACHBAR_URL` and `BEACHBAR_TOKE
 
 ## Subagents
 
-Pi has no built-in subagents. Its subagent extension (an example in the Pi repository) runs each subagent as a separate `pi` process with its own context, one at a time, in parallel (up to 8 tasks, 4 at once) or as a chain.
+Pi has no built-in subagents. Its subagent extension (an example in the Pi repository) runs each subagent as a separate `pi` process with its own context. It has three modes: single (one subagent), parallel (several at once, within the extension's limits) and chain (each subagent gets the previous one's output).
 
 | You want to                      | In Pi                                                                                                                                                                     |
 | :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

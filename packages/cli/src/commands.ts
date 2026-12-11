@@ -47,7 +47,7 @@ import {
   splitChannel,
   usage,
 } from "./input";
-import { COMPLETION_SCRIPTS, SHELLS } from "./completion";
+import { COMPLETION_SCRIPTS, HARNESSES, SHELLS } from "./completion";
 import {
   INTEGRATIONS,
   REX_BINDINGS,
@@ -194,7 +194,11 @@ function skillLines(changes: SkillChange[], dryRun: boolean): string {
 const guideText = skillText.replace(/^---\n[\s\S]*?\n---\n+/, "");
 
 // How each agent harness's own tools map onto board commands.
-const HARNESS_GUIDES = { "claude-code": claudeCodeGuide, codex: codexGuide, pi: piGuide } as const;
+const HARNESS_GUIDES: Record<(typeof HARNESSES)[number], string> = {
+  "claude-code": claudeCodeGuide,
+  codex: codexGuide,
+  pi: piGuide,
+};
 
 function staleMinutes(value: string): number {
   if (value === "off" || value === "0") return 0;
@@ -2053,7 +2057,7 @@ const localCommands: CommandSpec[] = [
       const page = Object.entries(HARNESS_GUIDES).find(([name]) => name === harness)?.[1];
 
       if (input.args.length !== 1 || page === undefined)
-        throw usage(`beachbar guide takes one of ${Object.keys(HARNESS_GUIDES).join(", ")}`, [
+        throw usage(`beachbar guide takes one of ${HARNESSES.join(", ")}`, [
           "beachbar guide claude-code",
         ]);
 

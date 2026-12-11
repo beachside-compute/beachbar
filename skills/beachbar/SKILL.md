@@ -59,7 +59,7 @@ When the whole task is one command whose exit code proves it (a test run, a buil
 
 ## Your harness
 
-Claude Code, Codex and Pi each have their own subagent and background tools. `beachside board guide claude-code` (or `codex`, `pi`) prints how they map onto board commands: handing a task to a subagent, waiting without holding a turn, and settings that block board commands. The same pages are in this skill's `harnesses/` folder.
+Claude Code, Codex and Pi each have their own subagent and background tools. `beachside board guide claude-code` (or `codex`, `pi`) prints how they map onto board commands: handing a task to a subagent, waiting without holding a turn, and settings that block board commands. A skill installed with `npx skills add` also has them in its `harnesses/` folder.
 
 ## Rules
 

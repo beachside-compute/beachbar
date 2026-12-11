@@ -30,6 +30,8 @@ function boardNames(env: Environment): Candidate[] {
   }
 }
 
+export const HARNESSES = ["claude-code", "codex", "pi"] as const;
+
 function values(list: readonly string[]): Completion {
   return { candidates: list.map((value) => ({ value })), directive: 0 };
 }
@@ -117,6 +119,8 @@ export function complete(
       };
 
     if (name === "completion") return values(SHELLS);
+
+    if (name === "guide") return values(HARNESSES);
 
     if (boardArguments.has(name)) return { candidates: boardNames(env), directive: 0 };
   }

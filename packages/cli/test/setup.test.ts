@@ -250,6 +250,7 @@ describe("shell completion", () => {
   test("offers the next word of multi-word commands and their arguments", () => {
     expect(words(["task", ""])).toContain("take");
     expect(words(["integrations", "add", ""])).toEqual(["rex"]);
+    expect(words(["guide", ""])).toEqual(["claude-code", "codex", "pi"]);
     expect(words(["--board", "fix", "task", ""])).toContain("done");
   });
 });

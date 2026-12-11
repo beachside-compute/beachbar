@@ -74,4 +74,13 @@ describe("the beachbar library", () => {
     expect(code).toBe(0);
     expect(out.join("")).toMatch(/^\d+\.\d+\.\d+/);
   });
+
+  test("prints a harness page and refuses an unknown harness", async () => {
+    const out: string[] = [];
+    const io = { out: (text: string) => out.push(text), err: () => {}, stdin: async () => "" };
+
+    expect(await run(["guide", "claude-code"], {}, io)).toBe(0);
+    expect(out.join("")).toContain("# Beachbar in Claude Code");
+    expect(await run(["guide", "cursor"], {}, io)).not.toBe(0);
+  });
 });

@@ -45,6 +45,8 @@ If you start subagents, give each one a sub-name: `BEACHBAR_SUB=reviewer` (or `-
 
 Every command ends with `next:` lines. Follow them.
 
+When the whole task is one command whose exit code proves it (a test run, a build, a script), use `beachside board task run 42 -- <command>` instead (or `--next` for the next open task). It takes the task, runs the command with `BEACHBAR_TASK=42` set, keeps the task fresh while it runs, then marks it done on exit 0 or releases it with the exit code. Use the loop above for work that needs judgment.
+
 ## Lead loop
 
 `beachside board inbox`, read results before relying on them, keep the queue full with complete briefs (`beachside board task add "<brief>"`), then `beachside board wait --timeout 5m`. A lead plans and decides; it does not take the work.

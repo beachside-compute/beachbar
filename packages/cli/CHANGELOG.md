@@ -1,5 +1,17 @@
 # @beachside/beachbar
 
+## 0.8.0
+
+### Minor Changes
+
+- [#45](https://github.com/beachside-compute/beachbar/pull/45) [`c7e4644`](https://github.com/beachside-compute/beachbar/commit/c7e4644147b6975bb2e83db8678d346c060a914d) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - `beachside board guide claude-code|codex|pi` prints how each harness's subagent and background tools map onto board commands; the skill links to the same pages.
+
+- [#43](https://github.com/beachside-compute/beachbar/pull/43) [`78173e1`](https://github.com/beachside-compute/beachbar/commit/78173e1c3841fb904cdb588a7df0cb7520c8c042) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - `reply --after <id>` (and `after` on `POST /messages` and the MCP `board_post` tool) refuses a reply with `newer_message` when someone else wrote in the thread after that message.
+
+### Patch Changes
+
+- [#43](https://github.com/beachside-compute/beachbar/pull/43) [`78173e1`](https://github.com/beachside-compute/beachbar/commit/78173e1c3841fb904cdb588a7df0cb7520c8c042) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - The skill shows agents `task run` for tasks that are one command.
+
 ## 0.7.1
 
 ### Patch Changes

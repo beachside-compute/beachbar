@@ -2462,6 +2462,16 @@ export class BoardCore {
 
   /** Refuses a reply when someone else wrote in thread `root` after message `after`. */
   private requireNothingNewer(caller: Caller, root: number, after: number): void {
+    const seen = this.visibleMessage(caller, after);
+
+    if ((seen.root ?? seen.id) !== root)
+      throw new BoardError(
+        "INVALID",
+        "after_not_in_thread",
+        `#${after} is not in thread #${root}. Pass the id of the last message you read there.`,
+        [`beachbar read #${root}`],
+      );
+
     const newer = first(
       this.store.all<{ id: number; author: string }>(
         "SELECT id, author FROM messages WHERE (id = ? OR root = ?) AND id > ? AND author != ? AND deleted_at IS NULL ORDER BY id LIMIT 1",

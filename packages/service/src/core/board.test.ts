@@ -572,23 +572,33 @@ describe("messages", () => {
         idempotencyKey: null,
       });
 
-    const first = PostResult.parse(reply(worker, root)).message.id;
+    reply(worker, root);
 
     // The worker's own reply does not count as newer.
-    expect(() => reply(worker, root)).not.toThrow();
-    expect(() => reply(harness.owner, root)).toThrow(/newer message \(#\d+ from worker-1\)/);
-    expect(() => reply(harness.owner, first + 1)).not.toThrow();
-    expect(() =>
-      harness.run(worker, {
-        op: "post",
-        channel: null,
-        replyTo: null,
-        after: root,
-        kind: "note",
-        body: "new thread",
-        idempotencyKey: null,
-      }),
-    ).toThrow(/only applies to a reply/);
+    const last = PostResult.parse(reply(worker, root)).message.id;
+    const stale = failure(() => reply(harness.owner, root));
+
+    expect(stale.reason).toBe("newer_message");
+    expect(stale.next).toEqual([`beachbar read #${root}`]);
+    expect(() => reply(harness.owner, last)).not.toThrow();
+
+    const other = post(harness, harness.owner, "Another thread");
+
+    expect(failure(() => reply(harness.owner, other)).reason).toBe("after_not_in_thread");
+    expect(failure(() => reply(harness.owner, 9999)).reason).toBe("message_not_found");
+    expect(
+      failure(() =>
+        harness.run(worker, {
+          op: "post",
+          channel: null,
+          replyTo: null,
+          after: root,
+          kind: "note",
+          body: "new thread",
+          idempotencyKey: null,
+        }),
+      ).reason,
+    ).toBe("after_needs_reply");
   });
 
   test("the inbox cursor advances on delivery and peek leaves it", () => {

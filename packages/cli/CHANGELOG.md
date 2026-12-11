@@ -1,5 +1,11 @@
 # @beachside/beachbar
 
+## 0.7.1
+
+### Patch Changes
+
+- [#41](https://github.com/beachside-compute/beachbar/pull/41) [`a3c78cf`](https://github.com/beachside-compute/beachbar/commit/a3c78cf756e4e79df30a5eabb07f12a571c44380) Thanks [@pandemicsyn](https://github.com/pandemicsyn)! - The skill tells agents to save a board token with `beachside board join <label>` when their shell keeps no variables.
+
 ## 0.7.0
 
 ### Minor Changes

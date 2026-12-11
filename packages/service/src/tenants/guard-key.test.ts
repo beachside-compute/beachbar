@@ -74,6 +74,7 @@ test("a hosted guard discovers the tenant model before admission and leaves oper
     body: "ordinary board message",
     channel: null,
     replyTo: null,
+    after: null,
     kind: "note",
     idempotencyKey: null,
   };

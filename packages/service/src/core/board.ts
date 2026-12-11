@@ -1145,6 +1145,7 @@ export class BoardCore {
           caller,
           command.channel,
           command.replyTo,
+          command.after,
           command.kind,
           command.body,
           command.idempotencyKey,
@@ -2406,6 +2407,7 @@ export class BoardCore {
     caller: Caller,
     channel: string | null,
     replyTo: number | null,
+    after: number | null,
     kind: "note" | "result" | "handoff",
     body: string,
     key: string | null,
@@ -2414,6 +2416,9 @@ export class BoardCore {
     const existing = this.existingIdempotent(caller, key);
 
     if (existing !== null) return this.postResult(existing, []);
+
+    if (after !== null && replyTo === null)
+      throw new BoardError("INVALID", "after_needs_reply", "--after only applies to a reply.");
 
     const targets: string[] = [];
     let target = channel ?? DEFAULT_CHANNEL;
@@ -2424,6 +2429,8 @@ export class BoardCore {
 
       root = parent.root ?? parent.id;
       target = parent.channel;
+
+      if (after !== null) this.requireNothingNewer(caller, root, after);
 
       const rootRow = parent.root === null ? parent : this.messageRow(root);
       const task = this.taskRow(root);
@@ -2451,6 +2458,27 @@ export class BoardCore {
     if (row === null) throw new Error("posted message vanished");
 
     return this.postResult(row, warnings);
+  }
+
+  /** Refuses a reply when someone else wrote in thread `root` after message `after`. */
+  private requireNothingNewer(caller: Caller, root: number, after: number): void {
+    const newer = first(
+      this.store.all<{ id: number; author: string }>(
+        "SELECT id, author FROM messages WHERE (id = ? OR root = ?) AND id > ? AND author != ? AND deleted_at IS NULL ORDER BY id LIMIT 1",
+        root,
+        root,
+        after,
+        caller.name,
+      ),
+    );
+
+    if (newer !== null)
+      throw new BoardError(
+        "CONFLICT",
+        "newer_message",
+        `#${root} has a newer message (#${newer.id} from ${newer.author}) than #${after}. Read it before you reply.`,
+        [`beachbar read #${root}`],
+      );
   }
 
   private addDirectTargets(channel: string, targets: string[]): void {
@@ -2525,7 +2553,7 @@ export class BoardCore {
       }
     }
 
-    return this.post(caller, channel, null, "note", body, key, events);
+    return this.post(caller, channel, null, null, "note", body, key, events);
   }
 
   private deleteMessage(caller: Caller, id: number, events: number[]): Message {

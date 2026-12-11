@@ -46,6 +46,8 @@ export const BoardCommand = z.discriminatedUnion("op", [
     op: z.literal("post"),
     channel: ChannelName.nullable(),
     replyTo: MessageId.nullable(),
+    /** With replyTo: refuse the reply when someone else wrote in the thread after this message. */
+    after: MessageId.nullable().default(null),
     kind: PostKind,
     body: Body,
     idempotencyKey: IdempotencyKey,

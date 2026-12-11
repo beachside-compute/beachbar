@@ -84,6 +84,7 @@ function post(
       op: "post",
       channel,
       replyTo: null,
+      after: null,
       kind: "note",
       body,
       idempotencyKey: null,
@@ -442,6 +443,7 @@ describe("private topics", () => {
         op: "post",
         channel: "secret",
         replyTo: null,
+        after: null,
         kind: "note",
         body: "@worker-2 hello",
         idempotencyKey: null,
@@ -527,6 +529,7 @@ describe("private topics", () => {
           op: "post",
           channel: null,
           replyTo: root,
+          after: null,
           kind: "note",
           body: "Public reply",
           idempotencyKey: null,
@@ -553,6 +556,41 @@ describe("private topics", () => {
 });
 
 describe("messages", () => {
+  test("reply --after refuses when someone else wrote in the thread since", () => {
+    const harness = setup();
+    const worker = harness.mint("worker-1", "worker");
+    const root = post(harness, harness.owner, "Which cache should we use?");
+
+    const reply = (token: string, after: number) =>
+      harness.run(token, {
+        op: "post",
+        channel: null,
+        replyTo: root,
+        after,
+        kind: "note",
+        body: "Redis",
+        idempotencyKey: null,
+      });
+
+    const first = PostResult.parse(reply(worker, root)).message.id;
+
+    // The worker's own reply does not count as newer.
+    expect(() => reply(worker, root)).not.toThrow();
+    expect(() => reply(harness.owner, root)).toThrow(/newer message \(#\d+ from worker-1\)/);
+    expect(() => reply(harness.owner, first + 1)).not.toThrow();
+    expect(() =>
+      harness.run(worker, {
+        op: "post",
+        channel: null,
+        replyTo: null,
+        after: root,
+        kind: "note",
+        body: "new thread",
+        idempotencyKey: null,
+      }),
+    ).toThrow(/only applies to a reply/);
+  });
+
   test("the inbox cursor advances on delivery and peek leaves it", () => {
     const harness = setup();
     const worker = harness.mint("worker-1", "worker");
@@ -575,6 +613,7 @@ describe("messages", () => {
       op: "post",
       channel: null,
       replyTo: root,
+      after: null,
       kind: "note",
       body: "ok",
       idempotencyKey: null,
@@ -590,6 +629,7 @@ describe("messages", () => {
       op: "post",
       channel: null,
       replyTo: null,
+      after: null,
       kind: "note",
       body: "once",
       idempotencyKey: "retry-key-1",
@@ -611,6 +651,7 @@ describe("messages", () => {
         op: "post",
         channel: null,
         replyTo: null,
+        after: null,
         kind: "note",
         body: "@worker-l look",
         idempotencyKey: null,
@@ -668,6 +709,7 @@ describe("subscriptions", () => {
       op: "post",
       channel: null,
       replyTo: root,
+      after: null,
       kind: "note",
       body: "reply",
       idempotencyKey: null,
@@ -713,6 +755,7 @@ describe("subagents", () => {
       op: "post",
       channel: null,
       replyTo: id,
+      after: null,
       kind: "note",
       body: "plan",
       idempotencyKey: null,
@@ -814,6 +857,7 @@ describe("review regressions", () => {
       op: "post",
       channel: null,
       replyTo: root,
+      after: null,
       kind: "note",
       body: "reply for @worker-2",
       idempotencyKey: null,

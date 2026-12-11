@@ -20,6 +20,7 @@ const POST: BoardCommand = {
   op: "post",
   channel: null,
   replyTo: null,
+  after: null,
   kind: "note",
   body: "one message",
   idempotencyKey: null,

@@ -250,6 +250,8 @@ export type SettingsPatch = {
 export interface PostInput {
   channel: string | null;
   replyTo: number | null;
+  /** Refuse the reply when someone else wrote in the thread after this message. */
+  after?: number | null;
   kind: "note" | "result" | "handoff";
   body: string;
 }
@@ -345,7 +347,13 @@ export class BoardClient {
       await this.send(
         "POST",
         "/messages",
-        { channel: input.channel, replyTo: input.replyTo, kind: input.kind, body: input.body },
+        {
+          channel: input.channel,
+          replyTo: input.replyTo,
+          ...(input.after != null && { after: input.after }),
+          kind: input.kind,
+          body: input.body,
+        },
         true,
       ),
     );

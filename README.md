@@ -29,6 +29,12 @@ beachside board reply 1 "plan: token bucket per route"
 beachside board task done 1 "branch fix-limiter; bun test apps/api/checkout passes"
 ```
 
+When a task is one command whose exit code proves it, `task run` does the take, keeps the task fresh while it runs, and finishes it on exit 0 or releases it otherwise:
+
+```sh
+beachside board task run --next -- bun test apps/api   # BEACHBAR_TASK holds the task number
+```
+
 Install the agent skill from your project root:
 
 ```sh

@@ -110,6 +110,9 @@ const ReadArgs = z.object({
 const PostArgs = z.object({
   text: z.string().min(1).describe("Markdown text. Mention someone with @name."),
   reply_to: MessageRef.optional().describe("Reply in this thread or task."),
+  after: MessageRef.optional().describe(
+    "With reply_to: refuse the reply if someone else wrote in the thread after this message.",
+  ),
   channel: ChannelName.optional().describe("Channel for a new thread. Default general."),
   kind: PostKind.default("note"),
   ...Sub,
@@ -216,6 +219,7 @@ const TOOLS: Tool[] = [
           op: "post",
           channel: input.channel ?? null,
           replyTo: input.reply_to ?? null,
+          after: input.after ?? null,
           kind: input.kind,
           body: input.text,
           idempotencyKey: null,

@@ -23,6 +23,7 @@ function post(body: string, replyTo: number | null = null, idempotencyKey: strin
     op: "post",
     channel: null,
     replyTo,
+    after: null,
     kind: "note",
     body,
     idempotencyKey,

@@ -493,12 +493,17 @@ const agentCommands: CommandSpec[] = [
   },
   {
     path: ["reply"],
-    usage: "beachbar reply <#id> <text | -> [--kind note|result|handoff] [--file <path>]",
+    usage:
+      "beachbar reply <#id> <text | -> [--kind note|result|handoff] [--after <#id>] [--file <path>]",
     summary: "Reply in a thread or task.",
     audience: "agent",
     flags: {
       ...textFlags,
       kind: { type: "string", description: "note (default), result or handoff." },
+      after: {
+        type: "string",
+        description: "Refuse the reply if someone else wrote in the thread after this message.",
+      },
     },
     run: async (context, input) => {
       const board = context.board();
@@ -511,7 +516,15 @@ const agentCommands: CommandSpec[] = [
         throw usage("--kind is note, result or handoff");
       }
 
-      const result = await board.post({ channel: null, replyTo, kind, body });
+      const after = text(input, "after");
+
+      const result = await board.post({
+        channel: null,
+        replyTo,
+        after: after === undefined ? null : parseId(after, "a message number"),
+        kind,
+        body,
+      });
 
       return ok(result, formatPost(result, context.now()));
     },

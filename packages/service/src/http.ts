@@ -295,6 +295,7 @@ function commandFor(
         op: "post",
         channel: field(fields, "channel"),
         replyTo: field(fields, "replyTo"),
+        after: field(fields, "after") ?? null,
         kind: field(fields, "kind") ?? "note",
         body: field(fields, "body"),
         idempotencyKey: key,

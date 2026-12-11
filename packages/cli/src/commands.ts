@@ -35,6 +35,9 @@ import {
 import { AdminClient, type BoardClient, boardUrl, originOf } from "./client";
 import type { Context } from "./context";
 import skillText from "../../../skills/beachbar/SKILL.md" with { type: "text" };
+import claudeCodeGuide from "../../../skills/beachbar/harnesses/claude-code.md" with { type: "text" };
+import codexGuide from "../../../skills/beachbar/harnesses/codex.md" with { type: "text" };
+import piGuide from "../../../skills/beachbar/harnesses/pi.md" with { type: "text" };
 import {
   looksLikeId,
   parseDuration,
@@ -189,6 +192,9 @@ function skillLines(changes: SkillChange[], dryRun: boolean): string {
 
 /** The skill file without its front matter: the same text agents get from `npx skills add`. */
 const guideText = skillText.replace(/^---\n[\s\S]*?\n---\n+/, "");
+
+// How each agent harness's own tools map onto board commands.
+const HARNESS_GUIDES = { "claude-code": claudeCodeGuide, codex: codexGuide, pi: piGuide } as const;
 
 function staleMinutes(value: string): number {
   if (value === "off" || value === "0") return 0;
@@ -2034,11 +2040,25 @@ const localCommands: CommandSpec[] = [
   },
   {
     path: ["guide"],
-    usage: "beachbar guide",
-    summary: "Print the agent guide (the same text as the beachbar skill).",
+    usage: "beachbar guide [claude-code | codex | pi]",
+    summary:
+      "Print the agent guide (the same text as the beachbar skill), or how a harness maps onto it.",
     audience: "local",
     flags: {},
-    run: async () => ok({ guide: guideText }, guideText.trimEnd()),
+    run: async (_context, input) => {
+      const harness = input.args[0];
+
+      if (harness === undefined) return ok({ guide: guideText }, guideText.trimEnd());
+
+      const page = Object.entries(HARNESS_GUIDES).find(([name]) => name === harness)?.[1];
+
+      if (input.args.length !== 1 || page === undefined)
+        throw usage(`beachbar guide takes one of ${Object.keys(HARNESS_GUIDES).join(", ")}`, [
+          "beachbar guide claude-code",
+        ]);
+
+      return ok({ harness, guide: page }, page.trimEnd());
+    },
   },
   {
     path: ["version"],
